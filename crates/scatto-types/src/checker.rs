@@ -501,6 +501,7 @@ fn type_weight(types: &TypeTable, ty: Type, depth: usize) -> usize {
         | TypeKind::JsonValue
         | TypeKind::JsonError
         | TypeKind::TomlError
+        | TypeKind::TomlSchemaError
         | TypeKind::HtmlDocument
         | TypeKind::HtmlNode
         | TypeKind::HtmlError
@@ -638,6 +639,7 @@ impl CallInference {
             | TypeKind::JsonValue
             | TypeKind::JsonError
             | TypeKind::TomlError
+            | TypeKind::TomlSchemaError
             | TypeKind::HtmlDocument
             | TypeKind::HtmlNode
             | TypeKind::HtmlError
@@ -685,6 +687,7 @@ fn type_is_concrete(types: &TypeTable, ty: Type) -> bool {
         | TypeKind::JsonValue
         | TypeKind::JsonError
         | TypeKind::TomlError
+        | TypeKind::TomlSchemaError
         | TypeKind::HtmlDocument
         | TypeKind::HtmlNode
         | TypeKind::HtmlError
@@ -2801,6 +2804,58 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 }
                 self.finish_constructor(constructor, argument_types, Ty::Known(Type::TomlError))
             }
+            Constructor::TomlSchemaError(variant) => {
+                if !type_arguments.is_empty() {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E2006,
+                        "TomlSchemaError does not accept type arguments",
+                        Some(span.clone()),
+                    ));
+                }
+                let expected_payload = match variant {
+                    scatto_hir::TomlSchemaErrorVariant::Syntax => Some(Type::Int),
+                    scatto_hir::TomlSchemaErrorVariant::InvalidSchema
+                    | scatto_hir::TomlSchemaErrorVariant::Missing
+                    | scatto_hir::TomlSchemaErrorVariant::WrongType
+                    | scatto_hir::TomlSchemaErrorVariant::UnknownField => Some(Type::String),
+                    scatto_hir::TomlSchemaErrorVariant::Limit => None,
+                };
+                let argument_types = if let Some(payload) = expected_payload {
+                    self.check_arguments(arguments, Some(payload), reachable)
+                } else {
+                    self.check_arguments(arguments, None, reachable)
+                };
+                let expected_arity = usize::from(expected_payload.is_some());
+                if argument_types.len() != expected_arity {
+                    self.constructor_arity(expected_arity, argument_types.len(), span);
+                    return ExprKindDraft::Invalid;
+                }
+                if let Some(payload) = expected_payload {
+                    self.expect_type(
+                        argument_types[0].ty,
+                        Ty::Known(payload),
+                        &argument_types[0].span,
+                        "TomlSchemaError payload",
+                    );
+                }
+                if let Some(expected) = expected
+                    && expected
+                        .public()
+                        .is_some_and(|ty| type_is_concrete(self.types, ty))
+                {
+                    self.expect_type(
+                        Ty::Known(Type::TomlSchemaError),
+                        expected,
+                        span,
+                        "constructor result",
+                    );
+                }
+                self.finish_constructor(
+                    constructor,
+                    argument_types,
+                    Ty::Known(Type::TomlSchemaError),
+                )
+            }
             Constructor::HtmlError(variant) => {
                 if !type_arguments.is_empty() {
                     self.diagnostics.push(Diagnostic::error(
@@ -4387,6 +4442,23 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     None
                 }
             }
+            Constructor::TomlSchemaError(variant) => {
+                if matches!(self.types.kind(expected_type), TypeKind::TomlSchemaError) {
+                    match variant {
+                        scatto_hir::TomlSchemaErrorVariant::Syntax => Some(vec![Type::Int]),
+                        scatto_hir::TomlSchemaErrorVariant::InvalidSchema
+                        | scatto_hir::TomlSchemaErrorVariant::Missing
+                        | scatto_hir::TomlSchemaErrorVariant::WrongType
+                        | scatto_hir::TomlSchemaErrorVariant::UnknownField => {
+                            Some(vec![Type::String])
+                        }
+                        scatto_hir::TomlSchemaErrorVariant::Limit => Some(Vec::new()),
+                    }
+                } else {
+                    self.invalid_pattern(expected, span);
+                    None
+                }
+            }
             Constructor::HtmlError(variant) => {
                 if matches!(self.types.kind(expected_type), TypeKind::HtmlError) {
                     if variant == scatto_hir::HtmlErrorVariant::InvalidSelector {
@@ -4744,6 +4816,26 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                             vec![Type::Int]
                         } else {
                             Vec::new()
+                        },
+                    )
+                }),
+                rest,
+                budget,
+            ),
+            TypeKind::TomlSchemaError => self.constructor_rows_exhaustive(
+                rows,
+                &scatto_hir::TomlSchemaErrorVariant::ALL.map(|variant| {
+                    (
+                        Constructor::TomlSchemaError(variant),
+                        match variant {
+                            scatto_hir::TomlSchemaErrorVariant::Syntax => vec![Type::Int],
+                            scatto_hir::TomlSchemaErrorVariant::InvalidSchema
+                            | scatto_hir::TomlSchemaErrorVariant::Missing
+                            | scatto_hir::TomlSchemaErrorVariant::WrongType
+                            | scatto_hir::TomlSchemaErrorVariant::UnknownField => {
+                                vec![Type::String]
+                            }
+                            scatto_hir::TomlSchemaErrorVariant::Limit => Vec::new(),
                         },
                     )
                 }),
@@ -6382,6 +6474,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             | TypeKind::RandomError
             | TypeKind::JsonError
             | TypeKind::TomlError
+            | TypeKind::TomlSchemaError
             | TypeKind::HtmlError
             | TypeKind::RegexError
             | TypeKind::PathError

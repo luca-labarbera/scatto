@@ -210,9 +210,10 @@ fn type_layout(
         TypeKind::FsError => tagged_layout(0, 1)?,
         TypeKind::EnvError => tagged_layout(0, 1)?,
         TypeKind::RandomError => tagged_layout(0, 1)?,
-        TypeKind::JsonError | TypeKind::HtmlError | TypeKind::TomlError => {
-            tagged_layout_payload((8, 8))?
-        }
+        TypeKind::JsonError
+        | TypeKind::HtmlError
+        | TypeKind::TomlError
+        | TypeKind::TomlSchemaError => tagged_layout_payload((8, 8))?,
         TypeKind::PathError | TypeKind::TaskError => tagged_layout(0, 1)?,
         TypeKind::Opaque(_) => (8, 8),
         TypeKind::Resource(_) => (8, 8),
@@ -347,5 +348,12 @@ mod tests {
             layout_of(&mut types, Type::ResponseHttpResult).expect("response result layout");
         assert_eq!(response.1, 8);
         assert!(response.0 >= 8);
+    }
+
+    #[test]
+    fn toml_schema_result_preserves_the_managed_error_payload_layout() {
+        let mut types = TypeTable::default();
+        assert_eq!(layout_of(&mut types, Type::TomlSchemaError), Some((16, 8)));
+        assert_eq!(layout_of(&mut types, Type::TomlSchemaResult), Some((24, 8)));
     }
 }

@@ -345,6 +345,7 @@ pub(crate) fn instruction_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::TomlGetString { result, .. }
         | Inst::TomlGetInt { result, .. }
         | Inst::TomlGetBool { result, .. }
+        | Inst::TomlApplySchema { result, .. }
         | Inst::RegexCompile { result, .. }
         | Inst::RegexIsMatch { result, .. }
         | Inst::RegexFind { result, .. }
@@ -492,6 +493,9 @@ pub(crate) fn instruction_uses(instruction: &Inst) -> Vec<ValueId> {
         Inst::TomlGetString { document, path, .. }
         | Inst::TomlGetInt { document, path, .. }
         | Inst::TomlGetBool { document, path, .. } => vec![*document, *path],
+        Inst::TomlApplySchema {
+            document, schema, ..
+        } => vec![*document, *schema],
         Inst::RegexCompile { source, .. } => vec![*source],
         Inst::RegexIsMatch { pattern, input, .. } => vec![*pattern, *input],
         Inst::RegexFind { pattern, input, .. } => vec![*pattern, *input],

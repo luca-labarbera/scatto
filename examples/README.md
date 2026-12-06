@@ -8,6 +8,7 @@ Run these projects locally with the commands in their READMEs:
 
 - [Clean up text with regex](extensions/text-cleanup/README.md)
 - [Read TOML settings and wait](extensions/configured-delay/README.md)
+- [Validate TOML and apply defaults](extensions/toml-defaults/README.md)
 - [Extract links and text from HTML](extensions/html-extract/README.md)
 
 The standalone sources include `hello` and `result`, which print 42, and

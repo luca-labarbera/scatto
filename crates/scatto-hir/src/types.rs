@@ -140,6 +140,8 @@ impl Type {
     pub const TomlStringResult: Self = Self(126);
     pub const TomlIntResult: Self = Self(127);
     pub const TomlBoolResult: Self = Self(128);
+    pub const TomlSchemaError: Self = Self(129);
+    pub const TomlSchemaResult: Self = Self(130);
 
     pub const Int: Self = Self::I64;
     pub const Float: Self = Self::F64;
@@ -250,6 +252,7 @@ pub enum TypeKind {
     JsonValue,
     JsonError,
     TomlError,
+    TomlSchemaError,
     HtmlDocument,
     HtmlNode,
     HtmlError,
@@ -747,6 +750,11 @@ impl Default for TypeTable {
                 Type::TomlBoolResult,
                 TypeKind::Result(Type::Bool, Type::TomlError),
             ),
+            (Type::TomlSchemaError, TypeKind::TomlSchemaError),
+            (
+                Type::TomlSchemaResult,
+                TypeKind::Result(Type::TomlDocument, Type::TomlSchemaError),
+            ),
         ] {
             table.insert_fixed(id, kind);
         }
@@ -838,6 +846,7 @@ impl TypeTable {
             | TypeKind::JsonValue
             | TypeKind::JsonError
             | TypeKind::TomlError
+            | TypeKind::TomlSchemaError
             | TypeKind::HtmlDocument
             | TypeKind::HtmlNode
             | TypeKind::HtmlError
@@ -925,6 +934,7 @@ impl TypeTable {
             | TypeKind::JsonValue
             | TypeKind::JsonError
             | TypeKind::TomlError
+            | TypeKind::TomlSchemaError
             | TypeKind::HtmlDocument
             | TypeKind::HtmlNode
             | TypeKind::HtmlError
@@ -992,6 +1002,7 @@ impl TypeTable {
             | TypeKind::JsonValue
             | TypeKind::JsonError
             | TypeKind::TomlError
+            | TypeKind::TomlSchemaError
             | TypeKind::HtmlDocument
             | TypeKind::HtmlNode
             | TypeKind::HtmlError
@@ -1063,6 +1074,7 @@ impl TypeTable {
             | TypeKind::JsonValue
             | TypeKind::JsonError
             | TypeKind::TomlError
+            | TypeKind::TomlSchemaError
             | TypeKind::HtmlDocument
             | TypeKind::HtmlNode
             | TypeKind::HtmlError
@@ -1143,6 +1155,7 @@ impl TypeTable {
             TypeKind::JsonValue => "Value".to_owned(),
             TypeKind::JsonError => "JsonError".to_owned(),
             TypeKind::TomlError => "TomlError".to_owned(),
+            TypeKind::TomlSchemaError => "TomlSchemaError".to_owned(),
             TypeKind::HtmlDocument => "HtmlDocument".to_owned(),
             TypeKind::HtmlNode => "HtmlNode".to_owned(),
             TypeKind::HtmlError => "HtmlError".to_owned(),

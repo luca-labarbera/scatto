@@ -309,6 +309,7 @@ struct RuntimeIds {
     json_is_null: FuncId,
     toml_parse: FuncId,
     toml_get: FuncId,
+    toml_apply_schema: FuncId,
     regex_compile: FuncId,
     regex_is_match: FuncId,
     regex_find: FuncId,
@@ -422,6 +423,7 @@ struct RuntimeRefs {
     json_is_null: FuncRef,
     toml_parse: FuncRef,
     toml_get: FuncRef,
+    toml_apply_schema: FuncRef,
     regex_compile: FuncRef,
     regex_is_match: FuncRef,
     regex_find: FuncRef,
@@ -859,6 +861,8 @@ fn define_async_poll(
             json_is_null: module.declare_func_in_func(runtime_ids.json_is_null, builder.func),
             toml_parse: module.declare_func_in_func(runtime_ids.toml_parse, builder.func),
             toml_get: module.declare_func_in_func(runtime_ids.toml_get, builder.func),
+            toml_apply_schema: module
+                .declare_func_in_func(runtime_ids.toml_apply_schema, builder.func),
             regex_compile: module.declare_func_in_func(runtime_ids.regex_compile, builder.func),
             regex_is_match: module.declare_func_in_func(runtime_ids.regex_is_match, builder.func),
             regex_find: module.declare_func_in_func(runtime_ids.regex_find, builder.func),
@@ -1403,6 +1407,7 @@ fn collect_container_types(
         | TypeKind::JsonValue
         | TypeKind::JsonError
         | TypeKind::TomlError
+        | TypeKind::TomlSchemaError
         | TypeKind::HtmlError
         | TypeKind::RegexError
         | TypeKind::PathError
@@ -2129,6 +2134,7 @@ fn instruction_result_type(
         Inst::TomlGetString { result, .. } => (*result, Type::TomlStringResult),
         Inst::TomlGetInt { result, .. } => (*result, Type::TomlIntResult),
         Inst::TomlGetBool { result, .. } => (*result, Type::TomlBoolResult),
+        Inst::TomlApplySchema { result, .. } => (*result, Type::TomlSchemaResult),
         Inst::RegexCompile { result, .. } => (*result, Type::RegexPatternResult),
         Inst::RegexIsMatch { result, .. } => (*result, Type::RegexBoolResult),
         Inst::RegexFind { result, .. } => (*result, Type::RegexFindResult),
@@ -2258,7 +2264,8 @@ fn contains_managed(program: &Program, layouts: &Layouts, ty: Type) -> Result<bo
             | OpaqueKind::TomlDocument
             | OpaqueKind::SqlValue,
         )
-        | TypeKind::JsonError => Ok(true),
+        | TypeKind::JsonError
+        | TypeKind::TomlSchemaError => Ok(true),
         TypeKind::Nominal { .. } if is_distinct_type(program, ty) => contains_managed(
             program,
             layouts,
@@ -2423,7 +2430,10 @@ fn root_descriptor_node(
                 fields: descriptor_fields,
             })
         }
-        TypeKind::Option(_) | TypeKind::Result(_, _) | TypeKind::Nominal { .. } => {
+        TypeKind::Option(_)
+        | TypeKind::Result(_, _)
+        | TypeKind::TomlSchemaError
+        | TypeKind::Nominal { .. } => {
             let variants = layouts.variants(ty).ok_or_else(|| {
                 CodegenError::Internal("managed enum type has no variant layout".to_owned())
             })?;
@@ -2640,6 +2650,7 @@ fn layout_descriptor_node(
         TypeKind::Option(_)
         | TypeKind::Result(_, _)
         | TypeKind::TomlError
+        | TypeKind::TomlSchemaError
         | TypeKind::Nominal { .. } => {
             let variants = layouts.variants(ty).ok_or_else(|| {
                 CodegenError::Internal("container enum has no variant layout".to_owned())
@@ -2975,6 +2986,8 @@ fn define_mir_function(
             json_is_null: module.declare_func_in_func(runtime_ids.json_is_null, builder.func),
             toml_parse: module.declare_func_in_func(runtime_ids.toml_parse, builder.func),
             toml_get: module.declare_func_in_func(runtime_ids.toml_get, builder.func),
+            toml_apply_schema: module
+                .declare_func_in_func(runtime_ids.toml_apply_schema, builder.func),
             regex_compile: module.declare_func_in_func(runtime_ids.regex_compile, builder.func),
             regex_is_match: module.declare_func_in_func(runtime_ids.regex_is_match, builder.func),
             regex_find: module.declare_func_in_func(runtime_ids.regex_find, builder.func),
@@ -5718,6 +5731,26 @@ impl FunctionEmitter<'_, '_> {
                 *path,
                 scatto_abi::TOML_GET_BOOL,
             ),
+            Inst::TomlApplySchema {
+                result,
+                document,
+                schema,
+            } => {
+                let document = self.scalar(*document)?;
+                let schema = self.scalar(*schema)?;
+                let slot = self.text_result_slot(Type::TomlSchemaResult)?;
+                let output = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.builder.ins().call(
+                    self.runtime_refs.toml_apply_schema,
+                    &[document, schema, output],
+                );
+                let value = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.define(
+                    *result,
+                    MachineValue::Aggregate(value),
+                    Type::TomlSchemaResult,
+                )
+            }
             Inst::RegexCompile { result, source } => self.emit_regex_result(
                 *result,
                 Type::RegexPatternResult,
@@ -8478,6 +8511,13 @@ fn declare_runtime_imports(
             &[types::I64, types::I64, types::I64, types::I64],
             None,
         )?,
+        toml_apply_schema: import(
+            module,
+            scatto_abi::RUNTIME_TOML_APPLY_SCHEMA_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I64],
+            None,
+        )?,
         regex_compile: import(
             module,
             scatto_abi::RUNTIME_REGEX_COMPILE_SYMBOL,
@@ -8991,6 +9031,7 @@ fn machine_type(program: &Program, ty: Type) -> Option<cranelift_codegen::ir::Ty
         | TypeKind::JsonValue
         | TypeKind::JsonError
         | TypeKind::TomlError
+        | TypeKind::TomlSchemaError
         | TypeKind::HtmlError
         | TypeKind::RegexError
         | TypeKind::PathError
@@ -9016,6 +9057,7 @@ fn is_aggregate_type(program: &Program, ty: Type) -> bool {
         | TypeKind::JsonValue
         | TypeKind::JsonError
         | TypeKind::TomlError
+        | TypeKind::TomlSchemaError
         | TypeKind::HtmlError
         | TypeKind::RegexError
         | TypeKind::PathError
@@ -9256,6 +9298,55 @@ mod tests {
                 }],
             }],
         }
+    }
+
+    #[test]
+    fn toml_schema_result_root_descriptor_scans_only_managed_payloads() {
+        let program = unit_program();
+        let layouts = Layouts::new(&program).expect("layouts");
+        assert!(contains_managed(&program, &layouts, Type::TomlSchemaError).expect("managed"));
+        assert!(contains_managed(&program, &layouts, Type::TomlSchemaResult).expect("managed"));
+
+        let descriptor = root_descriptor_node(&program, &layouts, Type::TomlSchemaResult, 0)
+            .expect("schema result root descriptor");
+        let RootDescriptorNode::Enum {
+            size,
+            align,
+            variants,
+        } = descriptor
+        else {
+            panic!("TomlSchemaResult must use a tagged root descriptor");
+        };
+        assert_eq!((size, align), (24, 8));
+        assert_eq!(variants.len(), 2);
+        assert_eq!(variants[0].len(), 1);
+        assert_eq!(variants[0][0].0, 8);
+        let RootDescriptorNode::Enum {
+            size: error_size,
+            align: error_align,
+            variants: error_variants,
+        } = &variants[0][0].1
+        else {
+            panic!("TomlSchemaError payload must use a tagged root descriptor");
+        };
+        assert_eq!((*error_size, *error_align), (16, 8));
+        assert_eq!(error_variants.len(), 6);
+        assert!(error_variants[0].is_empty(), "Syntax carries only an Int");
+        for variant in &error_variants[1..=4] {
+            assert_eq!(variant.len(), 1);
+            assert_eq!(variant[0].0, 8);
+            assert!(matches!(
+                &variant[0].1,
+                RootDescriptorNode::Pointer { size: 8, align: 8 }
+            ));
+        }
+        assert!(error_variants[5].is_empty(), "Limit carries no payload");
+        assert_eq!(variants[1].len(), 1);
+        assert_eq!(variants[1][0].0, 8);
+        assert!(matches!(
+            &variants[1][0].1,
+            RootDescriptorNode::Pointer { size: 8, align: 8 }
+        ));
     }
 
     fn time_sleep_program() -> Program {

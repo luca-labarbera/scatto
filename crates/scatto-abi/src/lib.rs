@@ -1,7 +1,7 @@
 pub mod http_server;
 pub mod sqlite;
 
-pub const ABI_VERSION: &str = "0.46.0";
+pub const ABI_VERSION: &str = "0.47.0";
 
 /// Opt-in network adapter archive resolved beside the compiler when a checked
 /// program uses the `Network` effect (ADR 0067, packaging option 2). The base
@@ -46,6 +46,7 @@ pub const RUNTIME_TEXT_FROM_UTF8_SYMBOL: &str = "scatto_rt_text_from_utf8";
 pub const RUNTIME_TEXT_DECODE_SYMBOL: &str = "scatto_rt_text_decode";
 pub const RUNTIME_TOML_PARSE_SYMBOL: &str = "scatto_rt_toml_parse";
 pub const RUNTIME_TOML_GET_SYMBOL: &str = "scatto_rt_toml_get";
+pub const RUNTIME_TOML_APPLY_SCHEMA_SYMBOL: &str = "scatto_rt_toml_apply_schema";
 pub const OBJECT_KIND_TOML: u16 = 8;
 pub const TOML_GET_STRING: u64 = 1;
 pub const TOML_GET_INT: u64 = 2;
@@ -55,6 +56,12 @@ pub const TOML_ERROR_LIMIT: u32 = 1;
 pub const TOML_ERROR_INVALID_PATH: u32 = 2;
 pub const TOML_ERROR_MISSING: u32 = 3;
 pub const TOML_ERROR_WRONG_TYPE: u32 = 4;
+pub const TOML_SCHEMA_ERROR_SYNTAX: u32 = 0;
+pub const TOML_SCHEMA_ERROR_INVALID_SCHEMA: u32 = 1;
+pub const TOML_SCHEMA_ERROR_MISSING: u32 = 2;
+pub const TOML_SCHEMA_ERROR_WRONG_TYPE: u32 = 3;
+pub const TOML_SCHEMA_ERROR_UNKNOWN_FIELD: u32 = 4;
+pub const TOML_SCHEMA_ERROR_LIMIT: u32 = 5;
 pub const CHARSET_ERROR_UNKNOWN_ENCODING: u32 = 0;
 pub const CHARSET_ERROR_INVALID_SEQUENCE: u32 = 1;
 pub const CHARSET_ERROR_LIMIT: u32 = 2;
@@ -358,7 +365,7 @@ pub struct TaskJoinSpec {
     pub error_output_size: u64,
 }
 
-/// Complete native runtime entry-point inventory for ABI `0.46.0`.
+/// Complete native runtime entry-point inventory for ABI `0.47.0`.
 ///
 /// This list is checked against `docs/22-native-adapter-inventory.md`. It
 /// intentionally covers internal and test-only symbols too; generated code may
@@ -477,6 +484,7 @@ pub const ALL_RUNTIME_SYMBOLS: &[&str] = &[
     RUNTIME_TEXT_DECODE_SYMBOL,
     RUNTIME_TOML_PARSE_SYMBOL,
     RUNTIME_TOML_GET_SYMBOL,
+    RUNTIME_TOML_APPLY_SCHEMA_SYMBOL,
     RUNTIME_TEXT_SLICE_SYMBOL,
     RUNTIME_TEXT_TO_UTF8_SYMBOL,
     RUNTIME_TIME_MONOTONIC_MS_SYMBOL,
@@ -596,6 +604,7 @@ pub const M3_RUNTIME_SYMBOLS: &[&str] = &[
     RUNTIME_TEXT_DECODE_SYMBOL,
     RUNTIME_TOML_PARSE_SYMBOL,
     RUNTIME_TOML_GET_SYMBOL,
+    RUNTIME_TOML_APPLY_SCHEMA_SYMBOL,
     RUNTIME_TEXT_TO_UTF8_SYMBOL,
     RUNTIME_TEXT_SLICE_SYMBOL,
     RUNTIME_CONSOLE_PRINT_STRING_SYMBOL,

@@ -1685,6 +1685,20 @@ impl<'a> FunctionLowerer<'a> {
                             path: *path,
                         })
                     }
+                    CallTarget::Builtin(BuiltinFunction::TomlApplySchema) => {
+                        let [document, schema] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "toml.apply_schema requires a document and schema",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::TomlApplySchema {
+                            result,
+                            document: *document,
+                            schema: *schema,
+                        })
+                    }
                     CallTarget::Builtin(BuiltinFunction::RegexCompile) => {
                         let [source] = values.as_slice() else {
                             return Err(self.invalid(
@@ -3028,6 +3042,12 @@ impl<'a> FunctionLowerer<'a> {
                 1..=4 => Ok(Vec::new()),
                 _ => Err(self.invalid("invalid TomlError tag during MIR lowering", None)),
             },
+            scatto_hir::TypeKind::TomlSchemaError => match tag {
+                0 => Ok(vec![Type::Int]),
+                1..=4 => Ok(vec![Type::String]),
+                5 => Ok(Vec::new()),
+                _ => Err(self.invalid("invalid TomlSchemaError tag during MIR lowering", None)),
+            },
             scatto_hir::TypeKind::RegexError => match tag {
                 0..=5 => Ok(Vec::new()),
                 _ => Err(self.invalid("invalid RegexError tag during MIR lowering", None)),
@@ -3392,6 +3412,7 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::TomlGetString { result, .. }
             | Inst::TomlGetInt { result, .. }
             | Inst::TomlGetBool { result, .. }
+            | Inst::TomlApplySchema { result, .. }
             | Inst::RegexCompile { result, .. }
             | Inst::RegexIsMatch { result, .. }
             | Inst::RegexFind { result, .. }
@@ -3523,6 +3544,7 @@ fn constructor_tag(constructor: Constructor) -> u32 {
         Constructor::RandomError(variant) => variant.index(),
         Constructor::JsonError(variant) => variant.index(),
         Constructor::TomlError(variant) => variant.index(),
+        Constructor::TomlSchemaError(variant) => variant.index(),
         Constructor::RegexError(variant) => variant.index(),
         Constructor::HtmlError(variant) => variant.index(),
         Constructor::HttpError(variant) => variant.index(),

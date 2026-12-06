@@ -299,6 +299,7 @@ fn unique_push_element_is_copyable(program: &Program, element: crate::Type) -> b
             | TypeKind::JsonValue
             | TypeKind::JsonError
             | TypeKind::TomlError
+            | TypeKind::TomlSchemaError
             | TypeKind::HtmlError
             | TypeKind::RegexError
             | TypeKind::PathError

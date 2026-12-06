@@ -211,6 +211,7 @@ pub enum Constructor {
     RandomError(RandomErrorVariant),
     JsonError(JsonErrorVariant),
     TomlError(TomlErrorVariant),
+    TomlSchemaError(TomlSchemaErrorVariant),
     HtmlError(HtmlErrorVariant),
     RegexError(RegexErrorVariant),
     HttpError(HttpErrorVariant),
@@ -533,6 +534,50 @@ impl TomlErrorVariant {
             "InvalidPath" => Some(Self::InvalidPath),
             "Missing" => Some(Self::Missing),
             "WrongType" => Some(Self::WrongType),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum TomlSchemaErrorVariant {
+    Syntax,
+    InvalidSchema,
+    Missing,
+    WrongType,
+    UnknownField,
+    Limit,
+}
+
+impl TomlSchemaErrorVariant {
+    pub const ALL: [Self; 6] = [
+        Self::Syntax,
+        Self::InvalidSchema,
+        Self::Missing,
+        Self::WrongType,
+        Self::UnknownField,
+        Self::Limit,
+    ];
+
+    pub const fn index(self) -> u32 {
+        match self {
+            Self::Syntax => 0,
+            Self::InvalidSchema => 1,
+            Self::Missing => 2,
+            Self::WrongType => 3,
+            Self::UnknownField => 4,
+            Self::Limit => 5,
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "Syntax" => Some(Self::Syntax),
+            "InvalidSchema" => Some(Self::InvalidSchema),
+            "Missing" => Some(Self::Missing),
+            "WrongType" => Some(Self::WrongType),
+            "UnknownField" => Some(Self::UnknownField),
+            "Limit" => Some(Self::Limit),
             _ => None,
         }
     }
@@ -1009,6 +1054,7 @@ pub enum BuiltinFunction {
     TomlGetString,
     TomlGetInt,
     TomlGetBool,
+    TomlApplySchema,
     HtmlParse,
     HtmlSelect,
     HtmlText,
@@ -1166,6 +1212,7 @@ impl BuiltinFunction {
         Self::TomlGetString,
         Self::TomlGetInt,
         Self::TomlGetBool,
+        Self::TomlApplySchema,
         Self::HtmlParse,
         Self::HtmlSelect,
         Self::HtmlText,
@@ -1319,6 +1366,7 @@ impl BuiltinFunction {
             Self::TomlGetString => "get_string",
             Self::TomlGetInt => "get_int",
             Self::TomlGetBool => "get_bool",
+            Self::TomlApplySchema => "apply_schema",
             Self::HtmlParse => "parse",
             Self::HtmlSelect => "select",
             Self::HtmlText => "text",
@@ -1463,9 +1511,11 @@ impl BuiltinFunction {
             | Self::JsonAsString
             | Self::JsonAsInt => BuiltinModule::StdJson,
             Self::JsonAsBool | Self::JsonAsFloat | Self::JsonIsNull => BuiltinModule::StdJson,
-            Self::TomlParse | Self::TomlGetString | Self::TomlGetInt | Self::TomlGetBool => {
-                BuiltinModule::StdToml
-            }
+            Self::TomlParse
+            | Self::TomlGetString
+            | Self::TomlGetInt
+            | Self::TomlGetBool
+            | Self::TomlApplySchema => BuiltinModule::StdToml,
             Self::HtmlParse | Self::HtmlSelect | Self::HtmlText | Self::HtmlAttribute => {
                 BuiltinModule::StdHtml
             }
@@ -1624,6 +1674,7 @@ impl BuiltinFunction {
             Self::TomlGetString | Self::TomlGetInt | Self::TomlGetBool => {
                 &[Type::TomlDocument, Type::String]
             }
+            Self::TomlApplySchema => &[Type::TomlDocument, Type::String],
             Self::HtmlParse => &[Type::String],
             Self::HtmlSelect => &[Type::HtmlDocument, Type::String],
             Self::HtmlText => &[Type::HtmlNode],
@@ -1777,6 +1828,7 @@ impl BuiltinFunction {
             Self::TomlGetString => Type::TomlStringResult,
             Self::TomlGetInt => Type::TomlIntResult,
             Self::TomlGetBool => Type::TomlBoolResult,
+            Self::TomlApplySchema => Type::TomlSchemaResult,
             Self::HtmlParse => Type::HtmlDocumentResult,
             Self::HtmlSelect => Type::HtmlNodeArrayResult,
             Self::HtmlText => Type::HtmlStringResult,
@@ -1958,6 +2010,7 @@ impl BuiltinFunction {
             | Self::TomlGetString
             | Self::TomlGetInt
             | Self::TomlGetBool
+            | Self::TomlApplySchema
             | Self::HtmlParse
             | Self::HtmlSelect
             | Self::HtmlText
@@ -2129,6 +2182,7 @@ impl BuiltinFunction {
             (BuiltinModule::StdToml, "get_string") => Some(Self::TomlGetString),
             (BuiltinModule::StdToml, "get_int") => Some(Self::TomlGetInt),
             (BuiltinModule::StdToml, "get_bool") => Some(Self::TomlGetBool),
+            (BuiltinModule::StdToml, "apply_schema") => Some(Self::TomlApplySchema),
             (BuiltinModule::StdHtml, "parse") => Some(Self::HtmlParse),
             (BuiltinModule::StdHtml, "select") => Some(Self::HtmlSelect),
             (BuiltinModule::StdHtml, "text") => Some(Self::HtmlText),

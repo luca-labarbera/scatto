@@ -851,6 +851,7 @@ fn is_builtin_type_name(name: &str) -> bool {
             | "JsonError"
             | "TomlDocument"
             | "TomlError"
+            | "TomlSchemaError"
             | "HtmlDocument"
             | "HtmlNode"
             | "HtmlError"
@@ -1485,6 +1486,7 @@ fn builtin_type(name: &str) -> Option<Type> {
         "JsonError" => Some(Type::JsonError),
         "TomlDocument" => Some(Type::TomlDocument),
         "TomlError" => Some(Type::TomlError),
+        "TomlSchemaError" => Some(Type::TomlSchemaError),
         "HtmlDocument" => Some(Type::HtmlDocument),
         "HtmlNode" => Some(Type::HtmlNode),
         "HtmlError" => Some(Type::HtmlError),

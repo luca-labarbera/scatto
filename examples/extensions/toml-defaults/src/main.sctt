@@ -1,0 +1,57 @@
+import std.io
+import std.toml
+
+fn print_bool(value: Bool) -> Unit effects [Console] {
+    if value {
+        io.print("true")
+    } else {
+        io.print("false")
+    }
+}
+
+fn show_settings(document: TomlDocument) -> Result<Unit, TomlError> effects [Console] {
+    io.print("normalized:")
+    print_bool(toml.get_bool(document, "/feature/enabled")?)
+    io.print_int(toml.get_int(document, "/service/network/timeout_ms")?)
+    return Ok(())
+}
+
+fn show_source(document: TomlDocument) -> Unit effects [Console] {
+    io.print("source:")
+    let enabled = toml.get_bool(document, "/feature/enabled")
+    let _printed = match enabled {
+        Ok(value) => print_bool(value),
+        Err(_) => io.print("source setting missing"),
+    }
+    let timeout = toml.get_int(document, "/service/network/timeout_ms")
+    let _printed_timeout = match timeout {
+        Err(TomlError.Missing) => io.print("timeout absent"),
+        _ => io.print("unexpected source timeout"),
+    }
+}
+
+fn show_both(normalized: TomlDocument, original: TomlDocument) -> Unit effects [Console] {
+    let shown = show_settings(normalized)
+    let _show_result = match shown {
+        Ok(_) => (),
+        Err(_) => io.print("normalized settings are invalid"),
+    }
+    show_source(original)
+}
+
+fn apply_defaults(document: TomlDocument) -> Unit effects [Console] {
+    let schema = "unknown = \"reject\"\n\n[[fields]]\npath = \"/feature/enabled\"\nkind = \"bool\"\ndefault = true\n\n[[fields]]\npath = \"/service/network/timeout_ms\"\nkind = \"int\"\ndefault = 250\n"
+    let normalized = toml.apply_schema(document, schema)
+    let _printed = match normalized {
+        Ok(settings) => show_both(settings, document),
+        Err(_) => io.print("configuration did not match its schema"),
+    }
+}
+
+fn main() -> Unit effects [Console] {
+    let parsed = toml.parse("[feature]\nenabled = false\n")
+    let _configured = match parsed {
+        Ok(document) => apply_defaults(document),
+        Err(_) => io.print("invalid input TOML"),
+    }
+}

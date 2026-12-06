@@ -743,6 +743,7 @@ fn infer_value_types(
             Inst::TomlGetString { .. } => Some(Type::TomlStringResult),
             Inst::TomlGetInt { .. } => Some(Type::TomlIntResult),
             Inst::TomlGetBool { .. } => Some(Type::TomlBoolResult),
+            Inst::TomlApplySchema { .. } => Some(Type::TomlSchemaResult),
             _ => None,
         };
         if let (Some(result), Some(ty)) = (inst_result(instruction), inferred) {
@@ -860,6 +861,7 @@ fn inst_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::TomlGetString { result, .. }
         | Inst::TomlGetInt { result, .. }
         | Inst::TomlGetBool { result, .. }
+        | Inst::TomlApplySchema { result, .. }
         | Inst::RegexCompile { result, .. }
         | Inst::RegexIsMatch { result, .. }
         | Inst::RegexFind { result, .. }
@@ -1013,6 +1015,9 @@ fn inst_uses(instruction: &Inst) -> Vec<ValueId> {
         Inst::TomlGetString { document, path, .. }
         | Inst::TomlGetInt { document, path, .. }
         | Inst::TomlGetBool { document, path, .. } => vec![*document, *path],
+        Inst::TomlApplySchema {
+            document, schema, ..
+        } => vec![*document, *schema],
         Inst::RegexCompile { source, .. } => vec![*source],
         Inst::RegexIsMatch { pattern, input, .. } => vec![*pattern, *input],
         Inst::RegexFind { pattern, input, .. } => vec![*pattern, *input],
@@ -1274,6 +1279,12 @@ fn remap_instruction(mut instruction: Inst, remap: &BTreeMap<ValueId, ValueId>) 
         | Inst::TomlGetBool { document, path, .. } => {
             apply(document);
             apply(path);
+        }
+        Inst::TomlApplySchema {
+            document, schema, ..
+        } => {
+            apply(document);
+            apply(schema);
         }
         Inst::RegexCompile { source, .. } => {
             apply(source);

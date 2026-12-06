@@ -660,6 +660,14 @@ fn constructor_markdown(analysis: &Analysis, constructor: Constructor) -> String
             };
             format!("```scatto\nTomlError.{variant:?}{payload}\n```")
         }
+        Constructor::TomlSchemaError(variant) => {
+            let payload = match variant {
+                scatto_hir::TomlSchemaErrorVariant::Syntax => "(offset)",
+                scatto_hir::TomlSchemaErrorVariant::Limit => "",
+                _ => "(path)",
+            };
+            format!("```scatto\nTomlSchemaError.{variant:?}{payload}\n```")
+        }
         Constructor::HtmlError(variant) => {
             if matches!(variant, scatto_hir::HtmlErrorVariant::InvalidSelector) {
                 format!("```scatto\nHtmlError.{variant:?}(offset)\n```")

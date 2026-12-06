@@ -727,6 +727,11 @@ pub enum Inst {
         document: ValueId,
         path: ValueId,
     },
+    TomlApplySchema {
+        result: ValueId,
+        document: ValueId,
+        schema: ValueId,
+    },
     RegexCompile {
         result: ValueId,
         source: ValueId,

@@ -469,6 +469,7 @@ std.toml.parse(source: String) -> Result<TomlDocument, TomlError>
 std.toml.get_string(document: TomlDocument, path: String) -> Result<String, TomlError>
 std.toml.get_int(document: TomlDocument, path: String) -> Result<Int, TomlError>
 std.toml.get_bool(document: TomlDocument, path: String) -> Result<Bool, TomlError>
+std.toml.apply_schema(document: TomlDocument, schema: String) -> Result<TomlDocument, TomlSchemaError>
 ```
 
 All operations are pure. Paths use an empty string for the root table and
@@ -481,3 +482,31 @@ type. A malformed path returns `InvalidPath`.
 `parse` uses the pinned TOML parser and reports `Syntax(offset)` with a
 zero-based UTF-8 byte offset. `Limit` covers the input, snapshot, path and
 structural limits listed in [ADR 0152](../adr/0152-bounded-toml-configuration.md).
+
+Use `apply_schema` to validate a document and fill defaults. The second
+argument is TOML text that describes the expected scalar fields:
+
+~~~toml
+unknown = "reject"
+
+[[fields]]
+path = "/server/port"
+kind = "int"
+default = 8080
+
+[[fields]]
+path = "/logging/enabled"
+kind = "bool"
+required = false
+~~~
+
+The result is a separate document. Existing values of the specified type
+stay in place, including zero, false and empty strings. A missing field
+without a default is an error unless `required = false`. Use
+`unknown = "allow"` to preserve fields outside the schema. Without an
+explicit setting, unknown fields are rejected.
+
+`TomlSchemaError` reports a schema syntax byte offset, a path within an invalid
+schema, or the path to a missing, wrongly typed or unknown config value.
+`Limit` covers bounded input, output and rule counts. See
+[ADR 0155](../adr/0155-toml-scalar-schemas-and-defaults.md).

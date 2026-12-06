@@ -414,6 +414,7 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
                 | Inst::TomlGetString { result, .. }
                 | Inst::TomlGetInt { result, .. }
                 | Inst::TomlGetBool { result, .. }
+                | Inst::TomlApplySchema { result, .. }
                 | Inst::TestAssertEqInt { result, .. }
                 | Inst::TestAssertBool { result, .. }
                 | Inst::SqliteCall { result, .. } => ids.push(*result),
@@ -1161,6 +1162,10 @@ fn read_bool(document: TomlDocument, path: String) -> Result<Bool, TomlError> {
     return toml.get_bool(document, path)
 }
 
+fn apply(document: TomlDocument, schema: String) -> Result<TomlDocument, TomlSchemaError> {
+    return toml.apply_schema(document, schema)
+}
+
 fn inspect(error: TomlError) -> Int {
     return match error {
         TomlError.Syntax(offset) => offset,
@@ -1168,6 +1173,17 @@ fn inspect(error: TomlError) -> Int {
         TomlError.InvalidPath => 2,
         TomlError.Missing => 3,
         TomlError.WrongType => 4,
+    }
+}
+
+fn inspect_schema(error: TomlSchemaError) -> Int {
+    return match error {
+        TomlSchemaError.Syntax(offset) => offset,
+        TomlSchemaError.InvalidSchema(_) => 1,
+        TomlSchemaError.Missing(_) => 2,
+        TomlSchemaError.WrongType(_) => 3,
+        TomlSchemaError.UnknownField(_) => 4,
+        TomlSchemaError.Limit => 5,
     }
 }
 
@@ -1200,6 +1216,11 @@ fn main() -> Unit {
         instructions
             .iter()
             .any(|instruction| matches!(instruction, Inst::TomlGetBool { .. }))
+    );
+    assert!(
+        instructions
+            .iter()
+            .any(|instruction| matches!(instruction, Inst::TomlApplySchema { .. }))
     );
 }
 

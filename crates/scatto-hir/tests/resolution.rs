@@ -1703,3 +1703,48 @@ fn read_bool(document: TomlDocument, path: String) -> Result<Bool, TomlError> {
         [CallTarget::Builtin(BuiltinFunction::TomlGetBool)]
     );
 }
+
+#[test]
+fn std_toml_apply_schema_resolves_with_closed_schema_errors() {
+    let analysis = analyze_sources(&[(
+        "src/main.sctt",
+        "\
+import std.toml
+
+fn apply(document: TomlDocument, schema: String) -> Result<TomlDocument, TomlSchemaError> {
+    return toml.apply_schema(document, schema)
+}
+",
+    )]);
+
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:?}",
+        analysis.diagnostics
+    );
+    assert_eq!(
+        analysis.types.kind(Type::TomlSchemaError),
+        &scatto_hir::TypeKind::TomlSchemaError
+    );
+    assert_eq!(
+        analysis.types.kind(Type::TomlSchemaResult),
+        &scatto_hir::TypeKind::Result(Type::TomlDocument, Type::TomlSchemaError)
+    );
+    assert_eq!(
+        scatto_hir::TomlSchemaErrorVariant::ALL.map(scatto_hir::TomlSchemaErrorVariant::index),
+        [0, 1, 2, 3, 4, 5]
+    );
+
+    let builtin = BuiltinFunction::TomlApplySchema;
+    assert_eq!(builtin.module(), scatto_hir::BuiltinModule::StdToml);
+    assert_eq!(
+        builtin.parameter_types(),
+        &[Type::TomlDocument, Type::String]
+    );
+    assert_eq!(builtin.return_type(), Type::TomlSchemaResult);
+    assert!(builtin.effects().is_empty());
+    assert_eq!(
+        calls(function(&analysis, "src/main.sctt", "apply")),
+        [CallTarget::Builtin(BuiltinFunction::TomlApplySchema)]
+    );
+}

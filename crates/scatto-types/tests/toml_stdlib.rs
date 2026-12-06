@@ -148,3 +148,88 @@ fn toml_documents_are_not_hash_keys() {
         "map.empty<TomlDocument, Int>()",
     );
 }
+
+#[test]
+fn toml_schema_builtin_has_the_result_type_and_error_patterns_bind_payloads() {
+    assert_no_errors(
+        r#"import std.toml as toml
+
+fn apply(document: TomlDocument, schema: String) -> Result<TomlDocument, TomlSchemaError> {
+    return toml.apply_schema(document, schema)
+}
+
+fn error_offset(error: TomlSchemaError) -> Int {
+    return match error {
+        TomlSchemaError.Syntax(offset) => offset,
+        TomlSchemaError.InvalidSchema(_) => 1,
+        TomlSchemaError.Missing(_) => 2,
+        TomlSchemaError.WrongType(_) => 3,
+        TomlSchemaError.UnknownField(_) => 4,
+        TomlSchemaError.Limit => 5,
+    }
+}
+
+fn error_text(error: TomlSchemaError) -> String {
+    return match error {
+        TomlSchemaError.Syntax(_) => "syntax",
+        TomlSchemaError.InvalidSchema(message) => message,
+        TomlSchemaError.Missing(path) => path,
+        TomlSchemaError.WrongType(path) => path,
+        TomlSchemaError.UnknownField(path) => path,
+        TomlSchemaError.Limit => "limit",
+    }
+}
+
+fn errors_equal(left: TomlSchemaError, right: TomlSchemaError) -> Bool {
+    return left == right
+}
+"#,
+    );
+}
+
+#[test]
+fn toml_apply_schema_rejects_wrong_argument_types_and_arity_with_exact_spans() {
+    assert_one_error(
+        "import std.toml as toml\nfn main() -> Unit { let _bad = toml.apply_schema(42, \"[fields]\") }\n",
+        DiagnosticCode::E2001,
+        "42",
+    );
+    assert_one_error(
+        "import std.toml as toml\nfn main(document: TomlDocument) -> Unit { let _bad = toml.apply_schema(document, true) }\n",
+        DiagnosticCode::E2001,
+        "true",
+    );
+    assert_one_error(
+        "import std.toml as toml\nfn main(document: TomlDocument) -> Unit { let _bad = toml.apply_schema(document) }\n",
+        DiagnosticCode::E2006,
+        "toml.apply_schema(document)",
+    );
+}
+
+#[test]
+fn toml_schema_error_constructors_enforce_payload_types_and_arities() {
+    assert_one_error(
+        "fn bad() -> TomlSchemaError { return TomlSchemaError.Syntax(\"not an offset\") }\n",
+        DiagnosticCode::E2001,
+        "\"not an offset\"",
+    );
+    assert_one_error(
+        "fn bad() -> TomlSchemaError { return TomlSchemaError.Missing(1) }\n",
+        DiagnosticCode::E2001,
+        "1",
+    );
+    assert_one_error(
+        "fn bad() -> TomlSchemaError { return TomlSchemaError.Limit(1) }\n",
+        DiagnosticCode::E2006,
+        "TomlSchemaError.Limit(1)",
+    );
+}
+
+#[test]
+fn toml_schema_error_patterns_must_be_exhaustive() {
+    assert_one_error(
+        "fn code(error: TomlSchemaError) -> Int { return match error { TomlSchemaError.Syntax(offset) => offset, TomlSchemaError.InvalidSchema(_) => 1, TomlSchemaError.Missing(_) => 2, TomlSchemaError.WrongType(_) => 3, TomlSchemaError.Limit => 4 } }\n",
+        DiagnosticCode::E2010,
+        "match error { TomlSchemaError.Syntax(offset) => offset, TomlSchemaError.InvalidSchema(_) => 1, TomlSchemaError.Missing(_) => 2, TomlSchemaError.WrongType(_) => 3, TomlSchemaError.Limit => 4 }",
+    );
+}

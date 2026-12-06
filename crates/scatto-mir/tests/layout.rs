@@ -305,6 +305,67 @@ fn main() -> Unit {
 }
 
 #[test]
+fn toml_schema_result_layout_matches_nested_runtime_words() {
+    let program = program(
+        "\
+import std.toml
+
+fn apply(document: TomlDocument, schema: String) -> Result<TomlDocument, TomlSchemaError> {
+    return toml.apply_schema(document, schema)
+}
+
+fn inspect(error: TomlSchemaError) -> Int {
+    return match error {
+        TomlSchemaError.Syntax(offset) => offset,
+        TomlSchemaError.InvalidSchema(_) => 1,
+        TomlSchemaError.Missing(_) => 2,
+        TomlSchemaError.WrongType(_) => 3,
+        TomlSchemaError.UnknownField(_) => 4,
+        TomlSchemaError.Limit => 5,
+    }
+}
+
+fn main() -> Unit {
+}
+",
+    );
+    let layouts = Layouts::new(&program).expect("layouts");
+    let error = layouts
+        .layout(Type::TomlSchemaError)
+        .expect("TomlSchemaError layout");
+    assert_eq!((error.size(), error.align()), (16, 8));
+    assert_eq!(layouts.payload_offset(Type::TomlSchemaError), Some(8));
+    assert_eq!(
+        layouts.variant_field_offset(Type::TomlSchemaError, 0, 0),
+        Some(8)
+    );
+    for tag in 1..=4 {
+        assert_eq!(
+            layouts.variant_field_offset(Type::TomlSchemaError, tag, 0),
+            Some(8)
+        );
+    }
+    assert_eq!(
+        layouts.variant_field_offset(Type::TomlSchemaError, 5, 0),
+        None
+    );
+
+    let result = layouts
+        .layout(Type::TomlSchemaResult)
+        .expect("TomlSchemaResult layout");
+    assert_eq!((result.size(), result.align()), (24, 8));
+    assert_eq!(layouts.payload_offset(Type::TomlSchemaResult), Some(8));
+    assert_eq!(
+        layouts.variant_field_offset(Type::TomlSchemaResult, 0, 0),
+        Some(8)
+    );
+    assert_eq!(
+        layouts.variant_field_offset(Type::TomlSchemaResult, 1, 0),
+        Some(8)
+    );
+}
+
+#[test]
 fn async_frames_preserve_payload_offsets_and_reserve_the_hidden_header() {
     let program = program(
         "\

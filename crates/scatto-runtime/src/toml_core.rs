@@ -7,6 +7,10 @@
 use std::borrow::Cow;
 use std::str;
 
+#[path = "toml_schema.rs"]
+mod schema;
+pub(super) use schema::{SchemaError, apply_schema};
+
 const MAGIC: &[u8; 8] = b"STOMLT01";
 const VERSION: u32 = 1;
 const HEADER_SIZE: usize = 40;
@@ -21,7 +25,8 @@ const TAG_OTHER: u32 = 5;
 const NO_NODE: u32 = u32::MAX;
 
 const MAX_INPUT_BYTES: usize = 2 * 1024 * 1024;
-const MAX_PATH_BYTES: usize = 4_096;
+pub(super) const MAX_SCHEMA_BYTES: usize = MAX_INPUT_BYTES;
+pub(super) const MAX_PATH_BYTES: usize = 4_096;
 const MAX_TABLE_ENTRIES: usize = 32_768;
 // The root table counts as depth one.
 const MAX_TABLE_DEPTH: usize = 32;

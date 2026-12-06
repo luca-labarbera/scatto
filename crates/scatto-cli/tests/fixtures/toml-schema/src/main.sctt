@@ -1,0 +1,154 @@
+import std.io
+import std.toml as toml
+
+fn main() -> Unit effects [Console] {
+    let _reported = match inspect() {
+        Ok(_) => io.print("toml-schema-ok"),
+        Err(_) => io.print("toml-schema-failed"),
+    }
+}
+
+fn toml_error_code(result: Result<String, TomlError>) -> Int {
+    let code = match result {
+        Ok(_) => 0,
+        Err(TomlError.Syntax(_)) => 1,
+        Err(TomlError.Limit) => 2,
+        Err(TomlError.InvalidPath) => 3,
+        Err(TomlError.Missing) => 4,
+        Err(TomlError.WrongType) => 5,
+    }
+    return code
+}
+
+fn report_schema_error(error: TomlSchemaError) -> Unit effects [Console] {
+    let _reported = match error {
+        TomlSchemaError.Syntax(_) => io.print_int(1),
+        TomlSchemaError.InvalidSchema(_) => io.print_int(2),
+        TomlSchemaError.Missing(path) => report_schema_path(3, path),
+        TomlSchemaError.WrongType(path) => report_schema_path(4, path),
+        TomlSchemaError.UnknownField(path) => report_schema_path(5, path),
+        TomlSchemaError.Limit => io.print_int(6),
+    }
+}
+
+fn report_schema_path(code: Int, path: String) -> Unit effects [Console] {
+    io.print_int(code)
+    io.print(path)
+}
+
+fn report_schema_result(result: Result<TomlDocument, TomlSchemaError>) -> Unit effects [Console] {
+    let _reported = match result {
+        Ok(_) => io.print_int(0),
+        Err(error) => report_schema_error(error),
+    }
+}
+
+fn print_bool(value: Bool) -> Unit effects [Console] {
+    if value {
+        io.print_int(1)
+    } else {
+        io.print_int(0)
+    }
+}
+
+fn default_schema() -> String {
+    return "unknown = \"reject\"\n[[fields]]\npath = \"/port\"\nkind = \"int\"\ndefault = 8080\n[[fields]]\npath = \"/enabled\"\nkind = \"bool\"\ndefault = true\n[[fields]]\npath = \"/empty\"\nkind = \"string\"\ndefault = \"filled\"\n[[fields]]\npath = \"/server/host\"\nkind = \"string\"\n[[fields]]\npath = \"/server/retries\"\nkind = \"int\"\ndefault = 3\n[[fields]]\npath = \"/profile/name\"\nkind = \"string\"\ndefault = \"guest\"\n[[fields]]\npath = \"/optional\"\nkind = \"string\"\nrequired = false\n[[fields]]\npath = \"/optional_default\"\nkind = \"string\"\nrequired = false\ndefault = \"optional-filled\"\n[[fields]]\npath = \"/a~1b~0c\"\nkind = \"string\""
+}
+
+fn retained_document() -> Result<TomlDocument, TomlSchemaError> {
+    let parsed = toml.parse("present = false\n")
+    let result = match parsed {
+        Ok(source) => toml.apply_schema(source, "unknown = \"reject\"\n[[fields]]\npath = \"/present\"\nkind = \"bool\"\n[[fields]]\npath = \"/profile/name\"\nkind = \"string\"\ndefault = \"retained-default\""),
+        Err(_) => Err(TomlSchemaError.Syntax(0)),
+    }
+    return result
+}
+
+fn check_defaults(document: TomlDocument, source: TomlDocument) -> Result<Unit, TomlError> effects [Console] {
+    io.print_int(0)
+    io.print_int(toml.get_int(document, "/port")?)
+    print_bool(toml.get_bool(document, "/enabled")?)
+    io.print(toml.get_string(document, "/empty")?)
+    io.print_int(toml.get_int(document, "/server/retries")?)
+    io.print(toml.get_string(document, "/profile/name")?)
+    io.print(toml.get_string(document, "/optional_default")?)
+    io.print(toml.get_string(document, "/a~1b~0c")?)
+    io.print_int(toml_error_code(toml.get_string(document, "/optional")))
+    io.print_int(toml_error_code(toml.get_string(source, "/profile/name")))
+    io.print_int(toml.get_int(source, "/port")?)
+    print_bool(toml.get_bool(source, "/enabled")?)
+    io.print(toml.get_string(source, "/empty")?)
+    return Ok(())
+}
+
+fn check_retained(document: TomlDocument) -> Result<Unit, TomlError> effects [Console] {
+    let pressure = toml.parse("pressure = \"managed allocation\"\n")?
+    let _pressure = toml.get_string(pressure, "/pressure")?
+    io.print_int(0)
+    io.print(toml.get_string(document, "/profile/name")?)
+    return Ok(())
+}
+
+fn check_allowed(document: TomlDocument) -> Result<Unit, TomlError> effects [Console] {
+    io.print_int(0)
+    io.print(toml.get_string(document, "/extra")?)
+    return Ok(())
+}
+
+fn report_unexpected_error(error: TomlSchemaError) -> Result<Unit, TomlError> effects [Console] {
+    report_schema_error(error)
+    return Err(TomlError.WrongType)
+}
+
+fn inspect() -> Result<Unit, TomlError> effects [Console] {
+    let source = toml.parse("port = 0\nenabled = false\nempty = \"\"\n\"a/b~c\" = \"slash-and-tilde\"\n[server]\nhost = \"localhost\"\n")?
+    let applied = toml.apply_schema(source, default_schema())
+    let checked = match applied {
+        Ok(document) => check_defaults(document, source),
+        Err(error) => report_unexpected_error(error),
+    }
+    let _checked = checked?
+
+    let scoped = retained_document()
+    let retained = match scoped {
+        Ok(document) => check_retained(document),
+        Err(error) => report_unexpected_error(error),
+    }
+    let _retained = retained?
+
+    let syntax_doc = toml.parse("known = 1\n")?
+    report_schema_result(toml.apply_schema(syntax_doc, "unknown = [\n"))
+
+    let duplicate_doc = toml.parse("known = 1\n")?
+    report_schema_result(toml.apply_schema(duplicate_doc, "unknown = \"allow\"\n[[fields]]\npath = \"/known\"\nkind = \"int\"\n[[fields]]\npath = \"/known\"\nkind = \"int\""))
+
+    let invalid_path_doc = toml.parse("known = 1\n")?
+    report_schema_result(toml.apply_schema(invalid_path_doc, "unknown = \"allow\"\n[[fields]]\npath = \"/bad~2path\"\nkind = \"string\""))
+
+    let invalid_default_doc = toml.parse("known = 1\n")?
+    report_schema_result(toml.apply_schema(invalid_default_doc, "unknown = \"allow\"\n[[fields]]\npath = \"/new\"\nkind = \"string\"\ndefault = 1"))
+
+    let missing_doc = toml.parse("known = 1\n")?
+    report_schema_result(toml.apply_schema(missing_doc, "unknown = \"allow\"\n[[fields]]\npath = \"/required\"\nkind = \"string\""))
+
+    let wrong_type_doc = toml.parse("port = \"eighty\"\n")?
+    report_schema_result(toml.apply_schema(wrong_type_doc, "unknown = \"allow\"\n[[fields]]\npath = \"/port\"\nkind = \"int\""))
+
+    let wrong_parent_doc = toml.parse("server = 1\n")?
+    report_schema_result(toml.apply_schema(wrong_parent_doc, "unknown = \"allow\"\n[[fields]]\npath = \"/server/host\"\nkind = \"string\"\ndefault = \"localhost\""))
+
+    let unknown_doc = toml.parse("zeta = 2\nalpha = 1\nknown = 3\n")?
+    let unknown_result = toml.apply_schema(unknown_doc, "[[fields]]\npath = \"/known\"\nkind = \"int\"")
+    let path_pressure = toml.parse("pressure = \"keep error path rooted\"\n")?
+    let _path_pressure = toml.get_string(path_pressure, "/pressure")?
+    report_schema_result(unknown_result)
+
+    let allowed_doc = toml.parse("known = 1\nextra = \"kept\"\n")?
+    let allowed = toml.apply_schema(allowed_doc, "unknown = \"allow\"\n[[fields]]\npath = \"/known\"\nkind = \"int\"")
+    let allowed_result = match allowed {
+        Ok(document) => check_allowed(document),
+        Err(error) => report_unexpected_error(error),
+    }
+    let _allowed = allowed_result?
+    return Ok(())
+}

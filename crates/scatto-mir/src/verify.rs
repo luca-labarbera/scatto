@@ -2652,6 +2652,34 @@ fn verify_instruction(
                 seen_values,
             )
         }
+        Inst::TomlApplySchema {
+            result,
+            document,
+            schema,
+        } => {
+            if value_type(function, block, *document, values)? != Type::TomlDocument {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "toml.apply_schema document must be TomlDocument",
+                ));
+            }
+            if value_type(function, block, *schema, values)? != Type::String {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "toml.apply_schema schema must be String",
+                ));
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::TomlSchemaResult,
+                values,
+                seen_values,
+            )
+        }
         Inst::RegexCompile { result, source } => {
             for (argument, expected) in [(*source, Type::String)] {
                 if value_type(function, block, argument, values)? != expected {
@@ -3541,6 +3569,16 @@ fn aggregate_field_types(
                 "TomlError construction requires tag 0..=4",
             )),
         },
+        TypeKind::TomlSchemaError => match variant {
+            Some(0) => Ok(vec![Type::Int]),
+            Some(1..=4) => Ok(vec![Type::String]),
+            Some(5) => Ok(Vec::new()),
+            _ => Err(function_error(
+                function,
+                Some(block),
+                "TomlSchemaError construction requires tag 0..=5",
+            )),
+        },
         TypeKind::RegexError => match variant {
             Some(0..=5) => Ok(Vec::new()),
             _ => Err(function_error(
@@ -3763,6 +3801,16 @@ fn tag_payload_types(
                 format!("TomlError tag {tag} is outside the closed tag set"),
             )),
         },
+        TypeKind::TomlSchemaError => match tag {
+            0 => Ok(vec![Type::Int]),
+            1..=4 => Ok(vec![Type::String]),
+            5 => Ok(Vec::new()),
+            _ => Err(function_error(
+                function,
+                Some(block),
+                format!("TomlSchemaError tag {tag} is outside the closed tag set"),
+            )),
+        },
         TypeKind::RegexError => match tag {
             0..=5 => Ok(Vec::new()),
             _ => Err(function_error(
@@ -3933,6 +3981,7 @@ fn is_equality_capable(program: &Program, layouts: &Layouts, ty: Type, depth: us
         | TypeKind::RandomError
         | TypeKind::JsonError
         | TypeKind::TomlError
+        | TypeKind::TomlSchemaError
         | TypeKind::HtmlError
         | TypeKind::RegexError
         | TypeKind::PathError

@@ -1022,3 +1022,13 @@ millisecond delay. The result uses the existing 8-byte layout
 `Result<Unit, TaskError>` at the start of its private frame. Generated code
 awaits the handle through the checked task protocol. Polling arms a
 monotonic timer and parks. Task removal clears the timer.
+
+## TOML scalar schemas and defaults (ABI 0.47.0, D193)
+
+`scatto_rt_toml_apply_schema(TomlDocument*, String*, output)` reads a
+TOML snapshot and explicit schema source. It writes the resulting document
+or a `TomlSchemaError` through the 24-byte Result slot. The result tag is a
+u32 at byte 0. Success stores the document pointer at byte 8. Error stores
+its u32 tag at byte 8 and an i64 Syntax offset or managed String path at
+byte 16 where applicable. The result descriptor traces only the document
+for success or the path for an error that carries one.

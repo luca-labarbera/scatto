@@ -1165,6 +1165,7 @@ fn instruction_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::TomlGetString { result, .. }
         | Inst::TomlGetInt { result, .. }
         | Inst::TomlGetBool { result, .. }
+        | Inst::TomlApplySchema { result, .. }
         | Inst::RegexCompile { result, .. }
         | Inst::RegexIsMatch { result, .. }
         | Inst::RegexFind { result, .. }
