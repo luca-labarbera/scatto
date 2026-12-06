@@ -17,8 +17,15 @@ Local macOS arm64 checks with Rust 1.97.1 and the existing SSD target
 - `./scripts/cargo clippy --workspace --all-targets --locked --offline -- -D warnings`: exit 0.
 - `./scripts/cargo fmt --all -- --check`, `python3 scripts/check_markdown_links.py` and `git diff --check`: exit 0.
 
-ABI 0.42.0 is reserved after D180's ABI 0.41.0. Integration and the full
-workspace gate on the combined base are pending.
+Implementation commit `33af512` follows D180 and adds runtime ABI 0.42.0.
+On this combined source, the offline workspace suite
+(`./scripts/cargo test --workspace --all-targets --locked --offline`) passed
+with `SCATTO_HTTP_SERVER_ADAPTER_ARCHIVE` set to the SSD target's debug
+archive, built with `./scripts/cargo build --locked --offline -p scatto-http-server-adapter`.
+Clippy workspace, formatter and link checks also passed. The suite included
+129 CLI integration tests and checks of the 108 runtime ABI/P7 entries.
+`python3 scripts/test_prepare_release_assets.py` passed three unit tests.
+Linux verification remains open.
 
 
 ## BE-03 Map key membership proposal
