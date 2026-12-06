@@ -6946,3 +6946,14 @@ passed
 The earlier full-workspace attempt stopped at two skills-export integration
 failures, so no full-workspace pass is claimed. Release package and Linux
 hardware gates remain open.
+
+## Release 0.2.0 HTTP adapter packaging
+
+The release workflow builds the production `scatto-net-adapter` without
+`test-support` and includes it in both host packages. The extracted-toolchain
+smoke checks the HTTP client by handling a refused loopback connection without
+Rust or custom CA configuration. The workspace and standard-library versions
+advance to 0.2.0. Local macOS evidence before publication: the extracted package
+smoke passed with HTTP and SQLite; a production adapter also fetched a public
+HTTPS resource with certificate verification. Hosted macOS/Linux packaging and
+publication remain separate release gates.

@@ -15,7 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 INSTALLER = ROOT / "scripts/install.sh"
 TARGET = "aarch64-apple-darwin"
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 ARCHIVE_NAME = f"scatto-{VERSION}-{TARGET}.tar.gz"
 ARCHIVE_ROOT = f"scatto-{VERSION}-{TARGET}"
 
@@ -99,7 +99,7 @@ class InstallerTests(unittest.TestCase):
                 "HOME": str(self.home),
                 "PATH": f"{self.fake_bin}:/usr/bin:/bin",
                 "SCATTO_INSTALL_DIR": str(self.prefix),
-                "SCATTO_RELEASE_BASE_URL": "https://example.invalid/scatto/releases/download/v0.1.0",
+                "SCATTO_RELEASE_BASE_URL": "https://example.invalid/scatto/releases/download/v0.2.0",
                 "SCATTO_INSTALL_TEST_FIXTURES": str(self.fixtures),
             }
         )

@@ -12,7 +12,7 @@
 
 Scatto is a strictly typed language that compiles `.sctt` programs to native executables. Its compiler, project tools and machine-readable interfaces are designed to help AI agents understand, build and evolve software with clear feedback.
 
-> **Project status:** Scatto is under active development. Version `0.1.0` is the first versioned release target. The runtime still uses one managed worker (`N=1`), and production multi-worker execution is not enabled.
+> **Project status:** Scatto is under active development. Version `0.2.0` is available. The runtime still uses one managed worker (`N=1`), and production multi-worker execution is not enabled.
 
 ## Why Scatto
 
@@ -23,7 +23,7 @@ Scatto is a strictly typed language that compiles `.sctt` programs to native exe
 
 ## Build and run from source
 
-### Install Scatto 0.1.0
+### Install Scatto 0.2.0
 
 On macOS ARM64 or glibc-based Linux x86_64, install the published toolchain
 without Rust or Cargo:
@@ -66,7 +66,7 @@ The runtime archive and CLI are built separately; both are needed for native pro
 - Standard-library support for tasks, text and bytes, arrays and maps, files and paths, environment values, time, randomness and bounded JSON.
 - Structured task operations including `join2`, `try_join2` and `timeout`; execution is currently single-worker.
 - Typed holes and semantic inspection, including CLI schema/explanation and read-only MCP tools.
-- An experimental, opt-in HTTP adapter. The default runtime remains TLS-free.
+- An experimental HTTP adapter included precompiled with the toolchain. The default runtime remains TLS-free.
 
 The exact boundary is changing as milestones land. Check [implementation status](STATUS.md) before relying on a feature in production.
 
