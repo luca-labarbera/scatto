@@ -8,6 +8,9 @@ and run by the CLI integration test and therefore by CI. The generated
 `scatto new` project supplies the first executable example in
 `../docs/26-getting-started.md`.
 
+The local [text-cleanup recipe](extensions/text-cleanup/README.md) runs with
+the implemented `std.regex` API and needs no file or network permissions.
+
 `hello` prints 42; `result` prints 42; `refinement` prints 8080; `http` is a
 future API example requiring explicitly authorized network and should use a
 local mock in conformance; `hole` must fail with E5001. Adapt stage-specific

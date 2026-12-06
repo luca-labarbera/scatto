@@ -1,0 +1,34 @@
+import std.io
+import std.regex
+
+fn normalize_spacing(source: String) -> Result<String, RegexError> {
+    let spaces = regex.compile("[ ]+")?
+    return regex.replace_all(spaces, source, " ")
+}
+
+fn first_request_id(source: String) -> Result<Option<String>, RegexError> {
+    let request_id = regex.compile("REQ-[0-9]+")?
+    return regex.find(request_id, source)
+}
+
+fn run() -> Result<Unit, RegexError> effects [Console] {
+    let raw = "INFO     REQ-42      GET /users     200"
+    let cleaned = normalize_spacing(raw)?
+    io.print(cleaned)
+    let _ = match first_request_id(cleaned)? {
+        Some(value) => io.print(value),
+        None => io.print("no request id"),
+    }
+    let _ = match regex.compile("(?=x)") {
+        Err(RegexError.InvalidPattern) => io.print("invalid pattern"),
+        _ => io.print("unexpected pattern outcome"),
+    }
+    return Ok(())
+}
+
+fn main() -> Unit effects [Console] {
+    let _ = match run() {
+        Ok(_) => io.print("text-cleanup-ok"),
+        Err(_) => io.print("regex-error"),
+    }
+}
