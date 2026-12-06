@@ -962,3 +962,11 @@ Runtime ABI `0.40.0` adds `scatto_rt_json_object_len(Value*, output)` for
 count for an object, including zero for an empty object; a non-object returns
 `WrongType` at the selected RFC 6901 path. The runtime reads the immutable
 document and does not expose keys, copy a subtree or allocate on success.
+
+## JSON object key snapshots (ABI 0.41.0, ADR 0142/D180)
+
+Runtime ABI `0.41.0` adds `scatto_rt_json_object_keys(Value*, ArrayDescriptor*, output)`.
+The caller supplies the static `Array<String>` descriptor and writable 24-byte
+result storage. The existing Result layout stores either the Array pointer or
+a `JsonError`. The caller roots the document and the runtime roots the
+zero-initialized array while it copies the decoded names.

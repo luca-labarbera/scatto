@@ -1643,6 +1643,19 @@ impl<'a> FunctionLowerer<'a> {
                             value: *value,
                         })
                     }
+                    CallTarget::Builtin(BuiltinFunction::JsonObjectKeys) => {
+                        let [value] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "json.object_keys requires exactly one checked argument",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::JsonObjectKeys {
+                            result,
+                            value: *value,
+                        })
+                    }
                     CallTarget::Builtin(BuiltinFunction::JsonArrayGet) => {
                         let [value, index] = values.as_slice() else {
                             return Err(self.invalid(
@@ -3129,6 +3142,7 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::JsonHasField { result, .. }
             | Inst::JsonArrayLen { result, .. }
             | Inst::JsonObjectLen { result, .. }
+            | Inst::JsonObjectKeys { result, .. }
             | Inst::JsonArrayGet { result, .. }
             | Inst::JsonAsString { result, .. }
             | Inst::JsonAsInt { result, .. }

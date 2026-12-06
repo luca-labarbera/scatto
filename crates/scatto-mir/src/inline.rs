@@ -834,6 +834,7 @@ fn inst_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::JsonHasField { result, .. }
         | Inst::JsonArrayLen { result, .. }
         | Inst::JsonObjectLen { result, .. }
+        | Inst::JsonObjectKeys { result, .. }
         | Inst::JsonArrayGet { result, .. }
         | Inst::JsonAsString { result, .. }
         | Inst::JsonAsInt { result, .. }
@@ -984,6 +985,7 @@ fn inst_uses(instruction: &Inst) -> Vec<ValueId> {
         Inst::JsonHasField { value, name, .. } => vec![*value, *name],
         Inst::JsonArrayLen { value, .. } => vec![*value],
         Inst::JsonObjectLen { value, .. } => vec![*value],
+        Inst::JsonObjectKeys { value, .. } => vec![*value],
         Inst::JsonArrayGet { value, index, .. } => vec![*value, *index],
         Inst::JsonAsString { value, .. }
         | Inst::JsonAsInt { value, .. }
@@ -1224,6 +1226,7 @@ fn remap_instruction(mut instruction: Inst, remap: &BTreeMap<ValueId, ValueId>) 
         }
         Inst::JsonArrayLen { value, .. } => apply(value),
         Inst::JsonObjectLen { value, .. } => apply(value),
+        Inst::JsonObjectKeys { value, .. } => apply(value),
         Inst::JsonArrayGet { value, index, .. } => {
             apply(value);
             apply(index);

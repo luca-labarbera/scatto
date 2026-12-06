@@ -669,6 +669,10 @@ pub enum Inst {
         result: ValueId,
         value: ValueId,
     },
+    JsonObjectKeys {
+        result: ValueId,
+        value: ValueId,
+    },
     JsonArrayGet {
         result: ValueId,
         value: ValueId,

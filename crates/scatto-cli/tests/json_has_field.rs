@@ -47,14 +47,14 @@ fn runtime_archive() -> &'static Path {
 struct TempProject(PathBuf);
 
 impl TempProject {
-    fn new() -> Self {
+    fn new(fixture: &str) -> Self {
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("system clock is after Unix epoch")
             .as_nanos();
         let root = target_root()
             .join("tmp")
-            .join(format!("cli-json-has-field-{}-{nonce}", std::process::id()));
+            .join(format!("cli-{fixture}-{}-{nonce}", std::process::id()));
         fs::create_dir_all(root.join("src")).expect("project source directory is created");
         fs::write(
             root.join("scatto.toml"),
@@ -63,7 +63,9 @@ impl TempProject {
         .expect("project manifest is written");
         fs::copy(
             Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/fixtures/json-has-field/src/main.sctt"),
+                .join("tests/fixtures")
+                .join(fixture)
+                .join("src/main.sctt"),
             root.join("src/main.sctt"),
         )
         .expect("project source is copied");
@@ -89,7 +91,7 @@ impl Drop for TempProject {
 
 #[test]
 fn json_has_field_checks_present_absent_escaped_and_nested_wrong_type_under_gc_stress() {
-    let project = TempProject::new();
+    let project = TempProject::new("json-has-field");
     let output = project.run();
     assert!(
         output.status.success(),
@@ -99,6 +101,22 @@ fn json_has_field_checks_present_absent_escaped_and_nested_wrong_type_under_gc_s
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
         "1\n0\n1\n0\n/count\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn json_object_keys_preserves_decoded_order_and_key_liveness_under_gc_stress() {
+    let project = TempProject::new("json-object-keys");
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "JSON object keys fixture failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "4\nz\na/b\né\n\n0\n/a~1b\n"
     );
     assert!(output.stderr.is_empty());
 }

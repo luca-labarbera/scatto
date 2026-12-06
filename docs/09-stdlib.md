@@ -310,6 +310,10 @@ returns path-aware `WrongType` for any other JSON node. The runtime reads the
 same immutable document without constructing a node or exposing object keys;
 runtime ABI advances to `0.40.0`.
 
+D180/ADR 0142 adds `std.json.object_keys(Value) -> Result<Array<String>, JsonError>`.
+It copies decoded keys in document order, returns an empty array for an empty
+object and reports `WrongType` at the selected path for non-objects.
+
 Typed codec descriptors, source-level `Value` construction, object iteration
 and generic `json.decode<T>` remain deferred. They require a separate
 owner-approved contract and must not be inferred from this dynamic slice. No

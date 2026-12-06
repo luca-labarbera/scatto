@@ -63,3 +63,21 @@ fn main(value: Value) -> Unit {
 "#;
     assert_one_error(source, DiagnosticCode::E2006, "json.has_field(value)");
 }
+
+#[test]
+fn json_object_keys_requires_a_value_receiver() {
+    assert_one_error(
+        "import std.json\nfn main() -> Unit { let _bad = json.object_keys(42) }\n",
+        DiagnosticCode::E2001,
+        "42",
+    );
+}
+
+#[test]
+fn json_object_keys_requires_one_argument() {
+    assert_one_error(
+        "import std.json\nfn main() -> Unit { let _bad = json.object_keys() }\n",
+        DiagnosticCode::E2006,
+        "json.object_keys()",
+    );
+}

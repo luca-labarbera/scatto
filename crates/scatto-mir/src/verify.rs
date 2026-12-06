@@ -2582,6 +2582,23 @@ fn verify_instruction(
                 seen_values,
             )
         }
+        Inst::JsonObjectKeys { result, value } => {
+            if value_type(function, block, *value, values)? != Type::JsonValue {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "json.object_keys value must be Value",
+                ));
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::StringArrayJsonResult,
+                values,
+                seen_values,
+            )
+        }
         Inst::JsonArrayGet {
             result,
             value,

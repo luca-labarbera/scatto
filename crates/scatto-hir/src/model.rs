@@ -820,6 +820,7 @@ pub enum BuiltinFunction {
     JsonHasField,
     JsonArrayLen,
     JsonObjectLen,
+    JsonObjectKeys,
     JsonArrayGet,
     JsonAsString,
     JsonAsInt,
@@ -962,6 +963,7 @@ impl BuiltinFunction {
         Self::JsonHasField,
         Self::JsonArrayLen,
         Self::JsonObjectLen,
+        Self::JsonObjectKeys,
         Self::JsonArrayGet,
         Self::JsonAsString,
         Self::JsonAsInt,
@@ -1100,6 +1102,7 @@ impl BuiltinFunction {
             Self::JsonHasField => "has_field",
             Self::JsonArrayLen => "array_len",
             Self::JsonObjectLen => "object_len",
+            Self::JsonObjectKeys => "object_keys",
             Self::JsonArrayGet => "array_get",
             Self::JsonAsString => "as_string",
             Self::JsonAsInt => "as_int",
@@ -1236,6 +1239,7 @@ impl BuiltinFunction {
             | Self::JsonHasField
             | Self::JsonArrayLen
             | Self::JsonObjectLen
+            | Self::JsonObjectKeys
             | Self::JsonArrayGet
             | Self::JsonAsString
             | Self::JsonAsInt => BuiltinModule::StdJson,
@@ -1392,7 +1396,8 @@ impl BuiltinFunction {
             | Self::JsonAsFloat
             | Self::JsonIsNull
             | Self::JsonArrayLen
-            | Self::JsonObjectLen => &[Type::JsonValue],
+            | Self::JsonObjectLen
+            | Self::JsonObjectKeys => &[Type::JsonValue],
             Self::JsonField => &[Type::JsonValue, Type::String],
             Self::JsonHasField => &[Type::JsonValue, Type::String],
             Self::JsonArrayGet => &[Type::JsonValue, Type::Int],
@@ -1526,6 +1531,7 @@ impl BuiltinFunction {
             Self::RandomSecureBytes => Type::BytesRandomResult,
             Self::JsonParse | Self::JsonField | Self::JsonArrayGet => Type::JsonValueResult,
             Self::JsonHasField => Type::BoolJsonResult,
+            Self::JsonObjectKeys => Type::StringArrayJsonResult,
             Self::JsonStringify | Self::JsonAsString => Type::StringJsonResult,
             Self::JsonAsInt | Self::JsonArrayLen | Self::JsonObjectLen => Type::IntJsonResult,
             Self::JsonAsBool => Type::BoolJsonResult,
@@ -1681,6 +1687,7 @@ impl BuiltinFunction {
             | Self::JsonHasField
             | Self::JsonArrayLen
             | Self::JsonObjectLen
+            | Self::JsonObjectKeys
             | Self::JsonArrayGet
             | Self::JsonAsString
             | Self::JsonAsInt
@@ -1838,6 +1845,7 @@ impl BuiltinFunction {
             (BuiltinModule::StdJson, "has_field") => Some(Self::JsonHasField),
             (BuiltinModule::StdJson, "array_len") => Some(Self::JsonArrayLen),
             (BuiltinModule::StdJson, "object_len") => Some(Self::JsonObjectLen),
+            (BuiltinModule::StdJson, "object_keys") => Some(Self::JsonObjectKeys),
             (BuiltinModule::StdJson, "array_get") => Some(Self::JsonArrayGet),
             (BuiltinModule::StdJson, "as_string") => Some(Self::JsonAsString),
             (BuiltinModule::StdJson, "as_int") => Some(Self::JsonAsInt),

@@ -5,8 +5,11 @@ use std::str;
 
 use crate::{
     GC_MAX_ALLOCATION, OBJECT_DESCRIPTOR_MAGIC, OBJECT_DESCRIPTOR_VERSION, OBJECT_KIND_JSON,
-    OBJECT_KIND_STRING, ObjectDescriptor, alloc_raw, alloc_text, object_header,
-    object_payload_size, runtime_failure, validate_text_object,
+    OBJECT_KIND_STRING, ObjectDescriptor, POINTER_ROOT_DESCRIPTOR, ROOT_KIND_ARRAY,
+    ROOT_KIND_POINTER, RootEntry, alloc_raw, alloc_text, allocate_array, array_layout,
+    object_header, object_payload_size, read_descriptor_u16, runtime_failure, scatto_rt_roots_pop,
+    scatto_rt_roots_push, validate_object_descriptor, validate_root_descriptor_header,
+    validate_text_object,
 };
 
 const JSON_MAX_DEPTH: usize = 128;
@@ -862,10 +865,12 @@ fn write_json_value_result(output: *mut u8, document: usize, index: u32) {
     }
 }
 
-fn write_string_result(output: *mut u8, value: usize) {
+fn write_pointer_result(output: *mut u8, value: usize) {
     if output.is_null() {
         runtime_failure("scatto runtime: null JSON result storage\n");
     }
+    // SAFETY: callers supply the writable 24-byte JSON Result slot. Both
+    // String and Array success payloads contain one managed pointer.
     unsafe {
         ptr::write_bytes(output, 0, JSON_RESULT_SIZE);
         ptr::write_unaligned(
@@ -1003,7 +1008,7 @@ pub unsafe extern "C" fn scatto_rt_json_stringify(value: *const u8, output: *mut
     match write_node(&document, index, &mut serialized, 0) {
         Ok(()) => {
             let text = alloc_text(OBJECT_KIND_STRING, &serialized);
-            write_string_result(output, text);
+            write_pointer_result(output, text);
         }
         Err(failure) => write_error_result(output, failure),
     }
@@ -1146,6 +1151,71 @@ pub unsafe extern "C" fn scatto_rt_json_object_len(value: *const u8, output: *mu
     write_int_result(output, length);
 }
 
+/// Copies decoded member names in document order into a managed String array.
+///
+/// # Safety
+///
+/// `value` must reference a live, rooted `Value` for the whole call.
+/// `descriptor` must be the static compiler descriptor for `Array<String>`.
+/// `output` must point to a writable 24-byte `Result<Array<String>, JsonError>`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn scatto_rt_json_object_keys(
+    value: *const u8,
+    descriptor: usize,
+    output: *mut u8,
+) {
+    // SAFETY: the caller keeps the Value slot and its document rooted during
+    // all allocations, including those that consume a borrowed key slice.
+    let (document, index) = unsafe { read_value(value) };
+    let node = document.node(index);
+    if node.tag != JSON_NODE_OBJECT {
+        let failure = match document.path(index) {
+            Ok(path) => JsonFailure::new(ErrorKind::WrongType, path),
+            Err(failure) => failure,
+        };
+        write_error_result(output, failure);
+        return;
+    }
+
+    let descriptor = validate_object_descriptor(descriptor);
+    let (data_offset, element_size, element_align, stride) = array_layout(descriptor);
+    let blob = descriptor.root_blob;
+    let (_, _, child_offset) = validate_root_descriptor_header(blob, ROOT_KIND_ARRAY);
+    // array_layout has checked the child range before we read its kind.
+    if read_descriptor_u16(blob + child_offset, 6) != ROOT_KIND_POINTER
+        || element_size != size_of::<usize>()
+        || element_align != align_of::<usize>()
+        || stride != size_of::<usize>()
+    {
+        runtime_failure("scatto runtime: JSON object keys require a String array descriptor\n");
+    }
+
+    let count = document.object_len(node);
+    let _ = document.refs(node);
+    let array = allocate_array(descriptor, count);
+    let mut array_root = array;
+    let mut entry = RootEntry {
+        address: ptr::addr_of_mut!(array_root) as usize,
+        descriptor: &POINTER_ROOT_DESCRIPTOR as *const _ as usize,
+    };
+    // SAFETY: the entry and pointer slot stay live until the matching pop.
+    // allocate_array zeroed all pointer slots before publication.
+    unsafe { scatto_rt_roots_push(&mut entry, 1) };
+    for index in 0..count {
+        let (key, _) = document
+            .object_entry(node, index)
+            .unwrap_or_else(|| runtime_failure("scatto runtime: JSON object entry missing\n"));
+        let key = alloc_text(OBJECT_KIND_STRING, key);
+        let address = array + data_offset + index * stride;
+        // SAFETY: the rooted array has count initialized pointer slots at
+        // these offsets. No allocation occurs between creating and storing
+        // this key.
+        unsafe { ptr::write_unaligned(address as *mut usize, key) };
+    }
+    write_pointer_result(output, array);
+    scatto_rt_roots_pop();
+}
+
 /// Returns a shared managed view of one JSON array item.
 ///
 /// # Safety
@@ -1214,7 +1284,7 @@ pub unsafe extern "C" fn scatto_rt_json_as_string(value: *const u8, output: *mut
         return;
     }
     let text = alloc_text(OBJECT_KIND_STRING, document.data(node));
-    write_string_result(output, text);
+    write_pointer_result(output, text);
 }
 
 /// Copies an exact JSON integer into `Int`.

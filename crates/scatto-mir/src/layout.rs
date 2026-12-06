@@ -227,6 +227,9 @@ impl Layouts {
                             roots.insert(*next_payload);
                             roots.insert(*reply_payload);
                         }
+                        crate::Inst::JsonObjectKeys { .. } => {
+                            roots.insert(Type::StringArrayJsonResult);
+                        }
                         crate::Inst::HttpDefaults { .. } => {
                             roots.insert(crate::Type::RequestOptions);
                         }

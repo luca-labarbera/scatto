@@ -1,0 +1,34 @@
+import std.array
+import std.io
+import std.json
+
+fn main() -> Unit effects [Console] {
+    let _result = inspect()
+}
+
+fn read_keys() -> Result<Array<String>, JsonError> {
+    let root = json.parse("{\"z\":null,\"a\\/b\":42,\"\\u00e9\":true,\"\":false}")?
+    return json.object_keys(root)
+}
+
+fn inspect() -> Result<Unit, JsonError> effects [Console] {
+    let keys = read_keys()?
+    let root = json.parse("{\"a/b\":[1],\"empty\":{}}")?
+    io.print_int(array.len(keys))
+    for key in keys {
+        io.print(key)
+    }
+
+    let empty = json.field(root, "empty")?
+    let empty_keys = json.object_keys(empty)?
+    io.print_int(array.len(empty_keys))
+
+    let child = json.field(root, "a/b")?
+    let wrong_type = match json.object_keys(child) {
+        Ok(_) => "wrong-type-missed",
+        Err(JsonError.WrongType(path)) => path,
+        Err(_) => "wrong-error",
+    }
+    io.print(wrong_type)
+    return Ok(())
+}
