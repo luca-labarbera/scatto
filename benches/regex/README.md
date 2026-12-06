@@ -256,3 +256,52 @@ of 2,473 main-thread leaf samples before and
 8 of 2,428 after.
 [Raw measurements](../raw/regex-variable-prefix-ab-2026-12-06.json) include
 both runtime hashes, input hashes, scores and profile counts.
+
+## ASCII whole-word substitutions on 2026-12-06
+
+Apple M4 Pro, macOS 27.3 arm64, Scatto 0.2.0 with runtime ABI 0.46.0,
+Rust 1.97.1 and Python 3.14.7. Both Scatto variants used the same compiler
+and Release profile. The baseline runtime came from `184ae9b`. Two series
+used 15 rotated samples per workload, with 24,000 iterations per sample.
+The pattern `\b[0-9a-f]{11,13}\b` and the ASCII logs reproduce the
+unprefixed case from the previous comparison. The timed loop includes
+match, first-match extraction, replacement and character count.
+
+| Workload | Scatto before | Scatto after | Rust | Python |
+|---|---:|---:|---:|---:|
+| Unprefixed redaction, first series | 430 | 173 | 413.1 | 2,082.8 |
+| Unprefixed redaction, second series | 357 | 142 | 336.6 | 1,712.8 |
+| Same pattern, no match | 18 | 19 | 874.9 | 4,982.7 |
+
+Median loop times are in milliseconds. Additional runs used nine samples.
+The second lexical class uses `\b[A-Z]{2,6}\b`. The Unicode fixture
+places `é` before one ID in every four records to exercise full Unicode
+word boundaries. Every sample matched the expected output and score.
+
+| Workload | Scatto before | Scatto after | Rust | Python |
+|---|---:|---:|---:|---:|
+| Unprefixed replacement and output count | 346 | 131 | 336.6 | 1,698.4 |
+| Uppercase word tokens | 303 | 138 | 279.6 | 1,422.5 |
+| Unicode boundary fallback | 1,492 | 1,498 | 1,409.8 | 1,719.6 |
+| Variable-width redaction with a prefix | 124 | 127 | 166.7 | 326.9 |
+| Original fixed-width redaction | 125 | 125 | 166.1 | 320.2 |
+
+The no-match case gives Scatto the same subject on each iteration, so it
+can reuse the existing confirmed-miss cache. The fast path in ADR 0156
+applies to substitutions with the documented ASCII word-class shape. The
+Unicode case continues through the general engine.
+
+The baseline spent 1,316 forward
+and 322 reverse lazy-DFA leaf samples
+out of 2,450 main-thread samples. The updated
+runtime had 12 forward
+and 5 reverse samples
+out of 2,053. The separate profiles ran for
+three seconds at one-millisecond intervals with the same fixture and
+640,000 iterations. A bounded full DFA was also measured as an experiment.
+[Raw measurements](../raw/regex-ascii-whole-word-ab-2026-12-06.json) include
+platform, archive and Rust executable hashes, timings, scores and profile counts.
+
+After the runtime moved to ABI 0.47.0, nine more samples with `df2fcac`
+as the baseline measured 350 ms before and 136 ms after on the same redaction
+fixture. Rust measured 333.5 ms and Python 1,727.3 ms.

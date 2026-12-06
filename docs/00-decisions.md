@@ -191,6 +191,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D191 | IMPLEMENTED | ADR 0153 adds `await std.time.sleep(Int) -> Result<Unit,TaskError>` with declared Clock and Task effects. The task parks until its monotonic deadline and cancellation removes its timer through the existing scheduler. Runtime ABI 0.46.0 adds one entry. |
 | D192 | IMPLEMENTED | ADR 0154 confirms variable-width regex matches at candidates from a proven literal prefix after the first match. A conservative work bound covers the prefix scan, anchored search and fallback. Output, replacement count and UTF-8 checks remain in force under runtime ABI 0.46.0. |
 | D193 | IMPLEMENTED | ADR 0155 adds pure `std.toml.apply_schema(TomlDocument, String) -> Result<TomlDocument, TomlSchemaError>`. Scalar rules declare exact paths, types, required values and explicit defaults. Unknown keys are rejected by default. Successful application returns an independent snapshot. Runtime ABI 0.47.0 adds one entry. |
+| D194 | IMPLEMENTED | ADR 0156 scans whole words for bounded variable repetitions of ASCII word-character classes between ordinary word boundaries on ASCII input. The original managed operands, UTF-8 validation, output, match-count and search limits continue to apply. |
 
 D064 implementation note: the first slice now also rejects live `using`
 resources across `await`, rejects resource-bearing async payloads, validates

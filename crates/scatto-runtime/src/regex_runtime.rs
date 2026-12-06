@@ -9,7 +9,7 @@ use regex_syntax::ParserBuilder;
 
 use crate::{
     OBJECT_KIND_STRING, alloc_string, checked_utf8, managed_text_bytes, object_views,
-    runtime_failure, text_bytes_from_view,
+    regex_ascii_words::AsciiWordPattern, runtime_failure, text_bytes_from_view,
 };
 
 const MAX_PATTERN_BYTES: usize = 4_096;
@@ -51,6 +51,7 @@ struct CompiledRegex {
     minimum_match_len: Option<NonZeroUsize>,
     fixed_match_len: Option<NonZeroUsize>,
     replacement_prefix: Option<Prefilter>,
+    ascii_word: Option<AsciiWordPattern>,
 }
 
 thread_local! {
@@ -174,6 +175,7 @@ fn compile(pattern: &[u8]) -> Result<Rc<CompiledRegex>, RegexError> {
             minimum_match_len,
             fixed_match_len,
             replacement_prefix,
+            ascii_word: AsciiWordPattern::from_hir(&hir),
         });
         cache.push_front(Rc::clone(&compiled));
         if cache.len() > MAX_CACHE_ENTRIES {
@@ -420,7 +422,13 @@ fn bounded_replace_all(
         .minimum_match_len
         .and_then(|len| replacement_work_bound(input.len(), replacement.len(), len))
     {
-        let output = if let Some(width) = regex.fixed_match_len {
+        let output = if let Some(spans) = regex
+            .ascii_word
+            .as_ref()
+            .and_then(|pattern| pattern.spans(input))
+        {
+            replace_with_spans(input, replacement, spans)
+        } else if let Some(width) = regex.fixed_match_len {
             replace_with_spans(
                 input,
                 replacement,
@@ -755,6 +763,79 @@ mod tests {
         }
         assert!(compile(b"[0-9]+").unwrap().replacement_prefix.is_none());
         assert!(compile(b"(?:abc)?").unwrap().replacement_prefix.is_none());
+    }
+
+    #[test]
+    fn ascii_whole_word_replacement_matches_the_unicode_engine() {
+        let ascii = " ab ac abc ABC 123x 123 12 1234 abcde _abc abc_ a abababab z\0ab!";
+        let unicode = "éab abé a\u{301}ab ab\u{301} (ab) 🦀abc ab\u{200c} _abc ab_";
+        for pattern in [
+            r"\b[a-c]{2,4}\b",
+            r"\b[ab]{1,3}?\b",
+            r"(?-u:\b[0-9]{2,4}\b)",
+            r"(?i:\b[ab]{1,3}\b)",
+            r"\b[a-z_]{1,5}\b",
+            r"\b[0-9]{2,4}\b",
+        ] {
+            let compiled = compile(pattern.as_bytes()).unwrap();
+            let words = compiled.ascii_word.as_ref().unwrap();
+            let reference = regex::Regex::new(pattern).unwrap();
+            let expected: Vec<_> = reference
+                .find_iter(ascii)
+                .map(|m| (m.start(), m.end()))
+                .collect();
+            assert_eq!(
+                words.spans(ascii).unwrap().collect::<Vec<_>>(),
+                expected,
+                "{pattern}"
+            );
+            assert!(words.spans(unicode).is_none());
+            for input in ["", ascii, unicode] {
+                assert_eq!(
+                    bounded_replace_all(&compiled, input, "é$1")
+                        .unwrap()
+                        .as_deref()
+                        .unwrap_or(input),
+                    reference.replace_all(input, regex::NoExpand("é$1")),
+                    "{pattern:?} on {input:?}"
+                );
+            }
+        }
+        for pattern in [
+            r"\B[a-z]{2,4}\b",
+            r"\b[ab-]{2,4}\b",
+            r"\b[abé]{2,4}\b",
+            r"\b[ab]{0,4}\b",
+            r"\b[ab]{2,4}z\b",
+        ] {
+            assert!(
+                compile(pattern.as_bytes()).unwrap().ascii_word.is_none(),
+                "{pattern}"
+            );
+        }
+    }
+
+    #[test]
+    fn ascii_whole_word_replacement_preserves_work_and_output_limits() {
+        let compiled = compile(br"\b[a-c]{1,2}\b").unwrap();
+        assert!(compiled.ascii_word.is_some());
+        let input = "ab ".repeat(MAX_TEXT_BYTES / 3);
+        assert_eq!(
+            bounded_replace_all(&compiled, &input, "x"),
+            Err(RegexError::WorkLimit)
+        );
+        let replacement = "x".repeat(MAX_TEXT_BYTES);
+        assert_eq!(
+            bounded_replace_all(&compiled, "ab!", &replacement),
+            Err(RegexError::OutputLimit)
+        );
+        assert_eq!(
+            bounded_replace_all(&compiled, "ab", &replacement)
+                .unwrap()
+                .unwrap()
+                .len(),
+            MAX_TEXT_BYTES
+        );
     }
 
     #[test]

@@ -111,6 +111,17 @@ The totals were 5 native CLI tests, 11 checker tests and 13 runtime tests.
 The native timer fixture covers timer expiry and cancellation under GC stress.
 No hosted CI or release workflow was started.
 
+## ASCII whole-word regex substitution (D194 / ADR 0156)
+
+The runtime scans whole words for eligible ASCII substitutions after
+validating operands and bounding replacement work and output. On macOS
+Release the original unprefixed redaction measured 430 to 173 ms
+and 357 to 142 ms per 24,000 iterations. The full runtime
+suite, native CLI fixture under GC stress, formatting and runtime Clippy
+passed on macOS. The 19 focused regex tests passed on macOS and local
+emulated Linux x86_64 with ABI 0.47.0. That ABI's Release confirmation
+measured 350 to 136 ms. See the [benchmark record](benches/regex/README.md).
+
 ## Variable-width regex substitution (D192 / ADR 0154)
 
 When a variable-width regex has a proven literal prefix, the runtime can
