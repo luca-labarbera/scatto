@@ -153,6 +153,9 @@ fn compile(pattern: &[u8]) -> Result<Rc<CompiledRegex>, RegexError> {
                 meta::Config::new()
                     .match_kind(MatchKind::LeftmostFirst)
                     .utf8_empty(true)
+                    // Whole-match operations can use the existing lazy DFA
+                    // and bounded fallback without retaining a one-pass DFA.
+                    .onepass(false)
                     .nfa_size_limit(Some(MAX_COMPILED_BYTES))
                     .hybrid_cache_capacity(MAX_DFA_BYTES),
             )
@@ -682,6 +685,35 @@ mod tests {
                 bounded_replace_all(&regex, input, "$1").unwrap().as_deref(),
                 Some(expected)
             );
+        }
+    }
+
+    #[test]
+    fn anchored_capture_patterns_keep_whole_matches_and_literal_replacements() {
+        for (pattern, inputs) in [
+            (
+                r"^(?P<word>\b\p{L}+\b)[?!]?$",
+                ["élan!", "x_2", "è ?", "ciao"],
+            ),
+            (r"(?m)^(?P<first>ab|a)", ["ab\na", "xa\nab", "b", ""]),
+        ] {
+            let expected = regex::Regex::new(pattern).unwrap();
+            let compiled = compile(pattern.as_bytes()).unwrap();
+            for input in inputs {
+                assert_eq!(
+                    bounded_find(&compiled, input).unwrap(),
+                    expected.find(input).map(|found| found.as_str())
+                );
+                assert_eq!(
+                    bounded_is_match(&compiled, input),
+                    Ok(expected.is_match(input))
+                );
+                let replaced = bounded_replace_all(&compiled, input, "$1").unwrap();
+                assert_eq!(
+                    replaced.as_deref().unwrap_or(input),
+                    expected.replace_all(input, regex::NoExpand("$1"))
+                );
+            }
         }
     }
 
