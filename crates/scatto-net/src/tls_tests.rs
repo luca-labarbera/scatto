@@ -11,9 +11,10 @@ use rustls::{ServerConfig, ServerConnection, StreamOwned};
 use url::Url;
 
 use crate::{
-    Client, ClientConfig, CookieJar, HttpError, MAX_ORIGIN_BYTES, MAX_REDIRECT_ORIGINS,
-    MAX_REDIRECTS, MAX_SESSION_COOKIES, Origin, PoolOptions, RedirectPolicy, RequestOptions,
-    body_text, cookie_header_for_request, lock_cookie_jar, public_suffix_list, store_cookie_values,
+    Client, ClientConfig, CookieJar, HttpError, HttpMethod, MAX_ORIGIN_BYTES, MAX_REDIRECT_ORIGINS,
+    MAX_REDIRECTS, MAX_SESSION_COOKIES, Origin, PoolOptions, RedirectPolicy, Request,
+    RequestOptions, body_text, cookie_header_for_request, lock_cookie_jar, public_suffix_list,
+    store_cookie_values,
 };
 
 /// One self-signed certificate shared by every test server in a run.
@@ -75,6 +76,7 @@ enum ConnectionMode {
 struct CapturedRequest {
     request_line: String,
     headers: Vec<(String, String)>,
+    body: Vec<u8>,
 }
 
 impl CapturedRequest {
@@ -226,7 +228,7 @@ fn serve_connection(
     let mut tls = StreamOwned::new(connection, stream);
     loop {
         let head = match read_request_head(&mut tls)? {
-            HeadRead::Head(head) => head,
+            HeadRead::Request(request) => request,
             HeadRead::Closed => {
                 state.closed.fetch_add(1, Ordering::Relaxed);
                 return Ok(());
@@ -238,11 +240,21 @@ fn serve_connection(
                 continue;
             }
         };
-        state.captured.lock().unwrap().push(parse_request(&head));
+        let head_only = head.request_line.starts_with("HEAD ");
+        state.captured.lock().unwrap().push(head);
         let index = state.requests.fetch_add(1, Ordering::Relaxed);
         let reply = replies[index.min(replies.len() - 1)].clone();
         match reply {
             Reply::Bytes(body) => {
+                if head_only {
+                    write!(
+                        tls,
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    )?;
+                    tls.flush()?;
+                    return Ok(());
+                }
                 write_response(&mut tls, 200, &[], body, mode)?;
             }
             Reply::BytesWithHeaders(body, headers) => {
@@ -301,7 +313,7 @@ fn serve_connection(
 }
 
 enum HeadRead {
-    Head(String),
+    Request(CapturedRequest),
     Closed,
     TimedOut,
 }
@@ -312,12 +324,27 @@ fn read_request_head(
     let mut buffer = Vec::new();
     let mut chunk = [0_u8; 1024];
     loop {
-        if buffer.windows(4).any(|window| window == b"\r\n\r\n") {
-            return Ok(HeadRead::Head(
-                String::from_utf8_lossy(&buffer).into_owned(),
-            ));
+        if let Some(end) = buffer.windows(4).position(|window| window == b"\r\n\r\n") {
+            let end = end + 4;
+            let mut request = parse_request(&String::from_utf8_lossy(&buffer[..end]));
+            let length = request
+                .header("Content-Length")
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(0);
+            if length > scatto_abi::HTTP_MAX_UPLOAD_BYTES {
+                return Ok(HeadRead::Closed);
+            }
+            request.body = buffer.split_off(end);
+            let received = request.body.len();
+            assert!(
+                received <= length,
+                "fixture only reads one request at a time"
+            );
+            request.body.resize(length, 0);
+            tls.read_exact(&mut request.body[received..])?;
+            return Ok(HeadRead::Request(request));
         }
-        if buffer.len() > 8 * 1024 {
+        if buffer.len() > 17 * 1024 {
             return Ok(HeadRead::Closed);
         }
         match tls.read(&mut chunk) {
@@ -358,6 +385,7 @@ fn parse_request(head: &str) -> CapturedRequest {
     CapturedRequest {
         request_line,
         headers,
+        body: Vec::new(),
     }
 }
 
@@ -473,7 +501,7 @@ fn session_cookie_request_header_has_a_protocol_bound() {
         closed: false,
     }));
     let cookies = (0..5)
-        .map(|index| RawCookie::parse(format!("c{index}={}", "x".repeat(850))).unwrap())
+        .map(|index| RawCookie::parse(format!("c{index}={}", "x".repeat(1_700))).unwrap())
         .collect();
     store_cookie_values(&jar, &url, cookies).expect("cookies fit the jar quota");
     assert_eq!(
@@ -498,7 +526,10 @@ fn explicit_and_jar_cookies_share_the_combined_protocol_bound() {
     store_cookie_values(
         jar,
         &request_url,
-        vec![RawCookie::parse(format!("jar={}", "x".repeat(4_087))).unwrap()],
+        vec![
+            RawCookie::parse(format!("jar={}", "x".repeat(4_000))).unwrap(),
+            RawCookie::parse(format!("jar2={}", "x".repeat(4_000))).unwrap(),
+        ],
     )
     .expect("cookie fits the jar limits");
 
@@ -506,23 +537,24 @@ fn explicit_and_jar_cookies_share_the_combined_protocol_bound() {
         .get(
             &server.url,
             RequestOptions {
-                headers: vec![("Cookie".to_owned(), "e=x".to_owned())],
+                headers: vec![("Cookie".to_owned(), format!("e={}", "x".repeat(177)))],
                 ..options()
             },
         )
-        .expect("combined Cookie header at 4096 bytes is allowed");
+        .expect("combined Cookie header at 8192 bytes is allowed");
     assert_eq!(body_text(&exact_boundary), Ok("ok".to_owned()));
     server.wait_for_requests(1);
     let captured = server.captured();
     let sent_cookie = captured[0].header("cookie").expect("Cookie header sent");
-    assert_eq!(sent_cookie.len(), 4_096);
-    assert!(sent_cookie.starts_with("e=x; jar="));
+    assert_eq!(sent_cookie.len(), 8_192);
+    assert!(sent_cookie.starts_with("e=x"));
+    assert!(sent_cookie.contains("; jar="));
 
     assert_eq!(
         client.get(
             &server.url,
             RequestOptions {
-                headers: vec![("Cookie".to_owned(), "e=xx".to_owned())],
+                headers: vec![("Cookie".to_owned(), format!("e={}", "x".repeat(178)))],
                 ..options()
             },
         ),
@@ -1442,4 +1474,255 @@ fn only_standard_redirect_codes_are_followed() {
         2,
         "308 is followed"
     );
+}
+
+#[test]
+fn application_methods_send_the_intended_bytes() {
+    let server = TlsServer::start(vec![Reply::Bytes(b"reply")]);
+    let client = server.client();
+    let cases: &[(HttpMethod, &str, &[u8])] = &[
+        (HttpMethod::Get, "GET", b""),
+        (HttpMethod::Head, "HEAD", b""),
+        (HttpMethod::Post, "POST", &[0, 0xff, b'\n']),
+        (HttpMethod::Post, "POST", b""),
+        (HttpMethod::Put, "PUT", b"put"),
+        (HttpMethod::Patch, "PATCH", b"patch"),
+        (HttpMethod::Delete, "DELETE", b"delete"),
+        (HttpMethod::Options, "OPTIONS", b""),
+    ];
+    for &(method, _, body) in cases {
+        let response = client
+            .request(
+                Request {
+                    method,
+                    url: &server.url,
+                    body,
+                },
+                options(),
+                false,
+                &|| true,
+            )
+            .unwrap();
+        assert_eq!(response.status, 200);
+        assert_eq!(response.url, server.url);
+        if method == HttpMethod::Head {
+            assert!(response.body.is_empty());
+            assert!(
+                response
+                    .headers
+                    .contains(&("content-length".into(), "5".into()))
+            );
+        } else {
+            assert_eq!(response.body, b"reply");
+        }
+    }
+    let requests = server.captured.lock().unwrap();
+    assert_eq!(requests.len(), cases.len());
+    for (request, (method, name, body)) in requests.iter().zip(cases) {
+        assert_eq!(request.request_line, format!("{name} /ok HTTP/1.1"));
+        assert_eq!(&request.body, body);
+        if matches!(method, HttpMethod::Get | HttpMethod::Head) {
+            assert!(request.header("Content-Length").is_none());
+        } else if *method == HttpMethod::Post && body.is_empty() {
+            assert_eq!(request.header("Content-Length"), Some("0"));
+        }
+    }
+}
+
+#[test]
+fn gzip_is_decoded_with_the_same_limit_for_buffered_and_streamed_responses() {
+    const GZIP: &[u8] = &[
+        31, 139, 8, 0, 0, 0, 0, 0, 2, 255, 171, 170, 26, 5, 163, 96, 20, 140, 130, 81, 48, 10, 70,
+        193, 72, 3, 0, 22, 64, 39, 13, 0, 8, 0, 0,
+    ];
+    let server = TlsServer::start(vec![Reply::BytesWithHeaders(
+        GZIP,
+        &[("Content-Encoding", "gzip")],
+    )]);
+    let client = server.client();
+    assert_eq!(
+        client.get(&server.url, options()),
+        Err(HttpError::BodyLimit)
+    );
+    let mut stream = client
+        .stream_client()
+        .get(&server.url, options())
+        .unwrap()
+        .body;
+    let first = stream.next_chunk(1024).unwrap().unwrap();
+    assert_eq!(first, vec![b'z'; 1024]);
+    assert_eq!(stream.next_chunk(1024), Err(HttpError::BodyLimit));
+    let mut request_options = options();
+    request_options.max_body_bytes = 2048;
+    let response = client.get(&server.url, request_options).unwrap();
+    assert_eq!(response.body, vec![b'z'; 2048]);
+    assert_eq!(server.captured()[0].header("accept-encoding"), Some("gzip"));
+}
+
+#[test]
+fn cookie_snapshot_rejects_bad_input_without_replacing_live_state() {
+    let source = Client::with_config(ClientConfig {
+        cookie_jar: true,
+        ..ClientConfig::default()
+    })
+    .unwrap();
+    let target = Client::with_config(ClientConfig {
+        cookie_jar: true,
+        ..ClientConfig::default()
+    })
+    .unwrap();
+    let url = Url::parse("https://example.com/private/feed").unwrap();
+    let source_jar = source.cookie_jar.as_ref().unwrap();
+    store_cookie_values(
+        source_jar,
+        &url,
+        vec![RawCookie::parse("session=fixture; Path=/private; Secure; HttpOnly").unwrap()],
+    )
+    .unwrap();
+    let snapshot = source.cookie_snapshot().unwrap();
+    source.shutdown();
+    target.restore_cookies(&snapshot).unwrap();
+    let malformed = std::str::from_utf8(&snapshot)
+        .unwrap()
+        .replace("HostOnly", "Suffix")
+        .replace("example.com", "com");
+    assert_eq!(
+        target.restore_cookies(malformed.as_bytes()),
+        Err(HttpError::Protocol)
+    );
+    assert_eq!(
+        cookie_header_for_request(&target.cookie_jar, url.as_str())
+            .unwrap()
+            .as_deref(),
+        Some("session=fixture")
+    );
+    for wrong_scope in [
+        "https://sub.example.com/private/feed",
+        "https://example.com/public",
+    ] {
+        assert_eq!(
+            cookie_header_for_request(&target.cookie_jar, wrong_scope),
+            Ok(None)
+        );
+    }
+}
+
+#[test]
+fn upload_limit_and_no_body_methods_fail_before_dispatch() {
+    let server = TlsServer::start(vec![Reply::Bytes(b"unused")]);
+    let client = server.client();
+    let oversized = vec![0; scatto_abi::HTTP_MAX_UPLOAD_BYTES + 1];
+    let request = |method, body| Request {
+        method,
+        url: &server.url,
+        body,
+    };
+    assert_eq!(
+        client.request(
+            request(HttpMethod::Post, &oversized),
+            options(),
+            false,
+            &|| true
+        ),
+        Err(HttpError::BodyLimit)
+    );
+    for method in [HttpMethod::Get, HttpMethod::Head] {
+        assert_eq!(
+            client.request(request(method, b"data"), options(), false, &|| true),
+            Err(HttpError::Protocol)
+        );
+    }
+    assert!(server.captured.lock().unwrap().is_empty());
+}
+
+#[test]
+fn post_redirects_change_or_preserve_method_and_body() {
+    for status in [301, 302, 303, 307, 308] {
+        let server = TlsServer::start(vec![
+            Reply::StatusWithLocation(status, "new/../next?x=1#fragment".into()),
+            Reply::Bytes(b"final"),
+        ]);
+        let request = Request {
+            method: HttpMethod::Post,
+            url: &server.url,
+            body: b"q=one",
+        };
+        let mut options = options();
+        options.headers.push((
+            "Content-Type".into(),
+            "application/x-www-form-urlencoded".into(),
+        ));
+        let response = server
+            .client()
+            .request(request, options, false, &|| true)
+            .unwrap();
+        assert!(response.url.ends_with("/next?x=1"));
+        let requests = server.captured.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0].body, b"q=one");
+        let rewritten = status <= 303;
+        assert_eq!(
+            requests[1].request_line,
+            if rewritten {
+                "GET /next?x=1 HTTP/1.1"
+            } else {
+                "POST /next?x=1 HTTP/1.1"
+            }
+        );
+        if rewritten {
+            assert!(requests[1].body.is_empty());
+            assert!(requests[1].header("Content-Type").is_none());
+        } else {
+            assert_eq!(requests[1].body, b"q=one");
+            assert!(requests[1].header("Content-Type").is_some());
+        }
+    }
+}
+
+#[test]
+fn allowlisted_origin_cannot_receive_an_implicitly_replayed_upload() {
+    let pki = TestPki::generate();
+    let target = TlsServer::start_with_pki(&pki, vec![Reply::Bytes(b"target")]);
+    let origin = target.url.strip_suffix("/ok").unwrap();
+    let redirect = TlsServer::start_with_pki(
+        &pki,
+        vec![
+            Reply::StatusWithLocation(307, target.url.clone()),
+            Reply::StatusWithLocation(303, target.url.clone()),
+        ],
+    );
+    let client = Client::test_ca_with_config(
+        &pki.ca_pem,
+        ClientConfig {
+            redirects: RedirectPolicy::new().allow_origin(origin).unwrap(),
+            ..ClientConfig::default()
+        },
+    )
+    .unwrap();
+    let request = Request {
+        method: HttpMethod::Post,
+        url: &redirect.url,
+        body: b"opaque",
+    };
+    let mut options = options();
+    options
+        .headers
+        .push(("Authorization".into(), "Bearer synthetic".into()));
+    assert_eq!(
+        client.request(request, options.clone(), false, &|| true),
+        Err(HttpError::Denied)
+    );
+    assert!(target.captured.lock().unwrap().is_empty());
+    assert_eq!(
+        client
+            .request(request, options, false, &|| true)
+            .unwrap()
+            .status,
+        200
+    );
+    let requests = target.captured.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].request_line, "GET /ok HTTP/1.1");
+    assert!(requests[0].body.is_empty());
+    assert!(requests[0].header("Authorization").is_none());
 }

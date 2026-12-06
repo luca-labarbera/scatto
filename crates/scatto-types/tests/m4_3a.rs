@@ -56,6 +56,24 @@ fn http_task_intrinsics_await_with_consumed_response() {
 }
 
 #[test]
+fn http_request_requires_a_client_method_and_a_byte_body() {
+    let source = r#"import std.http
+
+async fn request() -> Result<Response, HttpError> effects [Network, Task] {
+    return await http.request(ServerMethod.Post, "https://example.com/", "body", http.defaults())
+}
+"#;
+    let result = check_one(source);
+    for operand in ["ServerMethod.Post", "\"body\""] {
+        assert!(
+            has_error_at(&result, source, DiagnosticCode::E2001, operand),
+            "{:?}",
+            result.diagnostics
+        );
+    }
+}
+
+#[test]
 fn http_error_variants_are_matchable_and_exhaustive() {
     let source = "fn classify(error: HttpError) -> Int {\n\
             return match error {\n\

@@ -636,6 +636,25 @@ successfully (`PACKAGE_SMOKE=PASS`). Their SHA-256 values are recorded in
 `STATUS.md`. This package smoke does not clear the separate M4.5 publication
 blockers for third-party notice completeness and signing entitlement.
 
+## HTTP request client (runtime ABI 0.48.0, adapter ABI 6)
+
+`scatto_rt_http_request_task` replaces the three request constructors for
+buffered GET, session GET and session stream open. The 24-byte task payload
+still stores a generation-checked request ID after the affine result.
+Its first poll passes a borrowed `HttpSubmit` descriptor to
+`scatto_net_adapter_submit_request`. The descriptor contains the method,
+bounded byte ranges, response limits, session and stream IDs, plus completion
+and liveness callbacks. The adapter copies the byte ranges before returning.
+The descriptor's layout and callback signatures live in `scatto-abi`.
+
+Adapter ABI 6 publishes the final URL as a 32-bit little-endian length and
+UTF-8 bytes followed by the existing header records. The runtime validates
+the bounds and consumes that metadata before accepting terminal success.
+`scatto_rt_http_value` reads response metadata and constructs form and URL
+values. Its cookie operations invoke a synchronous adapter callback with
+one runtime-owned buffer. The runtime validates the returned count before
+publishing any managed bytes.
+
 ## M4.4 HTTP server adapter ABI 1
 
 ADR 0082 reserves a separate opt-in TLS-free

@@ -1499,6 +1499,7 @@ fn builtin_type(name: &str) -> Option<Type> {
         "SessionOptions" => Some(Type::SessionOptions),
         "Response" => Some(Type::Response),
         "HttpError" => Some(Type::HttpError),
+        "HttpMethod" => Some(Type::HttpMethod),
         "HttpSession" => Some(Type::HttpSession),
         "ResponseStream" => Some(Type::ResponseStream),
         "RefinementError" => Some(Type::RefinementError),

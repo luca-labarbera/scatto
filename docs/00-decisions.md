@@ -193,6 +193,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D193 | IMPLEMENTED | ADR 0155 adds pure `std.toml.apply_schema(TomlDocument, String) -> Result<TomlDocument, TomlSchemaError>`. Scalar rules declare exact paths, types, required values and explicit defaults. Unknown keys are rejected by default. Successful application returns an independent snapshot. Runtime ABI 0.47.0 adds one entry. |
 | D194 | IMPLEMENTED | ADR 0156 scans whole words for bounded variable repetitions of ASCII word-character classes between ordinary word boundaries on ASCII input. The original managed operands, UTF-8 validation, output, match-count and search limits continue to apply. |
 | D195 | IMPLEMENTED | ADR 0157 extends bounded ASCII whole-word substitutions to UTF-8 subjects by checking each Unicode endpoint with the regex engine’s word-character table. Managed operands and all replacement limits remain in force under runtime ABI 0.47.0. |
+| D199 | IMPLEMENTED | ADR 0161 adds typed application methods and bounded HTTP request bodies, form and URL helpers, final response metadata and explicit cookie snapshots. Client adapter ABI 6 uses a shared lazy request path, keeps HTTPS and affine session ownership, and caps the generated Cookie header at 8 KiB within the existing aggregate header budget. |
 
 D064 implementation note: the first slice now also rejects live `using`
 resources across `await`, rejects resource-bearing async payloads, validates

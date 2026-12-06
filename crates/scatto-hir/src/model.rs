@@ -221,6 +221,7 @@ pub enum Constructor {
     OptionNone,
     ResultOk,
     ResultErr,
+    HttpMethod(ServerMethodVariant),
     ServerMethod(ServerMethodVariant),
     ServerError(ServerErrorVariant),
     ServerAction(ServerActionVariant),
@@ -1102,6 +1103,19 @@ pub enum BuiltinFunction {
     TestAssertEqInt,
     TestAssertBool,
     HttpGet,
+    HttpPost,
+    HttpRequest,
+    HttpSessionPost,
+    HttpSessionRequest,
+    HttpSessionRequestStream,
+    HttpResponseStatus,
+    HttpResponseUrl,
+    HttpStreamUrl,
+    HttpResolveUrl,
+    HttpFormEncode,
+    HttpWithQuery,
+    HttpCookieSnapshot,
+    HttpRestoreCookies,
     HttpDefaults,
     HttpOptions,
     HttpHeader,
@@ -1260,6 +1274,19 @@ impl BuiltinFunction {
         Self::TestAssertEqInt,
         Self::TestAssertBool,
         Self::HttpGet,
+        Self::HttpPost,
+        Self::HttpRequest,
+        Self::HttpSessionPost,
+        Self::HttpSessionRequest,
+        Self::HttpSessionRequestStream,
+        Self::HttpResponseStatus,
+        Self::HttpResponseUrl,
+        Self::HttpStreamUrl,
+        Self::HttpResolveUrl,
+        Self::HttpFormEncode,
+        Self::HttpWithQuery,
+        Self::HttpCookieSnapshot,
+        Self::HttpRestoreCookies,
         Self::HttpDefaults,
         Self::HttpOptions,
         Self::HttpHeader,
@@ -1412,6 +1439,19 @@ impl BuiltinFunction {
             Self::TestAssertEqInt => "assert_eq_int",
             Self::TestAssertBool => "assert_bool",
             Self::HttpGet => "get",
+            Self::HttpPost => "post",
+            Self::HttpRequest => "request",
+            Self::HttpSessionPost => "session_post",
+            Self::HttpSessionRequest => "session_request",
+            Self::HttpSessionRequestStream => "session_request_stream",
+            Self::HttpResponseStatus => "response_status",
+            Self::HttpResponseUrl => "response_url",
+            Self::HttpStreamUrl => "stream_url",
+            Self::HttpResolveUrl => "resolve_url",
+            Self::HttpFormEncode => "form_encode",
+            Self::HttpWithQuery => "with_query",
+            Self::HttpCookieSnapshot => "cookie_snapshot",
+            Self::HttpRestoreCookies => "restore_cookies",
             Self::HttpDefaults => "defaults",
             Self::HttpOptions => "options",
             Self::HttpHeader => "header",
@@ -1557,6 +1597,19 @@ impl BuiltinFunction {
             Self::TaskJoin2 | Self::TaskTryJoin2 | Self::TaskTimeout => BuiltinModule::StdTask,
             Self::TestAssertEqInt | Self::TestAssertBool => BuiltinModule::StdTest,
             Self::HttpGet
+            | Self::HttpPost
+            | Self::HttpRequest
+            | Self::HttpSessionPost
+            | Self::HttpSessionRequest
+            | Self::HttpSessionRequestStream
+            | Self::HttpResponseStatus
+            | Self::HttpResponseUrl
+            | Self::HttpStreamUrl
+            | Self::HttpResolveUrl
+            | Self::HttpFormEncode
+            | Self::HttpWithQuery
+            | Self::HttpCookieSnapshot
+            | Self::HttpRestoreCookies
             | Self::HttpDefaults
             | Self::HttpOptions
             | Self::HttpHeader
@@ -1731,6 +1784,33 @@ impl BuiltinFunction {
             Self::TestAssertEqInt => &[Type::Int, Type::Int],
             Self::TestAssertBool => &[Type::Bool],
             Self::HttpGet => &[Type::String, Type::RequestOptions],
+            Self::HttpPost => &[Type::String, Type::Bytes, Type::RequestOptions],
+            Self::HttpRequest => &[
+                Type::HttpMethod,
+                Type::String,
+                Type::Bytes,
+                Type::RequestOptions,
+            ],
+            Self::HttpSessionPost => &[
+                Type::HttpSession,
+                Type::String,
+                Type::Bytes,
+                Type::RequestOptions,
+            ],
+            Self::HttpSessionRequest | Self::HttpSessionRequestStream => &[
+                Type::HttpSession,
+                Type::HttpMethod,
+                Type::String,
+                Type::Bytes,
+                Type::RequestOptions,
+            ],
+            Self::HttpResponseStatus | Self::HttpResponseUrl => &[Type::Response],
+            Self::HttpStreamUrl => &[Type::ResponseStream],
+            Self::HttpResolveUrl => &[Type::String, Type::String],
+            Self::HttpFormEncode => &[Type::StringPairs],
+            Self::HttpWithQuery => &[Type::String, Type::StringPairs],
+            Self::HttpCookieSnapshot => &[Type::HttpSession],
+            Self::HttpRestoreCookies => &[Type::HttpSession, Type::Bytes],
             Self::HttpDefaults => &[],
             Self::HttpOptions => &[Type::Int, Type::Int, Type::Int],
             Self::HttpHeader => &[Type::String, Type::String],
@@ -1881,7 +1961,19 @@ impl BuiltinFunction {
             | Self::ConsolePrintString
             | Self::TestAssertEqInt
             | Self::TestAssertBool => Type::Unit,
-            Self::HttpGet | Self::HttpBodyBytes | Self::HttpBodyText => Type::Error,
+            Self::HttpGet
+            | Self::HttpPost
+            | Self::HttpRequest
+            | Self::HttpSessionPost
+            | Self::HttpSessionRequest
+            | Self::HttpSessionRequestStream
+            | Self::HttpBodyBytes
+            | Self::HttpBodyText => Type::Error,
+            Self::HttpResponseStatus => Type::Int,
+            Self::HttpResponseUrl | Self::HttpStreamUrl => Type::String,
+            Self::HttpResolveUrl | Self::HttpWithQuery => Type::StringHttpResult,
+            Self::HttpFormEncode | Self::HttpCookieSnapshot => Type::BytesHttpResult,
+            Self::HttpRestoreCookies => Type::UnitHttpResult,
             Self::HttpResponseHeaderValues => Type::StringArray,
             Self::HttpSessionCreate => Type::HttpSessionResult,
             Self::HttpSessionGet | Self::HttpSessionStream | Self::HttpStreamNext => Type::Error,
@@ -1986,6 +2078,12 @@ impl BuiltinFunction {
             | Self::HttpSessionOptions
             | Self::HttpWithRedirectOrigin
             | Self::HttpResponseHeaderValues
+            | Self::HttpResponseStatus
+            | Self::HttpResponseUrl
+            | Self::HttpStreamUrl
+            | Self::HttpResolveUrl
+            | Self::HttpFormEncode
+            | Self::HttpWithQuery
             | Self::HttpStreamStatus
             | Self::HttpStreamHeaderValues
             | Self::TestAssertEqInt
@@ -2025,14 +2123,21 @@ impl BuiltinFunction {
             Self::FsWriteAtomic => &[Effect::FileWrite],
             Self::EnvGet | Self::EnvArgs => &[Effect::Env],
             Self::TaskJoin2 | Self::TaskTryJoin2 | Self::TaskTimeout => &[Effect::Task],
-            Self::HttpGet | Self::HttpBodyBytes | Self::HttpBodyText => {
-                &[Effect::Network, Effect::Task]
-            }
+            Self::HttpGet
+            | Self::HttpPost
+            | Self::HttpRequest
+            | Self::HttpSessionPost
+            | Self::HttpSessionRequest
+            | Self::HttpSessionRequestStream
+            | Self::HttpBodyBytes
+            | Self::HttpBodyText => &[Effect::Network, Effect::Task],
             Self::HttpSessionGet | Self::HttpSessionStream | Self::HttpStreamNext => {
                 &[Effect::Network, Effect::Task]
             }
             Self::HttpDefaults => &[],
             Self::HttpClose
+            | Self::HttpCookieSnapshot
+            | Self::HttpRestoreCookies
             | Self::HttpSessionCreate
             | Self::HttpSessionClose
             | Self::HttpStreamClose => &[Effect::Network],
@@ -2117,6 +2222,24 @@ impl BuiltinFunction {
                 ParameterMode::Value,
                 ParameterMode::Value,
             ],
+            Self::HttpSessionPost => &[
+                ParameterMode::Borrow,
+                ParameterMode::Value,
+                ParameterMode::Value,
+                ParameterMode::Value,
+            ],
+            Self::HttpSessionRequest | Self::HttpSessionRequestStream => &[
+                ParameterMode::Borrow,
+                ParameterMode::Value,
+                ParameterMode::Value,
+                ParameterMode::Value,
+                ParameterMode::Value,
+            ],
+            Self::HttpResponseStatus
+            | Self::HttpResponseUrl
+            | Self::HttpStreamUrl
+            | Self::HttpCookieSnapshot => &[ParameterMode::Borrow],
+            Self::HttpRestoreCookies => &[ParameterMode::Borrow, ParameterMode::Value],
             Self::HttpSessionClose => &[ParameterMode::Consume],
             Self::HttpResponseHeaderValues => &[ParameterMode::Borrow, ParameterMode::Value],
             Self::HttpStreamNext => &[ParameterMode::Borrow, ParameterMode::Value],
@@ -2230,6 +2353,21 @@ impl BuiltinFunction {
             (BuiltinModule::StdTest, "assert_eq_int") => Some(Self::TestAssertEqInt),
             (BuiltinModule::StdTest, "assert_bool") => Some(Self::TestAssertBool),
             (BuiltinModule::StdHttp, "get") => Some(Self::HttpGet),
+            (BuiltinModule::StdHttp, "post") => Some(Self::HttpPost),
+            (BuiltinModule::StdHttp, "request") => Some(Self::HttpRequest),
+            (BuiltinModule::StdHttp, "session_post") => Some(Self::HttpSessionPost),
+            (BuiltinModule::StdHttp, "session_request") => Some(Self::HttpSessionRequest),
+            (BuiltinModule::StdHttp, "session_request_stream") => {
+                Some(Self::HttpSessionRequestStream)
+            }
+            (BuiltinModule::StdHttp, "response_status") => Some(Self::HttpResponseStatus),
+            (BuiltinModule::StdHttp, "response_url") => Some(Self::HttpResponseUrl),
+            (BuiltinModule::StdHttp, "stream_url") => Some(Self::HttpStreamUrl),
+            (BuiltinModule::StdHttp, "resolve_url") => Some(Self::HttpResolveUrl),
+            (BuiltinModule::StdHttp, "form_encode") => Some(Self::HttpFormEncode),
+            (BuiltinModule::StdHttp, "with_query") => Some(Self::HttpWithQuery),
+            (BuiltinModule::StdHttp, "cookie_snapshot") => Some(Self::HttpCookieSnapshot),
+            (BuiltinModule::StdHttp, "restore_cookies") => Some(Self::HttpRestoreCookies),
             (BuiltinModule::StdHttp, "defaults") => Some(Self::HttpDefaults),
             (BuiltinModule::StdHttp, "options") => Some(Self::HttpOptions),
             (BuiltinModule::StdHttp, "header") => Some(Self::HttpHeader),
@@ -2329,6 +2467,11 @@ impl BuiltinFunction {
         matches!(
             self,
             Self::HttpGet
+                | Self::HttpPost
+                | Self::HttpRequest
+                | Self::HttpSessionPost
+                | Self::HttpSessionRequest
+                | Self::HttpSessionRequestStream
                 | Self::HttpBodyBytes
                 | Self::HttpBodyText
                 | Self::HttpSessionGet
@@ -2342,14 +2485,34 @@ impl BuiltinFunction {
     /// `None` for the synchronous `defaults` and `close` members.
     pub const fn http_awaited_result(self) -> Option<Type> {
         match self {
-            Self::HttpGet => Some(Type::ResponseHttpResult),
-            Self::HttpSessionGet => Some(Type::ResponseHttpResult),
-            Self::HttpSessionStream => Some(Type::ResponseStreamHttpResult),
+            Self::HttpGet
+            | Self::HttpPost
+            | Self::HttpRequest
+            | Self::HttpSessionGet
+            | Self::HttpSessionPost
+            | Self::HttpSessionRequest => Some(Type::ResponseHttpResult),
+            Self::HttpSessionStream | Self::HttpSessionRequestStream => {
+                Some(Type::ResponseStreamHttpResult)
+            }
             Self::HttpStreamNext => Some(Type::StreamChunkHttpResult),
             Self::HttpBodyBytes => Some(Type::BytesHttpResult),
             Self::HttpBodyText => Some(Type::StringHttpResult),
             _ => None,
         }
+    }
+
+    pub const fn is_http_value(self) -> bool {
+        matches!(
+            self,
+            Self::HttpResponseStatus
+                | Self::HttpResponseUrl
+                | Self::HttpStreamUrl
+                | Self::HttpResolveUrl
+                | Self::HttpFormEncode
+                | Self::HttpWithQuery
+                | Self::HttpCookieSnapshot
+                | Self::HttpRestoreCookies
+        )
     }
 
     /// The three Task-returning `std.http_server` intrinsics.

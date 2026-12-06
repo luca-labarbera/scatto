@@ -274,14 +274,13 @@ pub(crate) fn instruction_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::HttpWithHeader { result, .. }
         | Inst::HttpSessionOptions { result, .. }
         | Inst::HttpWithRedirectOrigin { result, .. }
-        | Inst::HttpGet { result, .. }
+        | Inst::HttpRequest { result, .. }
+        | Inst::HttpValue { result, .. }
         | Inst::HttpBody { result, .. }
         | Inst::HttpClose { result, .. }
         | Inst::SqliteCall { result, .. }
         | Inst::HttpResponseHeaderValues { result, .. }
         | Inst::HttpSessionCreate { result, .. }
-        | Inst::HttpSessionGet { result, .. }
-        | Inst::HttpSessionStream { result, .. }
         | Inst::HttpStreamNext { result, .. }
         | Inst::HttpStreamStatus { result, .. }
         | Inst::HttpStreamHeaderValues { result, .. }
@@ -405,7 +404,6 @@ pub(crate) fn instruction_uses(instruction: &Inst) -> Vec<ValueId> {
         Inst::HttpWithRedirectOrigin {
             options, origin, ..
         } => vec![*options, *origin],
-        Inst::HttpGet { url, options, .. } => vec![*url, *options],
         Inst::HttpBody {
             response,
             max_bytes,
@@ -414,18 +412,21 @@ pub(crate) fn instruction_uses(instruction: &Inst) -> Vec<ValueId> {
         Inst::HttpClose { response, .. } => vec![*response],
         Inst::HttpResponseHeaderValues { response, name, .. } => vec![*response, *name],
         Inst::HttpSessionCreate { options, .. } => vec![*options],
-        Inst::HttpSessionGet {
+        Inst::HttpRequest {
             session,
+            method_and_body,
             url,
             options,
             ..
-        } => vec![*session, *url, *options],
-        Inst::HttpSessionStream {
-            session,
-            url,
-            options,
-            ..
-        } => vec![*session, *url, *options],
+        } => {
+            let mut args = vec![*url, *options];
+            args.extend(session);
+            if let Some((method, body)) = method_and_body {
+                args.extend([*method, *body]);
+            }
+            args
+        }
+        Inst::HttpValue { arguments, .. } => arguments.clone(),
         Inst::HttpStreamNext {
             stream,
             max_chunk_bytes,

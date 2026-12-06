@@ -1317,51 +1317,101 @@ fn verify_instruction(
                 seen_values,
             )
         }
-        Inst::HttpGet {
+        Inst::HttpRequest {
             result,
+            session,
+            method_and_body,
             url,
             options,
+            stream,
             payload,
         } => {
-            if value_type(function, block, *url, values)? != Type::String {
+            if *stream && session.is_none() {
                 return Err(function_error(
                     function,
                     Some(block),
-                    "http.get URL must be String",
+                    "HTTP stream requires an HttpSession",
                 ));
             }
-            if value_type(function, block, *options, values)? != Type::RequestOptions {
+            if let Some(session) = session
+                && value_type(function, block, *session, values)? != Type::HttpSession
+            {
                 return Err(function_error(
                     function,
                     Some(block),
-                    "http.get options must be RequestOptions",
+                    "HTTP session must be HttpSession",
                 ));
             }
-            let fields = layouts.fields(*payload).ok_or_else(|| {
+            if let Some((method, body)) = method_and_body
+                && (value_type(function, block, *method, values)? != Type::HttpMethod
+                    || value_type(function, block, *body, values)? != Type::Bytes)
+            {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "HTTP request needs an HttpMethod and Bytes",
+                ));
+            }
+            if value_type(function, block, *url, values)? != Type::String
+                || value_type(function, block, *options, values)? != Type::RequestOptions
+            {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "HTTP request needs a String URL and RequestOptions",
+                ));
+            }
+            let awaited = if *stream {
+                Type::ResponseStreamHttpResult
+            } else {
+                Type::ResponseHttpResult
+            };
+            if layouts.fields(*payload).as_deref() != Some(&[awaited, Type::U64]) {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "HTTP request task payload must contain its Result and request id",
+                ));
+            }
+            let task_type = program.types.task_type(awaited).ok_or_else(|| {
                 function_error(
                     function,
                     Some(block),
-                    "http.get payload has no aggregate layout",
+                    "HTTP request awaited Result has no Task type",
                 )
             })?;
-            if fields != [Type::ResponseHttpResult, Type::U64] {
+            define_value(function, block, *result, task_type, values, seen_values)
+        }
+        Inst::HttpValue {
+            result,
+            builtin,
+            arguments,
+        } => {
+            let parameters = builtin.parameter_types();
+            if !builtin.is_http_value() || arguments.len() != parameters.len() {
                 return Err(function_error(
                     function,
                     Some(block),
-                    "http.get payload must contain its Result and request id",
+                    "invalid HTTP value operation",
                 ));
             }
-            let task_type = program
-                .types
-                .task_type(Type::ResponseHttpResult)
-                .ok_or_else(|| {
-                    function_error(
+            for (argument, expected) in arguments.iter().zip(parameters) {
+                if value_type(function, block, *argument, values)? != *expected {
+                    return Err(function_error(
                         function,
                         Some(block),
-                        "http.get awaited Result has no Task type",
-                    )
-                })?;
-            define_value(function, block, *result, task_type, values, seen_values)
+                        "HTTP value operand has the wrong type",
+                    ));
+                }
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                builtin.return_type(),
+                values,
+                seen_values,
+            )
         }
         Inst::HttpBody {
             result,
@@ -1493,114 +1543,6 @@ fn verify_instruction(
                 values,
                 seen_values,
             )
-        }
-        Inst::HttpSessionGet {
-            result,
-            session,
-            url,
-            options,
-            payload,
-        } => {
-            if value_type(function, block, *session, values)? != Type::HttpSession {
-                return Err(function_error(
-                    function,
-                    Some(block),
-                    "http.session_get session must be HttpSession",
-                ));
-            }
-            if value_type(function, block, *url, values)? != Type::String {
-                return Err(function_error(
-                    function,
-                    Some(block),
-                    "http.session_get URL must be String",
-                ));
-            }
-            if value_type(function, block, *options, values)? != Type::RequestOptions {
-                return Err(function_error(
-                    function,
-                    Some(block),
-                    "http.session_get options must be RequestOptions",
-                ));
-            }
-            let fields = layouts.fields(*payload).ok_or_else(|| {
-                function_error(
-                    function,
-                    Some(block),
-                    "http.session_get payload has no aggregate layout",
-                )
-            })?;
-            if fields != [Type::ResponseHttpResult, Type::U64] {
-                return Err(function_error(
-                    function,
-                    Some(block),
-                    "http.session_get payload must contain its Result and request id",
-                ));
-            }
-            let task_type = program
-                .types
-                .task_type(Type::ResponseHttpResult)
-                .ok_or_else(|| {
-                    function_error(
-                        function,
-                        Some(block),
-                        "http.session_get awaited Result has no Task type",
-                    )
-                })?;
-            define_value(function, block, *result, task_type, values, seen_values)
-        }
-        Inst::HttpSessionStream {
-            result,
-            session,
-            url,
-            options,
-            payload,
-        } => {
-            if value_type(function, block, *session, values)? != Type::HttpSession {
-                return Err(function_error(
-                    function,
-                    Some(block),
-                    "http.session_stream session must be HttpSession",
-                ));
-            }
-            if value_type(function, block, *url, values)? != Type::String {
-                return Err(function_error(
-                    function,
-                    Some(block),
-                    "http.session_stream URL must be String",
-                ));
-            }
-            if value_type(function, block, *options, values)? != Type::RequestOptions {
-                return Err(function_error(
-                    function,
-                    Some(block),
-                    "http.session_stream options must be RequestOptions",
-                ));
-            }
-            let fields = layouts.fields(*payload).ok_or_else(|| {
-                function_error(
-                    function,
-                    Some(block),
-                    "http.session_stream payload has no aggregate layout",
-                )
-            })?;
-            if fields != [Type::ResponseStreamHttpResult, Type::U64] {
-                return Err(function_error(
-                    function,
-                    Some(block),
-                    "http.session_stream payload must contain its Result and request id",
-                ));
-            }
-            let task_type = program
-                .types
-                .task_type(Type::ResponseStreamHttpResult)
-                .ok_or_else(|| {
-                    function_error(
-                        function,
-                        Some(block),
-                        "http.session_stream awaited Result has no Task type",
-                    )
-                })?;
-            define_value(function, block, *result, task_type, values, seen_values)
         }
         Inst::HttpStreamNext {
             result,
@@ -3442,6 +3384,17 @@ fn constant_type(
                 ))
             }
         }
+        Constant::HttpMethod(tag) => {
+            if tag <= 6 {
+                Ok(Type::HttpMethod)
+            } else {
+                Err(function_error(
+                    function,
+                    Some(block),
+                    format!("HttpMethod constant tag {tag} is outside the closed tag set"),
+                ))
+            }
+        }
         Constant::ServerMethod(tag) => {
             if tag <= 6 {
                 Ok(Type::ServerMethod)
@@ -3852,6 +3805,7 @@ fn tag_payload_types(
                 format!("HttpError tag {tag} is outside the closed tag set"),
             )),
         },
+        TypeKind::Opaque(OpaqueKind::HttpMethod) if tag <= 6 => Ok(Vec::new()),
         TypeKind::Opaque(OpaqueKind::DbError) => {
             if scatto_hir::DbErrorVariant::ALL
                 .iter()
@@ -3985,6 +3939,7 @@ fn is_equality_capable(program: &Program, layouts: &Layouts, ty: Type, depth: us
         | TypeKind::HtmlError
         | TypeKind::RegexError
         | TypeKind::PathError
+        | TypeKind::Opaque(scatto_hir::OpaqueKind::HttpMethod)
         | TypeKind::TaskError => true,
         TypeKind::HtmlDocument
         | TypeKind::HtmlNode

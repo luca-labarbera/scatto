@@ -1,5 +1,65 @@
 # Implementation status
 
+## M4.3d application HTTP client (D199 / ADR 0161)
+
+`std.http` now sends GET, HEAD, POST, PUT, PATCH, DELETE and OPTIONS through
+one lazy native request path. It supports binary uploads, session cookies
+and snapshots, response status and final URLs, form and query encoding,
+gzip decoding and pull streaming. Runtime ABI is `0.48.0` and client-adapter
+ABI is `6`. See [ADR 0161](adr/0161-http-client-requests.md) for limits and
+redirect rules.
+
+On 2026-12-06, a probe using the existing Rust Datastampa client observed a
+4,267-byte Cookie header at the post-login callback and read one agency row
+and its article. The old 4 KiB Cookie cap blocked the same callback in
+Scatto. The current 8 KiB Cookie cap fits it within the existing 16 KiB
+request header budget. The [Scatto HTTPS example](examples/extensions/datastampa-http/README.md)
+completed the Camera SAML login and read one agency row and its first
+article using the live service. The probe printed only the outcome and row
+count. It kept the Scatto session in memory.
+
+On local OrbStack Linux x86_64 emulation, using Rust 1.97.1 and build
+outputs on the Mac SSD, these checks passed:
+
+```sh
+cargo build --locked --offline -p scatto-net-adapter --features test-support
+cargo test --locked --offline -p scatto-net -p scatto-net-adapter \
+  --features scatto-net-adapter/test-support --all-targets
+CARGO_TARGET_TMPDIR=/target/tmp SCATTO_NET_ADAPTER_TEST_SUPPORT=1 \
+  SCATTO_NET_ADAPTER_ARCHIVE=/target/debug/libscatto_net_adapter.a \
+  cargo test --locked --offline -p scatto-conformance --test native_http
+```
+
+The transport and adapter tests passed 68/68. The native HTTP tests passed
+19/19, including the synthetic agency flow with a restored cookie jar,
+streamed POST and GC stress. The first conformance invocation could not
+create fixtures under the read-only source mount. The rerun used the
+writable SSD target directory for its fixtures.
+
+On macOS arm64, a project using the URL and form helpers ran with only the
+compiler and base runtime archive present. It checked query encoding,
+relative URL resolution, and rejection of plaintext and embedded
+credentials. The workspace passed 1,368 tests across 102 targets, with
+45 ignored and no failures. The 19 native client tests, four native server
+tests and both ABI inventory checks passed. The toolchain was Rust 1.97.1
+with build outputs on the Mac SSD.
+
+```sh
+./scripts/cargo build --locked --offline -p scatto-net-adapter --features test-support
+./scripts/cargo build --locked --offline -p scatto-runtime -p scatto-http-server-adapter -p scatto-cli
+SCATTO_NET_ADAPTER_TEST_SUPPORT=1 \
+  SCATTO_NET_ADAPTER_ARCHIVE="$CARGO_TARGET_DIR/debug/libscatto_net_adapter.a" \
+  SCATTO_HTTP_SERVER_ADAPTER_ARCHIVE="$CARGO_TARGET_DIR/debug/libscatto_http_server_adapter.a" \
+  ./scripts/cargo test --locked --offline --workspace --all-targets --no-fail-fast
+./scripts/cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+python3 scripts/test_prepare_release_assets.py
+```
+
+Clippy, formatting and Markdown checks passed. Release asset staging
+passed four tests.
+
 ## TOML scalar schemas and defaults (D193 / ADR 0155)
 
 `std.toml.apply_schema(TomlDocument, String)` returns a new document with

@@ -151,6 +151,7 @@ pub enum Constant {
     HttpError(u32),
     DbError(u32),
     RefinementError(u32),
+    HttpMethod(u32),
     ServerMethod(u32),
     ServerError(u32),
 }
@@ -396,11 +397,19 @@ pub enum Inst {
         options: ValueId,
         origin: ValueId,
     },
-    HttpGet {
+    HttpRequest {
         result: ValueId,
+        session: Option<ValueId>,
+        method_and_body: Option<(ValueId, ValueId)>,
         url: ValueId,
         options: ValueId,
+        stream: bool,
         payload: Type,
+    },
+    HttpValue {
+        result: ValueId,
+        builtin: scatto_hir::BuiltinFunction,
+        arguments: Vec<ValueId>,
     },
     HttpBody {
         result: ValueId,
@@ -427,20 +436,6 @@ pub enum Inst {
     HttpSessionCreate {
         result: ValueId,
         options: ValueId,
-    },
-    HttpSessionGet {
-        result: ValueId,
-        session: ValueId,
-        url: ValueId,
-        options: ValueId,
-        payload: Type,
-    },
-    HttpSessionStream {
-        result: ValueId,
-        session: ValueId,
-        url: ValueId,
-        options: ValueId,
-        payload: Type,
     },
     HttpStreamNext {
         result: ValueId,

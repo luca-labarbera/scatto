@@ -9,10 +9,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use cookie_store::{CookieStore, RawCookie};
+use cookie_store::{Cookie, CookieDomain, CookieStore, RawCookie, StoreAction};
 use publicsuffix::List as PublicSuffixList;
-use ureq::Agent;
+use ureq::{Agent, http};
 use url::Url;
+
+pub use scatto_abi::HttpMethod;
 
 pub const MAX_URL_BYTES: usize = 8 * 1024;
 pub const DEFAULT_TIMEOUT_MS: u64 = 30_000;
@@ -40,6 +42,7 @@ pub const MAX_RESPONSE_HEADER_NAME_BYTES: usize = 128;
 pub const MAX_RESPONSE_HEADER_VALUE_BYTES: usize = 4 * 1024;
 pub const MAX_RESPONSE_HEADER_TOTAL_BYTES: usize = 16 * 1024;
 pub const MAX_STREAM_CHUNK_BYTES: usize = 1024 * 1024;
+const COOKIE_SNAPSHOT_V1: &[u8] = b"SCATTO-HTTP-COOKIES-1\n";
 
 #[cfg(test)]
 mod tls_tests;
@@ -287,6 +290,7 @@ impl std::error::Error for HttpError {}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Response {
     pub status: u16,
+    pub url: String,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
 }
@@ -318,6 +322,7 @@ pub struct StreamClient {
 /// Response metadata and an owned pull-based body reader.
 pub struct StreamResponse {
     pub status: u16,
+    pub url: String,
     pub headers: Vec<(String, String)>,
     pub body: StreamBody,
 }
@@ -505,6 +510,39 @@ impl Client {
         self.agent.clone().shutdown();
     }
 
+    /// Take an explicit snapshot of an enabled cookie jar, including session
+    /// cookies. Expired entries are omitted.
+    pub fn cookie_snapshot(&self) -> Result<Vec<u8>, HttpError> {
+        let jar = self.cookie_jar.as_ref().ok_or(HttpError::Protocol)?;
+        let jar = lock_cookie_jar(jar);
+        if jar.closed {
+            return Err(HttpError::Cancelled);
+        }
+        let mut bytes = COOKIE_SNAPSHOT_V1.to_vec();
+        for cookie in jar.cookies.iter_unexpired() {
+            let encoded = serde_json::to_vec(cookie).map_err(|_| HttpError::Protocol)?;
+            if bytes.len() + encoded.len() + 1 > scatto_abi::HTTP_MAX_COOKIE_SNAPSHOT_BYTES {
+                return Err(HttpError::BodyLimit);
+            }
+            bytes.extend_from_slice(&encoded);
+            bytes.push(b'\n');
+        }
+        Ok(bytes)
+    }
+
+    /// Replace the jar atomically after decoding and validating an entire
+    /// snapshot. The restored store enforces the regular cookie policy.
+    pub fn restore_cookies(&self, bytes: &[u8]) -> Result<(), HttpError> {
+        let jar = self.cookie_jar.as_ref().ok_or(HttpError::Protocol)?;
+        let cookies = decode_cookie_snapshot(bytes)?;
+        let mut jar = lock_cookie_jar(jar);
+        if jar.closed {
+            return Err(HttpError::Cancelled);
+        }
+        jar.cookies = cookies;
+        Ok(())
+    }
+
     #[cfg(test)]
     fn stored_cookie_count(&self) -> usize {
         self.cookie_jar.as_ref().map_or(0, |jar| {
@@ -513,13 +551,13 @@ impl Client {
     }
 
     pub fn get(&self, url: &str, options: RequestOptions) -> Result<Response, HttpError> {
-        self.get_inner(url, options, false)
+        self.request(Request::get(url), options, false, &|| true)
     }
 
     /// Performs a request accepted by an explicit session. If the owner closes
     /// the session before dispatch starts, the accepted operation is cancelled.
     pub fn get_session(&self, url: &str, options: RequestOptions) -> Result<Response, HttpError> {
-        self.get_inner(url, options, true)
+        self.request(Request::get(url), options, true, &|| true)
     }
 
     /// Create a transport-only client with a separate connection pool.
@@ -538,11 +576,14 @@ impl Client {
         }
     }
 
-    fn get_inner(
+    /// Performs a bounded HTTPS request. An accepted session operation reports
+    /// cancellation if its owner closed the session before dispatch.
+    pub fn request(
         &self,
-        url: &str,
+        request: Request<'_>,
         options: RequestOptions,
         accepted_by_session: bool,
+        is_live: &dyn Fn() -> bool,
     ) -> Result<Response, HttpError> {
         let initial_closed_error = if accepted_by_session {
             HttpError::Cancelled
@@ -562,16 +603,18 @@ impl Client {
                 initial_closed_error,
                 tls_error,
             },
-            url,
+            request,
             &options,
+            is_live,
         )?;
         let body = read_bounded(&mut response.body, options.max_body_bytes)
             .map_err(|error| self.active_error(error))?;
-        if self.is_closed() {
+        if self.is_closed() || !is_live() {
             return Err(HttpError::Cancelled);
         }
         Ok(Response {
             status: response.status,
+            url: response.url,
             headers: response.headers,
             body,
         })
@@ -601,6 +644,16 @@ impl StreamClient {
 
     /// Start a GET request without buffering its response body.
     pub fn get(&self, url: &str, options: RequestOptions) -> Result<StreamResponse, HttpError> {
+        self.request(Request::get(url), options, &|| true)
+    }
+
+    /// Start a request without buffering its response body.
+    pub fn request(
+        &self,
+        request: Request<'_>,
+        options: RequestOptions,
+        is_live: &dyn Fn() -> bool,
+    ) -> Result<StreamResponse, HttpError> {
         #[cfg(any(test, feature = "test-support"))]
         let tls_error = self.tls_error;
         #[cfg(not(any(test, feature = "test-support")))]
@@ -614,11 +667,13 @@ impl StreamClient {
                 initial_closed_error: HttpError::Cancelled,
                 tls_error,
             },
-            url,
+            request,
             &options,
+            is_live,
         )?;
         Ok(StreamResponse {
             status: response.status,
+            url: response.url,
             headers: response.headers,
             body: StreamBody::new(
                 response.body,
@@ -631,8 +686,26 @@ impl StreamClient {
 
 struct ResponseParts {
     status: u16,
+    url: String,
     headers: Vec<(String, String)>,
     body: ureq::Body,
+}
+
+#[derive(Clone, Copy)]
+pub struct Request<'a> {
+    pub method: HttpMethod,
+    pub url: &'a str,
+    pub body: &'a [u8],
+}
+
+impl<'a> Request<'a> {
+    pub const fn get(url: &'a str) -> Self {
+        Self {
+            method: HttpMethod::Get,
+            url,
+            body: &[],
+        }
+    }
 }
 
 struct RequestContext<'a> {
@@ -646,8 +719,9 @@ struct RequestContext<'a> {
 
 fn request_response(
     context: RequestContext<'_>,
-    url: &str,
+    request: Request<'_>,
     options: &RequestOptions,
+    is_live: &dyn Fn() -> bool,
 ) -> Result<ResponseParts, HttpError> {
     let RequestContext {
         agent,
@@ -663,17 +737,29 @@ fn request_response(
     if let Some(error) = tls_error {
         return Err(error);
     }
+    let Request {
+        mut method,
+        url,
+        mut body,
+    } = request;
+    if body.len() > scatto_abi::HTTP_MAX_UPLOAD_BYTES {
+        return Err(HttpError::BodyLimit);
+    }
+    if !body.is_empty() && !method.accepts_body() {
+        return Err(HttpError::Protocol);
+    }
     validate_url(url)?;
     validate_options(options)?;
     // The whole chain shares one global timeout budget, matching the
     // documented single-request timeout.
     let deadline = Instant::now() + Duration::from_millis(options.timeout_ms);
     let initial_origin = Origin::parse_request_url(url)?;
-    let mut current_url = url.to_owned();
+    let mut current_url = url.split_once('#').map_or(url, |(url, _)| url).to_owned();
     let mut current_origin = initial_origin.clone();
     let mut followed = 0_u32;
+    let mut discarded_body = false;
     loop {
-        if closed.load(Ordering::Acquire) {
+        if closed.load(Ordering::Acquire) || !is_live() {
             return Err(HttpError::Cancelled);
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
@@ -687,23 +773,30 @@ fn request_response(
         // Per-request config only: the agent's bounded pool settings stay
         // fixed for the lifetime of the client. Redirects are followed
         // manually so every target can be checked before any socket opens.
-        let request = agent
-            .get(&current_url)
-            .config()
-            .timeout_global(Some(remaining))
-            .max_redirects(0)
-            .https_only(true)
-            .redirect_auth_headers(ureq::config::RedirectAuthHeaders::Never)
-            .http_status_as_error(false)
-            .build();
-        let mut request = request.header("Accept", "*/*");
+        let http_method = match method {
+            HttpMethod::Get => http::Method::GET,
+            HttpMethod::Post => http::Method::POST,
+            HttpMethod::Put => http::Method::PUT,
+            HttpMethod::Patch => http::Method::PATCH,
+            HttpMethod::Delete => http::Method::DELETE,
+            HttpMethod::Head => http::Method::HEAD,
+            HttpMethod::Options => http::Method::OPTIONS,
+        };
+        let mut request = http::Request::builder()
+            .method(http_method)
+            .uri(current_url.as_str());
         let mut explicit_cookies = Vec::new();
+        let mut header_bytes = 0;
         if forward_caller_headers {
             for (name, value) in &options.headers {
+                if discarded_body && is_body_header(name) {
+                    continue;
+                }
                 if name.eq_ignore_ascii_case("cookie") {
                     explicit_cookies.push(value.as_str());
                 } else {
-                    request = request.header(name, value);
+                    header_bytes += 8 + name.len() + value.len();
+                    request = request.header(name.as_str(), value.as_str());
                 }
             }
         }
@@ -711,18 +804,31 @@ fn request_response(
         if let Some(cookie_header) =
             combine_cookie_headers(&explicit_cookies, jar_cookie.as_deref())?
         {
+            if header_bytes + 8 + "Cookie".len() + cookie_header.len()
+                > scatto_abi::HTTP_MAX_HEADER_TOTAL_BYTES
+            {
+                return Err(HttpError::Protocol);
+            }
             request = request.header("Cookie", cookie_header);
         }
-        let mut response = request.call().map_err(|error| {
-            if closed.load(Ordering::Acquire) {
-                HttpError::Cancelled
-            } else {
-                map_ureq_error(error)
-            }
-        })?;
-        if closed.load(Ordering::Acquire) {
+        let cancelled = || closed.load(Ordering::Acquire) || !is_live();
+        if cancelled() {
             return Err(HttpError::Cancelled);
         }
+        let has_body = !body.is_empty()
+            || matches!(
+                method,
+                HttpMethod::Post | HttpMethod::Put | HttpMethod::Patch
+            );
+        let response = if has_body {
+            send_request(agent, request, body, remaining)
+        } else {
+            send_request(agent, request, (), remaining)
+        };
+        if cancelled() {
+            return Err(HttpError::Cancelled);
+        }
+        let mut response = response?;
         store_response_cookies(cookie_jar, &current_url, &response).map_err(|error| {
             if closed.load(Ordering::Acquire) {
                 HttpError::Cancelled
@@ -735,6 +841,7 @@ fn request_response(
             let headers = collect_response_headers(&response)?;
             return Ok(ResponseParts {
                 status,
+                url: current_url,
                 headers,
                 body: response.into_body(),
             });
@@ -748,6 +855,18 @@ fn request_response(
         // The initial origin and same-origin hops are implicit; any other
         // origin must be allowlisted explicitly.
         if !redirect_target_is_admitted(redirects, &initial_origin, &current_origin, &next_origin) {
+            return Err(HttpError::Denied);
+        }
+        if (matches!(status, 301 | 302) && method == HttpMethod::Post)
+            || (status == 303 && method != HttpMethod::Head)
+        {
+            method = HttpMethod::Get;
+            body = &[];
+            discarded_body = true;
+        }
+        // Never replay an upload or a state-changing method at another origin,
+        // even when that origin is allowed to receive a redirected GET.
+        if next_origin != current_origin && (!method.is_safe() || !body.is_empty()) {
             return Err(HttpError::Denied);
         }
         // Discard the redirect body under the same body limit and deadline.
@@ -765,6 +884,36 @@ fn request_response(
         current_url = next_url;
         current_origin = next_origin;
     }
+}
+
+fn send_request(
+    agent: &Agent,
+    request: http::request::Builder,
+    body: impl ureq::AsSendBody,
+    remaining: Duration,
+) -> Result<http::Response<ureq::Body>, HttpError> {
+    let request = request.body(body).map_err(|_| HttpError::Protocol)?;
+    let request = agent
+        .configure_request(request)
+        .timeout_global(Some(remaining))
+        .max_redirects(0)
+        .https_only(true)
+        .redirect_auth_headers(ureq::config::RedirectAuthHeaders::Never)
+        .http_status_as_error(false)
+        .build();
+    agent.run(request).map_err(map_ureq_error)
+}
+
+fn is_body_header(name: &str) -> bool {
+    [
+        "content-encoding",
+        "content-language",
+        "content-location",
+        "content-type",
+        "expect",
+    ]
+    .iter()
+    .any(|header| name.eq_ignore_ascii_case(header))
 }
 
 fn lock_cookie_jar(jar: &Arc<Mutex<CookieJar>>) -> std::sync::MutexGuard<'_, CookieJar> {
@@ -792,22 +941,19 @@ fn cookie_header_for_request(
     if jar.closed {
         return Err(HttpError::Cancelled);
     }
-    let mut pairs = jar
-        .cookies
-        .get_request_values(&request_url)
-        .map(|(name, value)| format!("{name}={value}"));
-    let Some(first) = pairs.next() else {
-        return Ok(None);
-    };
-    let header = pairs.fold(first, |mut header, pair| {
-        header.push_str("; ");
-        header.push_str(&pair);
-        header
-    });
-    if header.len() > scatto_abi::HTTP_MAX_SESSION_COOKIE_HEADER_BYTES {
-        return Err(HttpError::Protocol);
+    let mut header = String::new();
+    for (name, value) in jar.cookies.get_request_values(&request_url) {
+        let separator = if header.is_empty() { "" } else { "; " };
+        let next = header.len() + separator.len() + name.len() + 1 + value.len();
+        if next > scatto_abi::HTTP_MAX_SESSION_COOKIE_HEADER_BYTES {
+            return Err(HttpError::Protocol);
+        }
+        header.push_str(separator);
+        header.push_str(name);
+        header.push('=');
+        header.push_str(value);
     }
-    Ok(Some(header))
+    Ok((!header.is_empty()).then_some(header))
 }
 
 fn combine_cookie_headers(
@@ -887,6 +1033,57 @@ fn cookie_store_usage(store: &CookieStore) -> (usize, usize) {
             let weight = cookie.to_string().len().saturating_add(128);
             (count.saturating_add(1), bytes.saturating_add(weight))
         })
+}
+
+fn decode_cookie_snapshot(bytes: &[u8]) -> Result<CookieStore, HttpError> {
+    if bytes.len() > scatto_abi::HTTP_MAX_COOKIE_SNAPSHOT_BYTES {
+        return Err(HttpError::BodyLimit);
+    }
+    let rows = bytes
+        .strip_prefix(COOKIE_SNAPSHOT_V1)
+        .ok_or(HttpError::Protocol)?;
+    let text = std::str::from_utf8(rows).map_err(|_| HttpError::Protocol)?;
+    let psl = public_suffix_list();
+    let mut store = CookieStore::new_with_public_suffix(Some(psl.clone()));
+    for (index, row) in text.lines().enumerate() {
+        if index >= MAX_SESSION_COOKIES {
+            return Err(HttpError::BodyLimit);
+        }
+        let cookie: Cookie<'static> = serde_json::from_str(row).map_err(|_| HttpError::Protocol)?;
+        let domain = cookie.domain.as_cow().ok_or(HttpError::Protocol)?;
+        if domain.len() > MAX_ORIGIN_BYTES
+            || (matches!(cookie.domain, CookieDomain::Suffix(_))
+                && cookie.domain.is_public_suffix(psl))
+            || !cookie.path.starts_with('/')
+            || cookie.path.len() > MAX_URL_BYTES
+            || cookie.path.bytes().any(|byte| byte.is_ascii_control())
+            || !valid_response_header_name(cookie.name().as_bytes())
+            || !valid_header_value(cookie.value().as_bytes())
+        {
+            return Err(HttpError::Protocol);
+        }
+        let origin = Url::parse(&format!("https://{domain}/")).map_err(|_| HttpError::Protocol)?;
+        if origin.host_str() != Some(&*domain)
+            || origin.port().is_some()
+            || origin.path() != "/"
+            || !origin.username().is_empty()
+            || origin.password().is_some()
+            || origin.query().is_some()
+            || origin.fragment().is_some()
+        {
+            return Err(HttpError::Protocol);
+        }
+        if !cookie.is_expired() {
+            match store.insert(cookie, &origin) {
+                Ok(StoreAction::Inserted) | Err(cookie_store::CookieError::Expired) => {}
+                _ => return Err(HttpError::Protocol),
+            }
+        }
+    }
+    if cookie_store_usage(&store).1 > MAX_SESSION_COOKIE_BYTES {
+        return Err(HttpError::BodyLimit);
+    }
+    Ok(store)
 }
 
 pub fn get(url: &str, options: RequestOptions) -> Result<Response, HttpError> {
@@ -1086,10 +1283,11 @@ fn validate_options(options: &RequestOptions) -> Result<(), HttpError> {
             return Err(HttpError::Protocol);
         }
         total = total
-            .checked_add(name.len())
+            .checked_add(8)
+            .and_then(|total| total.checked_add(name.len()))
             .and_then(|total| total.checked_add(value.len()))
             .ok_or(HttpError::Protocol)?;
-        if total > 16 * 1024 {
+        if total > scatto_abi::HTTP_MAX_HEADER_TOTAL_BYTES {
             return Err(HttpError::Protocol);
         }
     }

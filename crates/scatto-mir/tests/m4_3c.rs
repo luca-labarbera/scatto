@@ -259,9 +259,11 @@ fn verifier_rejects_session_get_on_a_non_session() {
                             ty: Type::Int,
                         },
                     },
-                    Inst::HttpSessionGet {
+                    Inst::HttpRequest {
                         result: ValueId::new(1),
-                        session: ValueId::new(0),
+                        session: Some(ValueId::new(0)),
+                        method_and_body: None,
+                        stream: false,
                         url: ValueId::new(0),
                         options: ValueId::new(0),
                         payload: Type::ResponseHttpResult,
@@ -275,7 +277,7 @@ fn verifier_rejects_session_get_on_a_non_session() {
     assert!(
         error
             .to_string()
-            .contains("http.session_get session must be HttpSession"),
+            .contains("HTTP session must be HttpSession"),
         "{error}"
     );
 }
@@ -379,9 +381,11 @@ fn verifier_accepts_a_well_typed_session_get() {
                         result: ValueId::new(2),
                         local: LocalId::new(2),
                     },
-                    Inst::HttpSessionGet {
+                    Inst::HttpRequest {
                         result: ValueId::new(3),
-                        session: ValueId::new(0),
+                        session: Some(ValueId::new(0)),
+                        method_and_body: None,
+                        stream: false,
                         url: ValueId::new(1),
                         options: ValueId::new(2),
                         payload,
@@ -425,7 +429,7 @@ async fn main() -> Result<Unit, HttpError> effects [Network, Task] {
     assert!(
         instructions
             .iter()
-            .any(|instruction| matches!(instruction, Inst::HttpSessionStream { .. }))
+            .any(|instruction| matches!(instruction, Inst::HttpRequest { stream: true, .. }))
     );
     assert!(
         instructions
@@ -508,9 +512,11 @@ fn verifier_rejects_wrong_session_stream_task_payload() {
         types,
         vec![Type::HttpSession, Type::String, Type::RequestOptions],
         task,
-        vec![Inst::HttpSessionStream {
+        vec![Inst::HttpRequest {
             result: ValueId::new(3),
-            session: ValueId::new(0),
+            session: Some(ValueId::new(0)),
+            method_and_body: None,
+            stream: true,
             url: ValueId::new(1),
             options: ValueId::new(2),
             payload,
@@ -521,7 +527,7 @@ fn verifier_rejects_wrong_session_stream_task_payload() {
     assert!(
         error
             .to_string()
-            .contains("http.session_stream payload must contain its Result and request id"),
+            .contains("HTTP request task payload must contain its Result and request id"),
         "{error}"
     );
 }

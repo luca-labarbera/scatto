@@ -238,6 +238,50 @@ std.http.stream_close(stream: ResponseStream) -> Unit effects [Network]
 std.http.session_close(session: HttpSession) -> Unit effects [Network]
 ```
 
+ADR 0161 extends the client with the seven application methods in
+`HttpMethod`. The request signatures all accept `Bytes`.
+
+```text
+std.http.request(method: HttpMethod, url: String, body: Bytes, options: RequestOptions) -> Task<Result<Response, HttpError>> effects [Network, Task]
+std.http.post(url: String, body: Bytes, options: RequestOptions) -> Task<Result<Response, HttpError>> effects [Network, Task]
+std.http.session_request(session: HttpSession, method: HttpMethod, url: String, body: Bytes, options: RequestOptions) -> Task<Result<Response, HttpError>> effects [Network, Task]
+std.http.session_post(session: HttpSession, url: String, body: Bytes, options: RequestOptions) -> Task<Result<Response, HttpError>> effects [Network, Task]
+std.http.session_request_stream(session: HttpSession, method: HttpMethod, url: String, body: Bytes, options: RequestOptions) -> Task<Result<ResponseStream, HttpError>> effects [Network, Task]
+std.http.response_status(response: Response) -> Int effects []
+std.http.response_url(response: Response) -> String effects []
+std.http.stream_url(stream: ResponseStream) -> String effects []
+std.http.resolve_url(base: String, reference: String) -> Result<String, HttpError> effects []
+std.http.form_encode(fields: Array<(String, String)>) -> Result<Bytes, HttpError> effects []
+std.http.with_query(url: String, fields: Array<(String, String)>) -> Result<String, HttpError> effects []
+std.http.cookie_snapshot(session: HttpSession) -> Result<Bytes, HttpError> effects [Network]
+std.http.restore_cookies(session: HttpSession, data: Bytes) -> Result<Unit, HttpError> effects [Network]
+```
+
+The methods are `HttpMethod.Get`, `Head`, `Post`, `Put`, `Patch`, `Delete`
+and `Options`. Compare methods with equality or match on the closed set.
+GET and HEAD require empty bytes. A nonempty body on these methods yields
+`HttpError.Protocol`. Uploads and encoded forms are limited to 1 MiB. Form
+and query helpers accept at most 256 pairs, encode UTF-8 and preserve key
+order and duplicates. `with_query` appends to existing query fields. URLs and
+relative references are each limited to 8 KiB. Form or upload overflow
+returns `BodyLimit`. URL overflow and invalid HTTPS URLs return `InvalidUrl`.
+Use an explicit `Content-Type` header for form or JSON bodies.
+
+Requests dispatch on first poll. Queue wait counts against the timeout.
+Redirects preserve or discard method and body according to status. 301 or
+302 changes POST to GET and 303 changes any method except HEAD to GET.
+307 and 308 preserve the method and body. A cross-origin redirect never
+replays an upload or a state-changing method. Setting `max_redirects` to
+zero returns the redirect status, URL and Location to the caller. Gzip is
+decoded inside the adapter and the response limits apply to decoded bytes.
+
+`response_status` and both URL accessors borrow the response handle.
+`cookie_snapshot` and `restore_cookies` borrow a task-owned session with
+cookies enabled. Snapshots are versioned, bounded to 512 KiB and retain
+unexpired session cookies. Failed restoration leaves the live jar intact.
+Snapshot storage is explicit and requires the application's file permissions.
+Use a private directory for authentication data.
+
 M4.3b implementation note: these calls execute through the opt-in network
 adapter and a TLS-free runtime. `RequestOptions` is an immutable versioned
 managed byte payload produced by `defaults()` (30 s timeout, 5 redirects, 8 MiB
@@ -254,7 +298,7 @@ feature also accepts the test-only `SCATTO_NET_TEST_TIMEOUT_MS` clamp so the
 committed local-TLS timeout matrix finishes quickly. Neither facility is part
 of the public language or adapter contract.
 
-Task-returning signatures here are synchronous function declarations returning lazy tasks (implemented through async lowering); call sites await them directly or through the documented await-only combinators. `Response` remains affine. `response_header_values` borrows Response and preserves repeated fields in wire order, including repeated `Set-Cookie`; it returns a bounded, rooted `Array<String>` under runtime ABI `0.27.0`. `body_bytes`/`body_text` consume the buffered response. `session_stream` opens a bounded pull stream; `stream_next` borrows it for one pull and returns `None` at EOF, which remains stable on later pulls. `stream_status` and `stream_header_values` read the captured response metadata. `using` owns stream cleanup; explicit close is available for a non-`using` local. A direct task-owned `ResponseStream` may remain live across await and generated async `while` checkpoints under ADR 0103/D141; budget Yield preserves it, while cancellation checkpoints close it exactly once. It is also closed on explicit/session close, task completion or task removal. Cancellation shuts down only that stream's isolated transport agent; one pending pull per stream is allowed. Other affine resources remain subject to E4002 across await. `HttpSession` and `ResponseStream` cannot be stored in user aggregates. `using` closes resources in reverse lexical order; closing a session cancels its operations and closes its streams exactly once. `SessionOptions` defaults to 10 idle connections, 3 per origin, 15 seconds idle age, and no cookie jar. Hard pool limits are 64 total, 16 per origin, idle age 1..=300 seconds; zero pool counts disable reuse. At most 64 response streams are admitted per session and process. A chunk request is 1..=1 MiB and the existing per-request body limit bounds total bytes. Redirects are same-origin by default; up to 32 exact canonical HTTPS origins may be added per session, with each origin <=2 KiB. Cross-origin caller headers never forward automatically; an explicitly enabled session cookie jar follows host/domain/path/secure scoping. ADR 0102/D140 permits a direct HttpSession local owned by the active async task to remain live across await; task completion, cancellation checkpoints and task removal close it exactly once. Its task may be awaited directly or wrapped by `task.timeout`. Cookie jars are capped at 300 cookies and 256 KiB estimated storage (serialized cookie plus 128 bytes bookkeeping per entry); overflow fails with HttpError.Protocol without committing partial Set-Cookie values. The generated Cookie header is capped at 4096 bytes, and at most 4096 sessions are live per process. The runtime validates `SessionOptions`; the ABI-5 adapter revalidates the serialized payload and owns per-session clients plus an isolated bounded worker per active stream. Runtime ABI `0.29.0` and adapter ABI `5` add the stream implementation. The optional adapter performs all blocking network I/O; no managed poll blocks. No raw TCP/UDP socket API is defined here; “socket” in extension 31 refers to adapter-owned native connections.
+Task-returning signatures here are synchronous function declarations returning lazy tasks (implemented through async lowering); call sites await them directly or through the documented await-only combinators. `Response` remains affine. `response_header_values` borrows Response and preserves repeated fields in wire order, including repeated `Set-Cookie`; it returns a bounded, rooted `Array<String>` under runtime ABI `0.27.0`. `body_bytes`/`body_text` consume the buffered response. `session_stream` opens a bounded pull stream; `stream_next` borrows it for one pull and returns `None` at EOF, which remains stable on later pulls. `stream_status` and `stream_header_values` read the captured response metadata. `using` owns stream cleanup; explicit close is available for a non-`using` local. A direct task-owned `ResponseStream` may remain live across await and generated async `while` checkpoints under ADR 0103/D141; budget Yield preserves it, while cancellation checkpoints close it exactly once. It is also closed on explicit/session close, task completion or task removal. Cancellation shuts down only that stream's isolated transport agent; one pending pull per stream is allowed. Other affine resources remain subject to E4002 across await. `HttpSession` and `ResponseStream` cannot be stored in user aggregates. `using` closes resources in reverse lexical order; closing a session cancels its operations and closes its streams exactly once. `SessionOptions` defaults to 10 idle connections, 3 per origin, 15 seconds idle age, and no cookie jar. Hard pool limits are 64 total, 16 per origin, idle age 1..=300 seconds; zero pool counts disable reuse. At most 64 response streams are admitted per session and process. A chunk request is 1..=1 MiB and the existing per-request body limit bounds total bytes. Redirects are same-origin by default; up to 32 exact canonical HTTPS origins may be added per session, with each origin <=2 KiB. Cross-origin caller headers never forward automatically; an explicitly enabled session cookie jar follows host/domain/path/secure scoping. ADR 0102/D140 permits a direct HttpSession local owned by the active async task to remain live across await; task completion, cancellation checkpoints and task removal close it exactly once. Its task may be awaited directly or wrapped by `task.timeout`. Cookie jars are capped at 300 cookies and 256 KiB estimated storage (serialized cookie plus 128 bytes bookkeeping per entry); overflow fails with HttpError.Protocol without committing partial Set-Cookie values. The generated Cookie header is capped at 8 KiB within the aggregate request header budget, and at most 4096 sessions are live per process. The runtime validates `SessionOptions`; the adapter revalidates the serialized payload and owns per-session clients plus an isolated bounded worker per active stream. Runtime ABI `0.29.0` and adapter ABI `5` add the stream implementation. The optional adapter performs all blocking network I/O; no managed poll blocks. No raw TCP/UDP socket API is defined here; “socket” in extension 31 refers to adapter-owned native connections.
 
 The adapter keeps active `session_stream` transports isolated. After a response
 reaches EOF and its worker has joined, it may retain one fully drained stream

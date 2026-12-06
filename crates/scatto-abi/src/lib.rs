@@ -1,7 +1,7 @@
 pub mod http_server;
 pub mod sqlite;
 
-pub const ABI_VERSION: &str = "0.47.0";
+pub const ABI_VERSION: &str = "0.48.0";
 
 /// Opt-in network adapter archive resolved beside the compiler when a checked
 /// program uses the `Network` effect (ADR 0067, packaging option 2). The base
@@ -11,12 +11,11 @@ pub const NET_ADAPTER_ARCHIVE_BASENAME: &str = "libscatto_net_adapter.a";
 ///
 /// Adapter-owned symbols use the `scatto_net_` prefix and are deliberately
 /// excluded from [`ALL_RUNTIME_SYMBOLS`], which inventories the base runtime.
-pub const NET_ADAPTER_ABI_VERSION: u64 = 5;
-pub const NET_ADAPTER_SUBMIT_SYMBOL: &str = "scatto_net_adapter_submit";
+pub const NET_ADAPTER_ABI_VERSION: u64 = 6;
+pub const NET_ADAPTER_SUBMIT_REQUEST_SYMBOL: &str = "scatto_net_adapter_submit_request";
 pub const NET_ADAPTER_SESSION_OPEN_SYMBOL: &str = "scatto_net_adapter_session_open";
 pub const NET_ADAPTER_SESSION_CLOSE_SYMBOL: &str = "scatto_net_adapter_session_close";
-pub const NET_ADAPTER_SESSION_SUBMIT_SYMBOL: &str = "scatto_net_adapter_session_submit";
-pub const NET_ADAPTER_SESSION_STREAM_OPEN_SYMBOL: &str = "scatto_net_adapter_session_stream_open";
+pub const NET_ADAPTER_COOKIE_STATE_SYMBOL: &str = "scatto_net_adapter_cookie_state";
 pub const NET_ADAPTER_STREAM_NEXT_SYMBOL: &str = "scatto_net_adapter_stream_next";
 pub const NET_ADAPTER_STREAM_CLOSE_SYMBOL: &str = "scatto_net_adapter_stream_close";
 
@@ -116,16 +115,15 @@ pub const RUNTIME_HTTP_WITH_HEADER_SYMBOL: &str = "scatto_rt_http_with_header";
 pub const RUNTIME_HTTP_SESSION_OPTIONS_SYMBOL: &str = "scatto_rt_http_session_options";
 pub const RUNTIME_HTTP_WITH_REDIRECT_ORIGIN_SYMBOL: &str = "scatto_rt_http_with_redirect_origin";
 pub const RUNTIME_HTTP_SESSION_SYMBOL: &str = "scatto_rt_http_session";
-pub const RUNTIME_HTTP_SESSION_GET_TASK_SYMBOL: &str = "scatto_rt_http_session_get_task";
+pub const RUNTIME_HTTP_REQUEST_TASK_SYMBOL: &str = "scatto_rt_http_request_task";
 pub const RUNTIME_HTTP_SESSION_CLOSE_SYMBOL: &str = "scatto_rt_http_session_close";
-pub const RUNTIME_HTTP_SESSION_STREAM_TASK_SYMBOL: &str = "scatto_rt_http_session_stream_task";
 pub const RUNTIME_HTTP_STREAM_NEXT_TASK_SYMBOL: &str = "scatto_rt_http_stream_next_task";
 pub const RUNTIME_HTTP_STREAM_STATUS_SYMBOL: &str = "scatto_rt_http_stream_status";
 pub const RUNTIME_HTTP_STREAM_HEADER_VALUES_SYMBOL: &str = "scatto_rt_http_stream_header_values";
 pub const RUNTIME_HTTP_STREAM_CLOSE_SYMBOL: &str = "scatto_rt_http_stream_close";
 pub const RUNTIME_HTTP_RESPONSE_HEADER_VALUES_SYMBOL: &str =
     "scatto_rt_http_response_header_values";
-pub const RUNTIME_HTTP_GET_TASK_SYMBOL: &str = "scatto_rt_http_get_task";
+pub const RUNTIME_HTTP_VALUE_SYMBOL: &str = "scatto_rt_http_value";
 pub const RUNTIME_HTTP_BODY_TASK_SYMBOL: &str = "scatto_rt_http_body_task";
 pub const RUNTIME_HTTP_CLOSE_SYMBOL: &str = "scatto_rt_http_close";
 pub const RUNTIME_HTTP_COMPLETE_SYMBOL: &str = "scatto_rt_http_complete";
@@ -257,7 +255,8 @@ pub const HTTP_MAX_STREAMS_PER_SESSION: usize = 64;
 pub const HTTP_MAX_STREAM_CHUNK_BYTES: usize = 1024 * 1024;
 pub const HTTP_MAX_SESSION_COOKIES: usize = 300;
 pub const HTTP_MAX_SESSION_COOKIE_BYTES: usize = 256 * 1024;
-pub const HTTP_MAX_SESSION_COOKIE_HEADER_BYTES: usize = HTTP_MAX_HEADER_VALUE_BYTES;
+pub const HTTP_MAX_COOKIE_SNAPSHOT_BYTES: usize = 512 * 1024;
+pub const HTTP_MAX_SESSION_COOKIE_HEADER_BYTES: usize = 8 * 1024;
 pub const HTTP_MAX_REQUEST_HEADERS: usize = 64;
 pub const HTTP_MAX_HEADER_NAME_BYTES: usize = 128;
 pub const HTTP_MAX_HEADER_VALUE_BYTES: usize = 4_096;
@@ -271,6 +270,86 @@ pub const HTTP_DEFAULT_MAX_REDIRECTS: u32 = 5;
 pub const HTTP_DEFAULT_MAX_BODY_BYTES: u32 = 8 * 1024 * 1024;
 pub const HTTP_MAX_URL_BYTES: usize = 8 * 1024;
 pub const HTTP_MAX_BODY_BYTES: usize = 64 * 1024 * 1024;
+pub const HTTP_MAX_UPLOAD_BYTES: usize = 1024 * 1024;
+pub const HTTP_MAX_PENDING_UPLOAD_BYTES: usize = 16 * HTTP_MAX_UPLOAD_BYTES;
+pub const HTTP_MAX_FORM_FIELDS: usize = 256;
+
+pub const HTTP_VALUE_RESPONSE_STATUS: u32 = 0;
+pub const HTTP_VALUE_RESPONSE_URL: u32 = 1;
+pub const HTTP_VALUE_STREAM_URL: u32 = 2;
+pub const HTTP_VALUE_RESOLVE_URL: u32 = 3;
+pub const HTTP_VALUE_FORM_ENCODE: u32 = 4;
+pub const HTTP_VALUE_WITH_QUERY: u32 = 5;
+pub const HTTP_VALUE_COOKIE_SNAPSHOT: u32 = 6;
+pub const HTTP_VALUE_RESTORE_COOKIES: u32 = 7;
+
+/// Method tags shared by the client and the local HTTP server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum HttpMethod {
+    Get = http_server::HTTP_SERVER_METHOD_GET,
+    Post = http_server::HTTP_SERVER_METHOD_POST,
+    Put = http_server::HTTP_SERVER_METHOD_PUT,
+    Patch = http_server::HTTP_SERVER_METHOD_PATCH,
+    Delete = http_server::HTTP_SERVER_METHOD_DELETE,
+    Head = http_server::HTTP_SERVER_METHOD_HEAD,
+    Options = http_server::HTTP_SERVER_METHOD_OPTIONS,
+}
+
+impl HttpMethod {
+    pub const fn from_tag(tag: u32) -> Option<Self> {
+        match tag {
+            http_server::HTTP_SERVER_METHOD_GET => Some(Self::Get),
+            http_server::HTTP_SERVER_METHOD_POST => Some(Self::Post),
+            http_server::HTTP_SERVER_METHOD_PUT => Some(Self::Put),
+            http_server::HTTP_SERVER_METHOD_PATCH => Some(Self::Patch),
+            http_server::HTTP_SERVER_METHOD_DELETE => Some(Self::Delete),
+            http_server::HTTP_SERVER_METHOD_HEAD => Some(Self::Head),
+            http_server::HTTP_SERVER_METHOD_OPTIONS => Some(Self::Options),
+            _ => None,
+        }
+    }
+
+    pub const fn accepts_body(self) -> bool {
+        !matches!(self, Self::Get | Self::Head)
+    }
+
+    pub const fn is_safe(self) -> bool {
+        matches!(self, Self::Get | Self::Head | Self::Options)
+    }
+}
+
+pub type HttpComplete = unsafe extern "C" fn(u64, u32, u32, *const u8, usize) -> i32;
+pub type HttpRequestLive = extern "C" fn(u64) -> bool;
+
+/// Borrowed submission. The adapter copies the byte ranges before returning.
+/// A zero session denotes a one-shot request. A nonzero stream requires a
+/// session and opens an isolated response reader instead of buffering it.
+#[repr(C)]
+pub struct HttpSubmit {
+    pub session: u64,
+    pub stream: u64,
+    pub request: u64,
+    pub method: u32,
+    pub url: *const u8,
+    pub url_len: usize,
+    pub body: *const u8,
+    pub body_len: usize,
+    pub timeout_ms: u64,
+    pub max_redirects: u32,
+    pub max_body_bytes: usize,
+    pub headers: *const u8,
+    pub headers_len: usize,
+    pub complete: HttpComplete,
+    pub is_live: HttpRequestLive,
+}
+
+pub type HttpSubmitCallback = unsafe extern "C" fn(*const HttpSubmit) -> i32;
+/// A cookie snapshot is either written to the output buffer or read from the
+/// input buffer. Return its byte count, zero on restore, or a negative submit
+/// error code. Buffers belong to the runtime and are never retained.
+pub type HttpCookieStateCallback =
+    unsafe extern "C" fn(u64, *const u8, usize, *mut u8, usize) -> i32;
 
 /// Result and task payload layout for `std.http`.
 pub const HTTP_RESULT_SIZE: usize = 16;
@@ -301,9 +380,9 @@ pub const HTTP_ERROR_BODY_LIMIT: u32 = 7;
 pub const HTTP_ERROR_INVALID_UTF8: u32 = 8;
 pub const HTTP_ERROR_CANCELLED: u32 = 9;
 pub const HTTP_COMPLETION_OK: u32 = u32::MAX;
-/// Internal second phase of a successful completion; stores bounded response
-/// header records before the body completion makes the request ready.
-pub const HTTP_COMPLETION_HEADERS: u32 = u32::MAX - 1;
+/// Stores the final URL (u32 length and UTF-8 bytes) followed by the bounded
+/// response header records, before the terminal completion.
+pub const HTTP_COMPLETION_METADATA: u32 = u32::MAX - 1;
 /// A session stream has opened; the body remains owned by the adapter.
 pub const HTTP_COMPLETION_STREAM_OPEN: u32 = u32::MAX - 2;
 /// The current pull reached stable EOF.
@@ -365,7 +444,7 @@ pub struct TaskJoinSpec {
     pub error_output_size: u64,
 }
 
-/// Complete native runtime entry-point inventory for ABI `0.47.0`.
+/// Complete native runtime entry-point inventory for ABI `0.48.0`.
 ///
 /// This list is checked against `docs/22-native-adapter-inventory.md`. It
 /// intentionally covers internal and test-only symbols too; generated code may
@@ -404,8 +483,8 @@ pub const ALL_RUNTIME_SYMBOLS: &[&str] = &[
     RUNTIME_HTTP_SESSION_OPTIONS_SYMBOL,
     RUNTIME_HTTP_SESSION_SYMBOL,
     RUNTIME_HTTP_SESSION_CLOSE_SYMBOL,
-    RUNTIME_HTTP_SESSION_GET_TASK_SYMBOL,
-    RUNTIME_HTTP_SESSION_STREAM_TASK_SYMBOL,
+    RUNTIME_HTTP_REQUEST_TASK_SYMBOL,
+    RUNTIME_HTTP_VALUE_SYMBOL,
     RUNTIME_HTTP_RESPONSE_HEADER_VALUES_SYMBOL,
     RUNTIME_HTTP_STREAM_CLOSE_SYMBOL,
     RUNTIME_HTTP_STREAM_HEADER_VALUES_SYMBOL,
@@ -413,7 +492,6 @@ pub const ALL_RUNTIME_SYMBOLS: &[&str] = &[
     RUNTIME_HTTP_STREAM_STATUS_SYMBOL,
     RUNTIME_HTTP_WITH_HEADER_SYMBOL,
     RUNTIME_HTTP_WITH_REDIRECT_ORIGIN_SYMBOL,
-    RUNTIME_HTTP_GET_TASK_SYMBOL,
     RUNTIME_HTTP_SERVER_COMPLETE_SYMBOL,
     RUNTIME_HTTP_SERVER_START_TASK_SYMBOL,
     RUNTIME_HTTP_SERVER_STOP_TASK_SYMBOL,

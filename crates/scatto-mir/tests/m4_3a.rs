@@ -33,9 +33,14 @@ fn std_http_calls_lower_to_http_intrinsics_and_verify() {
         "missing HttpDefaults"
     );
     assert!(
-        instructions
-            .iter()
-            .any(|instruction| matches!(instruction, Inst::HttpGet { .. })),
+        instructions.iter().any(|instruction| matches!(
+            instruction,
+            Inst::HttpRequest {
+                session: None,
+                stream: false,
+                ..
+            }
+        )),
         "missing HttpGet"
     );
     assert!(
@@ -119,4 +124,25 @@ fn verifier_rejects_closing_a_response_resource() {
     };
     let error = verify(&program).expect_err("closing a Response must fail verification");
     assert!(error.to_string().contains("closable"), "{error}");
+}
+
+#[test]
+fn http_form_field_keeps_earlier_tuple_values_across_try() {
+    let source = r#"import std.array
+import std.http
+
+fn field_value() -> Result<String, HttpError> {
+    return Ok("synthetic")
+}
+
+fn body() -> Result<Bytes, HttpError> {
+    let fields: Array<(String, String)> = array.empty()
+    return http.form_encode(array.push(fields, ("csrf", field_value()?)))
+}
+"#;
+    let analysis = analyze([ModuleSource::new("src/main.sctt", source)]);
+    let checked = check(&analysis);
+    assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
+    let program = lower(&checked.program.expect("checked program")).expect("form lowering");
+    verify(&program).expect("tuple operands survive propagation of a later field");
 }

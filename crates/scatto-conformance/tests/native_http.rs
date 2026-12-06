@@ -28,6 +28,7 @@ mod common;
 #[derive(Clone, Copy)]
 enum ServerMode {
     Respond(&'static [u8]),
+    Agencies,
     RespondWithHeaders(&'static [u8], &'static [(&'static str, &'static str)]),
     BodyStall(&'static [u8], usize, Duration),
     Stall(Duration),
@@ -132,11 +133,13 @@ fn serve(
     stream.set_write_timeout(Some(Duration::from_secs(1)))?;
     let connection = ServerConnection::new(config).map_err(std::io::Error::other)?;
     let mut tls = StreamOwned::new(connection, stream);
-    let mut request = [0_u8; 2048];
-    let read = tls.read(&mut request)?;
+    let request = read_request(&mut tls)?;
     *last_request
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = request[..read].to_vec();
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = request.clone();
+    if let ServerMode::Agencies = mode {
+        return serve_agencies(&mut tls, &request);
+    }
     if let ServerMode::BodyStall(prefix, content_length, delay) = mode {
         let head = format!(
             "HTTP/1.1 200 OK\r\nContent-Length: {content_length}\r\nX-Stream: stalled\r\nConnection: close\r\n\r\n"
@@ -180,7 +183,7 @@ fn serve(
     let (body, headers) = match mode {
         ServerMode::Respond(body) => (body, &[][..]),
         ServerMode::RespondWithHeaders(body, headers) => (body, headers),
-        ServerMode::BodyStall(_, _, _) => unreachable!("handled above"),
+        ServerMode::BodyStall(_, _, _) | ServerMode::Agencies => unreachable!("handled above"),
         ServerMode::Stall(delay) => {
             thread::sleep(delay);
             return Ok(());
@@ -202,6 +205,90 @@ fn serve(
     }
     tls.write_all(head.as_bytes())?;
     tls.write_all(body)?;
+    tls.flush()
+}
+
+fn read_request(tls: &mut StreamOwned<ServerConnection, TcpStream>) -> std::io::Result<Vec<u8>> {
+    let mut request = Vec::new();
+    let mut chunk = [0_u8; 2048];
+    let head_end = loop {
+        if let Some(offset) = request.windows(4).position(|bytes| bytes == b"\r\n\r\n") {
+            break offset + 4;
+        }
+        let count = tls.read(&mut chunk)?;
+        if count == 0 || request.len() >= 16 * 1024 {
+            return Err(std::io::Error::other("incomplete test request head"));
+        }
+        request.extend_from_slice(&chunk[..count]);
+    };
+    let head = String::from_utf8_lossy(&request[..head_end]);
+    let length = head
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .find_map(|(name, value)| {
+            if name.eq_ignore_ascii_case("Content-Length") {
+                value.trim().parse::<usize>().ok()
+            } else {
+                None
+            }
+        })
+        .unwrap_or(0);
+    if length > 16 * 1024 || request.len() > head_end + length {
+        return Err(std::io::Error::other("unexpected test request size"));
+    }
+    let have = request.len();
+    request.resize(head_end + length, 0);
+    tls.read_exact(&mut request[have..])?;
+    Ok(request)
+}
+
+fn serve_agencies(
+    tls: &mut StreamOwned<ServerConnection, TcpStream>,
+    request: &[u8],
+) -> std::io::Result<()> {
+    let request = std::str::from_utf8(request).map_err(std::io::Error::other)?;
+    let (head, request_body) = request.split_once("\r\n\r\n").expect("read one request");
+    let headers = head.to_ascii_lowercase();
+    let (status, extra, body) = if head.starts_with("GET /ok ") {
+        ("302 Found", "Location: /sso/start\r\n", "")
+    } else if head.starts_with("GET /sso/start ") {
+        (
+            "200 OK",
+            "",
+            r#"<form action="verify" method="post"><input name="csrf" value="a&amp;b"></form>"#,
+        )
+    } else if head.starts_with("POST /sso/verify ")
+        && request_body == "csrf=a%26b&user=fixture%2Btest&password=synthetic+only"
+        && headers.contains("content-type: application/x-www-form-urlencoded")
+    {
+        (
+            "303 See Other",
+            "Location: /app/index\r\nSet-Cookie: session=fixture; Path=/app; Secure; HttpOnly\r\n",
+            "",
+        )
+    } else if head.starts_with("GET /app/index ") && headers.contains("cookie: session=fixture") {
+        (
+            "200 OK",
+            "",
+            r#"<input name="user" value="fixture-token"><script>WinContainers[4] = wcon;</script>"#,
+        )
+    } else if head.starts_with("POST /app/cmd.ashx?view=main&filter=citt%C3%A0+%2B ")
+        && headers.contains("cookie: session=fixture")
+        && request_body == "gettitoli=1&user=fixture-token&query=Roma+%2B+Lazio&query="
+    {
+        (
+            "200 OK",
+            "X-Agenzie: fixture\r\n",
+            r#"<div data-idnotizia="42">Titolo di prova</div>"#,
+        )
+    } else {
+        ("401 Unauthorized", "", "")
+    };
+    write!(
+        tls,
+        "HTTP/1.1 {status}\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )?;
     tls.flush()
 }
 
@@ -1243,4 +1330,108 @@ async fn main() -> Unit effects [Console, Network, Task] {{
     );
     assert_success_with_status(&output, '0', None);
     fs::remove_dir_all(directory).expect("remove HTTP test directory");
+}
+
+#[test]
+fn native_agency_login_and_streaming_query_under_gc_stress() {
+    let Some(adapter) = adapter_or_skip() else {
+        return;
+    };
+    let directory = test_directory("agency-login");
+    let server = TlsServer::start(&directory, ServerMode::Agencies);
+    let source = r#"import std.array
+import std.html
+import std.http
+import std.io
+import std.text
+
+fn form_field(page: String, selector: String, attr: String) -> Result<String, HttpError> {
+    let parsed_result: Result<HtmlDocument, HttpError> = match html.parse(page) {
+        Ok(doc) => Ok(doc),
+        Err(_) => Err(HttpError.Protocol),
+    }
+    let parsed = parsed_result?
+    let nodes_result: Result<Array<HtmlNode>, HttpError> = match html.select(parsed, selector) {
+        Ok(nodes) => Ok(nodes),
+        Err(_) => Err(HttpError.Protocol),
+    }
+    let nodes = nodes_result?
+    let node_result: Result<HtmlNode, HttpError> = match array.get(nodes, 0) {
+        Some(node) => Ok(node),
+        None => Err(HttpError.Protocol),
+    }
+    let node = node_result?
+    return match html.attribute(node, attr) {
+        Some(value) => Ok(value),
+        None => Err(HttpError.Protocol),
+    }
+}
+
+async fn agency(start: String) -> Result<Unit, HttpError> effects [Console, Network, Task] {
+    let options = http.with_header(http.defaults(), http.header("Content-Type", "application/x-www-form-urlencoded"))
+    let session_options = (http.session_options(10, 3, 15000, true))?
+    using session = (http.session(session_options))?
+    let login = (await http.session_get(session, start, http.defaults()))?
+    let login_status = http.response_status(login)
+    let login_url = http.response_url(login)
+    let html = (await http.body_text(login, 8192))?
+    if login_status != 200 {
+        return Err(HttpError.Protocol)
+    }
+    let action = (http.resolve_url(login_url, (form_field(html, "form", "action"))?))?
+    let csrf = (form_field(html, "input[name=csrf]", "value"))?
+    let mut fields: Array<(String, String)> = array.empty()
+    fields = array.push(fields, ("csrf", csrf))
+    fields = array.push(fields, ("user", "fixture+test"))
+    fields = array.push(fields, ("password", "synthetic only"))
+    let logged_in = (await http.session_post(session, action, (http.form_encode(fields))?, options))?
+    let effective = http.response_url(logged_in)
+    let status = http.response_status(logged_in)
+    let app = (await http.body_text(logged_in, 8192))?
+    if status != 200 {
+        return Err(HttpError.Protocol)
+    }
+    let token = (form_field(app, "input[name=user]", "value"))?
+    let command = (http.resolve_url(effective, "./cmd.ashx?view=main#unused"))?
+    let empty: Array<(String, String)> = array.empty()
+    let filter = array.push(empty, ("filter", "città +"))
+    let url = (http.with_query(command, filter))?
+    let mut query: Array<(String, String)> = array.empty()
+    query = array.push(query, ("gettitoli", "1"))
+    query = array.push(query, ("user", token))
+    query = array.push(query, ("query", "Roma + Lazio"))
+    query = array.push(query, ("query", ""))
+    let snapshot = (http.cookie_snapshot(session))?
+    using restored = (http.session(session_options))?
+    let _ = (http.restore_cookies(restored, snapshot))?
+    using stream = (await http.session_request_stream(restored, HttpMethod.Post, url, (http.form_encode(query))?, options))?
+    if http.stream_status(stream) != 200 || http.stream_url(stream) != url {
+        return Err(HttpError.Protocol)
+    }
+    let chunk = (await http.stream_next(stream, 8192))?
+    let _printed = match chunk {
+        Some(bytes) => io.print(match text.from_utf8(bytes) { Ok(text) => text, Err(_) => "" }),
+        None => io.print("missing"),
+    }
+    return Ok(())
+}
+
+async fn main() -> Unit effects [Console, Network, Task] {
+    let result = await agency("__URL__")
+    let _status = match result {
+        Ok(_) => io.print_int(0),
+        Err(_) => io.print_int(1),
+    }
+}
+"#.replace("__URL__", &server.url);
+    let output = compile_and_run(
+        &source,
+        &directory,
+        &adapter,
+        &server.ca_path,
+        &[("SCATTO_GC_STRESS", "1")],
+    );
+    assert_success_with_status(&output, '0', Some("Titolo di prova"));
+    assert!(server.request_text().starts_with("POST /app/cmd.ashx"));
+    fs::remove_dir_all(directory).expect("remove agency fixture directory");
 }

@@ -353,6 +353,7 @@ fn scan_expression_for_module(
             matches!(
                 target,
                 CallTarget::Builtin(function) if function.module() == module
+                    && (module != BuiltinModule::StdHttp || function.effects().contains(&Effect::Network))
             ) || arguments
                 .iter()
                 .any(|argument| scan_expression_for_module(argument, module, callees))
@@ -361,7 +362,9 @@ fn scan_expression_for_module(
             intrinsic,
             arguments,
         } => {
-            intrinsic.module() == module
+            (intrinsic.module() == module
+                && (module != BuiltinModule::StdHttp
+                    || intrinsic.effects().contains(&Effect::Network)))
                 || arguments
                     .iter()
                     .any(|argument| scan_expression_for_module(argument, module, callees))

@@ -213,16 +213,18 @@ impl Layouts {
                             roots.insert(*value);
                         }
                         crate::Inst::TaskCreate { payload, .. }
-                        | crate::Inst::HttpGet { payload, .. }
                         | crate::Inst::HttpBody { payload, .. }
-                        | crate::Inst::HttpSessionGet { payload, .. }
                         | crate::Inst::HttpServerStartTask { payload, .. }
                         | crate::Inst::HttpServerStopTask { payload, .. } => {
                             roots.insert(*payload);
                         }
-                        crate::Inst::HttpSessionStream { payload, .. } => {
+                        crate::Inst::HttpRequest {
+                            payload, stream, ..
+                        } => {
                             roots.insert(*payload);
-                            roots.insert(crate::Type::ResponseStream);
+                            if *stream {
+                                roots.insert(crate::Type::ResponseStream);
+                            }
                         }
                         crate::Inst::HttpStreamNext { payload, .. } => {
                             roots.insert(*payload);
