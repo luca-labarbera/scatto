@@ -42,8 +42,25 @@ git diff --check
 
 Both runnable recipes produced their documented output with
 `SCATTO_GC_STRESS=1`, using `scatto run` and `scatto run --profile release`
-on the local compiler and runtime. Linux verification for the new features
-remains open. No hosted CI or release workflow was started.
+on the local compiler and runtime.
+
+The archive of `65f4eec` passed 29 focused tests in the OrbStack
+`linux/amd64` container `scatto/m43c-linux:rust-1.97.1` on macOS ARM.
+The guest reported Linux x86_64 and Rust 1.97.1. The source, Cargo cache
+and target were bind-mounted from the Scatto SSD. This is local emulated
+Linux verification.
+
+```sh
+cargo fetch --locked --target x86_64-unknown-linux-gnu --offline
+cargo test --locked --offline -p scatto-cli --test toml_config --test time_sleep
+cargo test --locked --offline -p scatto-types --test toml_stdlib --test time_sleep
+cargo test --locked --offline -p scatto-runtime --lib toml
+cargo test --locked --offline -p scatto-runtime --lib time_sleep
+```
+
+The totals were 5 native CLI tests, 11 checker tests and 13 runtime tests.
+The native timer fixture covers timer expiry and cancellation under GC stress.
+No hosted CI or release workflow was started.
 
 ## Fixed-width regex substitution (D189 / ADR 0151)
 
