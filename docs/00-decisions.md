@@ -179,6 +179,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D179 | LOCKED | Owner-authorized 2026-12-04 as the next bounded JSON accessor: ADR 0141 adds pure `std.json.object_len(Value) -> Result<Int, JsonError>`. Objects return their member count; a non-object returns `WrongType` with the selected RFC 6901 path. It reads the shared immutable document without exposing iteration or keys; runtime ABI 0.40.0 adds `scatto_rt_json_object_len`. |
 | D180 | IMPLEMENTED | ADR 0142 adds pure `std.json.object_keys(Value) -> Result<Array<String>, JsonError>`. It returns an immutable snapshot of decoded keys in document order, with path-aware `WrongType` for non-objects. Runtime ABI 0.41.0 adds `scatto_rt_json_object_keys`. |
 | D181 | LOCKED | ADR 0143 adds pure `std.text.decode(Bytes, String) -> Result<String, CharsetError>` for UTF-8, Windows-1252 and UTF-16 LE/BE, with BOM precedence and 16 MiB input/output limits. Runtime ABI 0.42.0 adds `scatto_rt_text_decode`. |
+| D182 | LOCKED | ADR 0144 implements the bounded X3.15 HTML parser and selector core in `scatto-html`. The crate owns an inert HTML DOM, supports a documented CSS subset and extracts text/attributes. The managed `std.html` boundary remains staged. |
 
 D064 implementation note: the first slice now also rejects live `using`
 resources across `await`, rejects resource-bearing async payloads, validates
