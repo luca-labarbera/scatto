@@ -212,7 +212,7 @@ fn run_case(ctx: &RunContext, id: &str) -> CaseReport {
             None,
             Some(&["--version"]),
             false,
-            Some("scatto 0.1.0"),
+            Some(concat!("scatto ", env!("CARGO_PKG_VERSION"))),
         ),
         "w0-check" => run_workload_command_case(
             ctx,
