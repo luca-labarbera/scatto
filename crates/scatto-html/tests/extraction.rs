@@ -3,7 +3,7 @@ use scatto_html::{Document, HtmlError};
 #[test]
 fn repairs_an_agency_listing_and_extracts_links_in_document_order() {
     let doc = Document::parse(include_str!("fixtures/agency-list.html")).unwrap();
-    let links = doc.select("main#agencies article.story > a[href]").unwrap();
+    let links = doc.select("main#agencies article.story > a[HREF]").unwrap();
     assert_eq!(links.len(), 2);
     assert_eq!(links[0].name(), "a");
     assert_eq!(links[0].attr("HREF"), Some("/article?id=1&edition=rome"));

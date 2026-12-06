@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use html5ever::ns;
 use scraper::ElementRef;
 
@@ -26,7 +28,7 @@ enum Term<'s> {
     Tag(&'s str),
     Id(&'s str),
     Class(&'s str),
-    Attribute(&'s str, Option<&'s str>),
+    Attribute(Cow<'s, str>, Option<&'s str>),
 }
 
 #[derive(Clone, Copy, Default)]
@@ -96,15 +98,16 @@ impl<'s> Selector<'s> {
 
 impl Term<'_> {
     fn matches(&self, element: ElementRef<'_>) -> bool {
-        match *self {
+        match self {
             Self::Any => true,
             Self::Tag(name) => element.value().name().eq_ignore_ascii_case(name),
-            Self::Id(name) => element.value().id() == Some(name),
-            Self::Class(name) => attribute(element, "class")
-                .is_some_and(|classes| classes.split_ascii_whitespace().any(|class| class == name)),
-            Self::Attribute(name, expected) => {
-                attribute(element, name).is_some_and(|value| expected.is_none_or(|v| v == value))
-            }
+            Self::Id(name) => element.value().id() == Some(*name),
+            Self::Class(name) => element.attr("class").is_some_and(|classes| {
+                classes.split_ascii_whitespace().any(|class| class == *name)
+            }),
+            Self::Attribute(name, expected) => element
+                .attr(name)
+                .is_some_and(|value| expected.is_none_or(|v| v == value)),
         }
     }
 }
@@ -178,6 +181,13 @@ impl<'s> Parser<'s> {
             return Err(self.invalid());
         }
         self.offset += 1;
+        // Selectors only match HTML elements. Normalize the name once, so a
+        // mixed-case selector never allocates a name per DOM node.
+        let name = if name.bytes().any(|byte| byte.is_ascii_uppercase()) {
+            Cow::Owned(name.to_ascii_lowercase())
+        } else {
+            Cow::Borrowed(name)
+        };
         Ok(Term::Attribute(name, expected))
     }
 

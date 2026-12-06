@@ -25,7 +25,7 @@ future gates unless STATUS.md records implementation evidence.
 | X3.12 — language-neutral process adapters | X3.3, M4.2, M4.5 | PLANNED | A declared executable uses a versioned framed protocol with bounded stdin/stdout/stderr, deadlines, cancellation/termination, exit status, explicit executable allowlist and no shell. JSON control messages and byte/file streaming have separate limits; process adapters require the explicit process.exec permission. |
 | X3.13 — complete practical JSON API | M5.3, M6.4 | IN PROGRESS | X3.13a/ADR 0135 adds bounded array length/index access; X3.13b/ADR 0137 adds strict Bool/Float decoding and an `is_null` predicate. Follow-ups still needed: JSON scalar/container constructors and append/set, typed record decoding and request-building fixtures for OpenRouter. Preserve duplicate-key, path, depth, node and byte limits; errors remain typed. |
 | X3.14 — text decoding and charset support | X3.9, M3.5 | PLANNED | Decode UTF-8, Windows-1252 and agreed common web encodings from bounded bytes, honoring BOM and declared charset with explicit unknown/invalid errors. No silent lossy conversion. |
-| X3.15 — HTML parser and selectors | X3.9, X3.14 | PLANNED | A typed std.html API parses malformed real-world HTML with bounded nodes/depth/bytes, extracts text/attributes and supports a documented CSS selector subset. DOM ownership is managed and no raw native pointer escapes. Include agency-site fixtures and malformed-input cases. |
+| X3.15 — HTML parser and selectors | X3.9, X3.14 | IN PROGRESS | ADR 0144/D182 implements the Rust parser and selector core in `scatto-html`. It recovers malformed markup and extracts links, attributes and text in document order with bounded input and results. The managed `std.html` API, native Scatto fixture and a saved real agency page remain open. |
 | X3.16 — bounded regular expressions | X3.9, M3.5 | PLANNED | Provide safe match/find/replace operations with pattern, input and output limits, typed compile errors and a linear-time engine or an equally explicit execution bound. No catastrophic backtracking. |
 | X3.17 — typed TOML configuration | M6.1 | PLANNED | Parse bounded TOML and expose path-aware typed extraction, defaults and unknown-field policy. Config parsing does not read the environment or secrets implicitly. |
 | X3.18 — cancellable task timers | M4.2 | PLANNED | Add awaitable sleep/delay using monotonic deadlines, cancellation and Clock permission; no busy-wait and no claim of multiple managed workers. |
@@ -34,6 +34,18 @@ future gates unless STATUS.md records implementation evidence.
 | X3.21 — polyglot adapter examples | X3.10, X3.11, X3.12 | PLANNED | Offline examples prove C, Rust-through-C-ABI and C++-through-C-facade adapters. Additional languages use the process protocol unless they provide a reviewed C ABI shim. Add FFmpeg process and a Rust async-client adapter sample; WhatsApp remains an integration example, not part of the agency-bot port. |
 | X3.22 — agency-bot port in Scatto | M6.4, X3.13–X3.19 | PLANNED | Port the watcher without WhatsApp: Datastampa session/cookie fetch, charset decoding, HTML/JSON extraction, relevance API, deduplication, SQLite checkpoints, scheduling, rate limits and bounded retries. Persist selected batches to a durable delivery outbox; compare saved fixtures and outputs against Rust. Keep external delivery and deployment outside this ticket. |
 | X3.23 — broader native library families | X3.10, X3.20 | PLANNED | Add reviewed adapters for cryptography/TLS, image/audio/video codecs, archives and database drivers from explicit sub-tickets. Each package has independent API, license, security-update and target gates; no undifferentiated “supports all libraries” claim. |
+
+### X3.10 verification on macOS arm64
+
+- `./scripts/cargo test --locked --offline -p scatto-package --lib registry::tests::export_locked_preserves_selected_transitive_registry_entries -- --exact` passed. The fixture verifies transitive packages, rejects an existing destination and checks that a corrupt source archive leaves no export.
+- `./scripts/cargo test --locked --offline -p scatto-build --lib staged_adapters_keep_verified_bytes_and_reject_a_changed_archive` passed.
+- `./scripts/cargo test --locked --offline -p scatto-cli --test cli package_add_fetch_check_and_native_run_are_offline_and_reproducible -- --exact` passed with a Cargo-built runtime archive in the fixture cache.
+- Targeted Clippy over `scatto-package`, `scatto-build` and `scatto-cli` passed with `-D warnings`.
+
+### X3.15 verification on macOS arm64
+
+- `./scripts/cargo test --locked --offline -p scatto-html --test extraction` passed all four cases, including ASCII case insensitive attribute names in selectors and extraction from malformed markup.
+- `./scripts/cargo clippy --locked --offline -p scatto-html --all-targets -- -D warnings` passed.
 
 ## Sequencing
 
