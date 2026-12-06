@@ -1,0 +1,1010 @@
+import scatto_crawler.lib as crawler
+import std.array
+import std.json
+import std.regex
+import std.sql
+import std.sqlite
+import std.text
+
+pub struct CrawlOptions {
+    pub fetch: crawler.FetchOptions,
+    pub pages_per_run: Int,
+    pub max_pages: Int,
+}
+
+pub enum CrawlError {
+    InvalidOptions,
+    InvalidJob,
+    InvalidStart,
+    InvalidPage,
+    CrossOrigin,
+    PageLoop,
+    PageLimit,
+    Conflict,
+    InvalidCheckpoint,
+    Storage(DbError),
+    Fetch(crawler.FetchError),
+}
+
+pub struct CrawlReport {
+    pub state: crawler.RateState,
+    pub checkpoint: Option < CrawlCheckpoint >,
+    pub result: Result < Unit, CrawlError >,
+}
+
+struct CrawlStep {
+    state: crawler.RateState,
+    result: Result < CrawlCheckpoint, CrawlError >,
+}
+
+pub fn crawl_defaults() -> CrawlOptions {
+    return CrawlOptions {
+        fetch: crawler.fetch_defaults(),
+        pages_per_run: 16,
+        max_pages: 100,
+    }
+}
+
+fn valid_crawl_options(options: CrawlOptions) -> Bool {
+    return (crawler.valid_fetch_options(options.fetch)
+        && options.fetch.max_body_bytes <= 1048576
+        && options.pages_per_run >= 1
+        && options.pages_per_run <= options.max_pages
+        && options.max_pages <= 256)
+}
+
+fn valid_crawl_job(job: String) -> Bool {
+    return regex_matches("\\A[A-Za-z0-9._-]{1,128}\\z", job)
+}
+
+fn checkpoint_valid(checkpoint: CrawlCheckpoint, start_url: String) -> Bool {
+    if checkpoint.pages < 0 || checkpoint.pages > 256 {
+        return false
+    }
+    return match checkpoint.next {
+        None => checkpoint.pages > 0,
+        Some(current_url) => (same_crawl_origin(start_url, current_url)
+            && (checkpoint.pages > 0 || current_url == start_url)),
+    }
+}
+
+fn checked_crawl_checkpoint(checkpoint: CrawlCheckpoint, start_url: String) -> Result < CrawlCheckpoint, CrawlError > {
+    if !checkpoint_valid(checkpoint, start_url) {
+        return Err(CrawlError.InvalidCheckpoint)
+    }
+    return Ok(checkpoint)
+}
+
+fn load_crawl_checkpoint(
+    path: String,
+    job: String,
+    start_url: String,
+) -> Result < CrawlCheckpoint, CrawlError > effects [Database, FileRead, FileWrite] {
+    let loaded = init_checkpoint(path, job, start_url)?
+    return checked_crawl_checkpoint(loaded, start_url)
+}
+
+fn fetch_result_for_crawl(result: Result < crawler.FetchReply, crawler.FetchError >) -> Result < crawler.FetchReply, CrawlError > {
+    return match result {
+        Ok(reply) => Ok(reply),
+        Err(error) => Err(CrawlError.Fetch(error)),
+    }
+}
+
+fn page_next_from_value(
+    value: Value,
+    start_url: String,
+) -> Result < Option < String >, CrawlError > {
+    if json.is_null(value) {
+        return Ok(None)
+    }
+
+    return match json.as_string(value) {
+        Ok(url) => page_next_from_string(url, start_url),
+        Err(_) => Err(CrawlError.InvalidPage),
+    }
+}
+
+fn page_next_from_string(url: String, start_url: String) -> Result < Option < String >, CrawlError > {
+    if !crawl_start_valid(url) {
+        return Err(CrawlError.InvalidPage)
+    }
+    if !same_crawl_origin(start_url, url) {
+        return Err(CrawlError.CrossOrigin)
+    }
+    return Ok(Some(url))
+}
+
+fn page_next_from_object(
+    document: Value,
+    start_url: String,
+) -> Result < Option < String >, CrawlError > {
+    return match json.object_len(document) {
+        Ok(_) => match json.field(document, "next") {
+            Ok(value) => page_next_from_value(value, start_url),
+            Err(_) => Err(CrawlError.InvalidPage),
+        },
+        Err(_) => Err(CrawlError.InvalidPage),
+    }
+}
+
+fn page_next_from_body(
+    body: Bytes,
+    start_url: String,
+) -> Result < Option < String >, CrawlError > {
+    return match text.from_utf8(body) {
+        Ok(source) => match json.parse(source) {
+            Ok(document) => page_next_from_object(document, start_url),
+            Err(_) => Err(CrawlError.InvalidPage),
+        },
+        Err(_) => Err(CrawlError.InvalidPage),
+    }
+}
+
+fn persist_crawl_page(
+    path: String,
+    job: String,
+    expected: CrawlCheckpoint,
+    url: String,
+    start_url: String,
+    result: Result < crawler.FetchReply, crawler.FetchError >,
+) -> Result < CrawlCheckpoint, CrawlError > effects [Database, FileRead, FileWrite] {
+    let reply = fetch_result_for_crawl(result)?
+    let next_url = page_next_from_body(reply.body, start_url)?
+    return advance_checkpoint(path, job, expected, url, reply.body, next_url)
+}
+
+async fn crawl_page(
+    path: String,
+    job: String,
+    start_url: String,
+    state: crawler.RateState,
+    expected: CrawlCheckpoint,
+    current_url: String,
+    options: crawler.FetchOptions,
+) -> CrawlStep effects [Clock, Database, FileRead, FileWrite, Network, Task] {
+    let fetched = await crawler.fetch(state, current_url, options)
+    let persisted = persist_crawl_page(path, job, expected, current_url, start_url, fetched.result)
+    return CrawlStep {state: fetched.state, result: persisted}
+}
+
+fn crawl_report(state: crawler.RateState, checkpoint: Option < CrawlCheckpoint >, result: Result < Unit, CrawlError >) -> CrawlReport {
+    return CrawlReport {state: state, checkpoint: checkpoint, result: result}
+}
+
+async fn continue_crawl(
+    path: String,
+    job: String,
+    start_url: String,
+    state: crawler.RateState,
+    options: CrawlOptions,
+    initial: CrawlCheckpoint,
+) -> CrawlReport effects [Clock, Database, FileRead, FileWrite, Network, Task] {
+    let mut checkpoint = initial
+    let mut current_state = state
+    let mut completed_this_run = 0
+    while true {
+        let current_url = match checkpoint.next {
+            Some(url) => url,
+            None => "",
+        }
+        if current_url == "" {
+            return crawl_report(current_state, Some(checkpoint), Ok(()))
+        }
+        if checkpoint.pages >= options.max_pages {
+            return crawl_report(current_state, Some(checkpoint), Err(CrawlError.PageLimit))
+        }
+        if completed_this_run >= options.pages_per_run {
+            return crawl_report(current_state, Some(checkpoint), Ok(()))
+        }
+
+        let step = await crawl_page(path, job, start_url, current_state, checkpoint, current_url, options.fetch)
+        current_state = step.state
+        let failed = match step.result {
+            Ok(_) => false,
+            Err(_) => true,
+        }
+        if failed {
+            return crawl_report(current_state, Some(checkpoint), crawl_step_outcome(step.result))
+        }
+        checkpoint = match step.result {
+            Ok(advanced) => advanced,
+            Err(_) => checkpoint,
+        }
+        completed_this_run = completed_this_run + 1
+    }
+}
+
+fn crawl_step_outcome(step: Result < CrawlCheckpoint, CrawlError >) -> Result < Unit, CrawlError > {
+    return match step {
+        Ok(_) => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+pub async fn crawl(
+    path: String,
+    job: String,
+    start_url: String,
+    state: crawler.RateState,
+    options: CrawlOptions,
+) -> CrawlReport effects [Clock, Database, FileRead, FileWrite, Network, Task] {
+    if !valid_crawl_options(options) {
+        return crawl_report(state, None, Err(CrawlError.InvalidOptions))
+    }
+    if !valid_crawl_job(job) {
+        return crawl_report(state, None, Err(CrawlError.InvalidJob))
+    }
+    if !crawl_start_valid(start_url) {
+        return crawl_report(state, None, Err(CrawlError.InvalidStart))
+    }
+
+    let loaded = load_crawl_checkpoint(path, job, start_url)
+    return match loaded {
+        Ok(initial) => await continue_crawl(path, job, start_url, state, options, initial),
+        Err(error) => crawl_report(state, None, Err(error)),
+    }
+}
+
+fn regex_matches(pattern: String, value: String) -> Bool {
+    return match regex.compile(pattern) {
+        Ok(compiled) => regex_matches_compiled(compiled, value),
+        Err(_) => false,
+    }
+}
+
+fn regex_matches_compiled(pattern: RegexPattern, value: String) -> Bool {
+    return match regex.is_match(pattern, value) {
+        Ok(matched) => matched,
+        Err(_) => false,
+    }
+}
+
+struct CrawlOrigin {
+    host: String,
+    port: String,
+}
+
+fn crawl_origin_from_authority(host: String, authority: String) -> Option < CrawlOrigin > {
+    let end = text.char_count(authority)
+    let port_result = text.slice_bytes(authority, 8 + text.char_count(host), end)
+    return match port_result {
+        Ok(port) => Some(CrawlOrigin {host: host, port: default_crawl_port(port)}),
+        Err(_) => None,
+    }
+}
+
+fn default_crawl_port(port: String) -> String {
+    if port == "" {
+        return ":443"
+    }
+    return port
+}
+
+fn crawl_origin_host(url: String, host: String, pattern: RegexPattern) -> Option < CrawlOrigin > {
+    let found = regex.find(pattern, url)
+    return match found {
+        Ok(Some(authority)) => crawl_origin_from_authority(host, authority),
+        _ => None,
+    }
+}
+
+fn crawl_origin(url: String) -> Option < CrawlOrigin > {
+    let pattern_result = regex.compile("\\Ahttps://[a-z0-9.-]+(:[0-9]+)?")
+    let host_result = crawler.host_key(url)
+    return match host_result {
+        Ok(host) => crawl_origin_with_pattern(url, host, pattern_result),
+        Err(_) => None,
+    }
+}
+
+fn crawl_origin_with_pattern(url: String, host: String, pattern: Result < RegexPattern, RegexError >) -> Option < CrawlOrigin > {
+    return match pattern {
+        Ok(compiled) => crawl_origin_host(url, host, compiled),
+        Err(_) => None,
+    }
+}
+
+fn crawl_start_valid(start: String) -> Bool {
+    return match crawl_origin(start) {
+        Some(_) => true,
+        None => false,
+    }
+}
+
+fn same_crawl_origin(first: String, second: String) -> Bool {
+    return match (crawl_origin(first), crawl_origin(second)) {
+        (Some(left), Some(right)) => left.host == right.host && left.port == right.port,
+        _ => false,
+    }
+}
+
+// Durable, versioned crawl checkpoint storage. This fragment is concatenated
+// into the crawler library, which supplies the imports and CrawlError type.
+
+pub struct CrawlCheckpoint {
+    pub pages: Int,
+    pub next: Option < String >,
+}
+
+pub struct StoredPage {
+    pub url: String,
+    pub body: Bytes,
+    pub next: Option < String >,
+}
+
+struct CheckpointState {
+    start_url: String,
+    checkpoint: CrawlCheckpoint,
+}
+
+struct StoredPageState {
+    page: StoredPage,
+    previous_next: Option < String >,
+}
+
+struct CheckpointCountAttempt {
+    count: Int,
+    error: Option < CrawlError >,
+}
+
+fn crawl_storage_int(result: Result < Int, DbError >) -> Result < Int, CrawlError > {
+    return match result {
+        Ok(value) => Ok(value),
+        Err(error) => Err(CrawlError.Storage(error)),
+    }
+}
+
+fn crawl_storage_rows(result: Result < Array < Array < SqlValue > >, DbError >) -> Result < Array < Array < SqlValue > >, CrawlError > {
+    return match result {
+        Ok(value) => Ok(value),
+        Err(error) => Err(CrawlError.Storage(error)),
+    }
+}
+
+fn checkpoint_count_attempt(result: Result < Int, CrawlError >) -> CheckpointCountAttempt {
+    return match result {
+        Ok(count) => CheckpointCountAttempt {
+            count: count,
+            error: None,
+        },
+        Err(error) => CheckpointCountAttempt {
+            count: -1,
+            error: Some(error),
+        },
+    }
+}
+
+fn checkpoint_after_insert(inserted: Int, pages: Int, next: Option < String >) -> Result < CrawlCheckpoint, CrawlError > {
+    if inserted != 1 {
+        return Err(CrawlError.InvalidCheckpoint)
+    }
+    return Ok(CrawlCheckpoint {
+            pages: pages,
+            next: next,
+        })
+}
+
+fn decode_checkpoint_row(row: Array < SqlValue >) -> Result < CheckpointState, CrawlError > {
+    if array.len(row) != 3 {
+        return Err(CrawlError.InvalidCheckpoint)
+    }
+    let start_cell_result: Result < SqlValue, CrawlError > = match array.get(row, 0) {
+        Some(value) => Ok(value),
+        None => Err(CrawlError.InvalidCheckpoint),
+    }
+    let start_cell = start_cell_result?
+    let pages_cell_result: Result < SqlValue, CrawlError > = match array.get(row, 1) {
+        Some(value) => Ok(value),
+        None => Err(CrawlError.InvalidCheckpoint),
+    }
+    let pages_cell = pages_cell_result?
+    let next_cell_result: Result < SqlValue, CrawlError > = match array.get(row, 2) {
+        Some(value) => Ok(value),
+        None => Err(CrawlError.InvalidCheckpoint),
+    }
+    let next_cell = next_cell_result?
+
+    let start_result: Result < String, CrawlError > = match sql.as_text(start_cell) {
+        Ok(value) => Ok(value),
+        Err(_) => Err(CrawlError.InvalidCheckpoint),
+    }
+    let start_url = start_result?
+    let pages_result: Result < Int, CrawlError > = match sql.as_int(pages_cell) {
+        Ok(value) => Ok(value),
+        Err(_) => Err(CrawlError.InvalidCheckpoint),
+    }
+    let pages = pages_result?
+    let next_result: Result < Option < String >, CrawlError > = match sql.as_optional_text(next_cell) {
+        Ok(value) => Ok(value),
+        Err(_) => Err(CrawlError.InvalidCheckpoint),
+    }
+    let next = next_result?
+
+    if start_url == "" || pages < 0 || pages > 256 {
+        return Err(CrawlError.InvalidCheckpoint)
+    }
+    if pages == 0 {
+        let next_is_start = match next {
+            Some(value) => value == start_url,
+            None => false,
+        }
+        if !next_is_start {
+            return Err(CrawlError.InvalidCheckpoint)
+        }
+    }
+    return Ok(CheckpointState {
+            start_url: start_url,
+            checkpoint: CrawlCheckpoint {
+                pages: pages,
+                next: next,
+            },
+        })
+}
+
+fn decode_checkpoint_rows(rows: Array < Array < SqlValue > >) -> Result < CheckpointState, CrawlError > {
+    if array.len(rows) != 1 {
+        return Err(CrawlError.InvalidCheckpoint)
+    }
+    let row_result: Result < Array < SqlValue >, CrawlError > = match array.get(rows, 0) {
+        Some(value) => Ok(value),
+        None => Err(CrawlError.InvalidCheckpoint),
+    }
+    let row = row_result?
+    return decode_checkpoint_row(row)
+}
+
+fn same_checkpoint(left: CrawlCheckpoint, right: CrawlCheckpoint) -> Bool {
+    if left.pages != right.pages {
+        return false
+    }
+    return match left.next {
+        Some(left_next) => match right.next {
+            Some(right_next) => left_next == right_next,
+            None => false,
+        },
+        None => match right.next {
+            Some(_) => false,
+            None => true,
+        },
+    }
+}
+
+fn classify_checkpoint_update_miss(rows: Array < Array < SqlValue > >, expected: CrawlCheckpoint) -> Result < CrawlCheckpoint, CrawlError > {
+    if array.len(rows) == 0 {
+        return Err(CrawlError.Conflict)
+    }
+    let state_result = decode_checkpoint_rows(rows)
+    let state = state_result?
+    if same_checkpoint(state.checkpoint, expected) {
+        return Err(CrawlError.PageLoop)
+    }
+    return Err(CrawlError.Conflict)
+}
+
+fn decode_page_row(row: Array < SqlValue >) -> Result < StoredPageState, CrawlError > {
+    if array.len(row) != 4 {
+        return Err(CrawlError.InvalidCheckpoint)
+    }
+    let url_cell_result: Result < SqlValue, CrawlError > = match array.get(row, 0) {
+        Some(value) => Ok(value),
+        None => Err(CrawlError.InvalidCheckpoint),
+    }
+    let url_cell = url_cell_result?
+    let body_cell_result: Result < SqlValue, CrawlError > = match array.get(row, 1) {
+        Some(value) => Ok(value),
+        None => Err(CrawlError.InvalidCheckpoint),
+    }
+    let body_cell = body_cell_result?
+    let next_cell_result: Result < SqlValue, CrawlError > = match array.get(row, 2) {
+        Some(value) => Ok(value),
+        None => Err(CrawlError.InvalidCheckpoint),
+    }
+    let next_cell = next_cell_result?
+    let previous_cell_result: Result < SqlValue, CrawlError > = match array.get(row, 3) {
+        Some(value) => Ok(value),
+        None => Err(CrawlError.InvalidCheckpoint),
+    }
+    let previous_cell = previous_cell_result?
+
+    let url_result: Result < String, CrawlError > = match sql.as_text(url_cell) {
+        Ok(value) => Ok(value),
+        Err(_) => Err(CrawlError.InvalidCheckpoint),
+    }
+    let url = url_result?
+    let body_result: Result < Bytes, CrawlError > = match sql.as_blob(body_cell) {
+        Ok(value) => Ok(value),
+        Err(_) => Err(CrawlError.InvalidCheckpoint),
+    }
+    let body = body_result?
+    let next_result: Result < Option < String >, CrawlError > = match sql.as_optional_text(next_cell) {
+        Ok(value) => Ok(value),
+        Err(_) => Err(CrawlError.InvalidCheckpoint),
+    }
+    let next = next_result?
+    let previous_result: Result < Option < String >, CrawlError > = match sql.as_optional_text(previous_cell) {
+        Ok(value) => Ok(value),
+        Err(_) => Err(CrawlError.InvalidCheckpoint),
+    }
+    let previous_next = previous_result?
+    if url == "" {
+        return Err(CrawlError.InvalidCheckpoint)
+    }
+    return Ok(StoredPageState {
+            page: StoredPage {
+                url: url,
+                body: body,
+                next: next,
+            },
+            previous_next: previous_next,
+        })
+}
+
+fn same_optional_text(left: Option < String >, right: Option < String >) -> Bool {
+    return match left {
+        Some(left_value) => match right {
+            Some(right_value) => left_value == right_value,
+            None => false,
+        },
+        None => match right {
+            Some(_) => false,
+            None => true,
+        },
+    }
+}
+
+fn init_checkpoint_connection(connection: Connection, job: String, start_url: String) -> Result < CrawlCheckpoint, CrawlError > effects [Database, FileRead, FileWrite] {
+    using database = connection
+    let empty: Array < SqlValue > = array.empty()
+    let checkpoint_schema = "CREATE TABLE IF NOT EXISTS scatto_crawl_checkpoints_v1 (job TEXT PRIMARY KEY NOT NULL CHECK(length(job) BETWEEN 1 AND 128), pages INTEGER NOT NULL CHECK(pages BETWEEN 0 AND 256), start_url TEXT NOT NULL CHECK(length(start_url) BETWEEN 1 AND 8192), next_url TEXT CHECK(next_url IS NULL OR length(next_url) BETWEEN 1 AND 8192))"
+    let _checkpoint_created = crawl_storage_int(sqlite.execute(database, checkpoint_schema, empty))?
+    let page_schema = "CREATE TABLE IF NOT EXISTS scatto_crawl_pages_v1 (job TEXT NOT NULL CHECK(length(job) BETWEEN 1 AND 128), page_index INTEGER NOT NULL CHECK(page_index BETWEEN 0 AND 255), url TEXT NOT NULL CHECK(length(url) BETWEEN 1 AND 8192), body BLOB NOT NULL CHECK(typeof(body) = 'blob' AND length(body) <= 1048576), next_url TEXT CHECK(next_url IS NULL OR length(next_url) BETWEEN 1 AND 8192), PRIMARY KEY(job, page_index), UNIQUE(job, url))"
+    let _page_created = crawl_storage_int(sqlite.execute(database, page_schema, empty))?
+
+    let insert_base = array.push(empty, sql.text_value(job))
+    let insert_args = array.push(insert_base, sql.text_value(start_url))
+    let insert_sql = "INSERT INTO scatto_crawl_checkpoints_v1(job, pages, start_url, next_url) VALUES (?1, 0, ?2, ?2) ON CONFLICT(job) DO NOTHING"
+    let _inserted = crawl_storage_int(sqlite.execute(database, insert_sql, insert_args))?
+
+    let query_args = array.push(empty, sql.text_value(job))
+    let query_sql = "SELECT start_url, pages, next_url FROM scatto_crawl_checkpoints_v1 WHERE job = ?1"
+    let rows = crawl_storage_rows(sqlite.query(database, query_sql, query_args))?
+    let state = decode_checkpoint_rows(rows)?
+    if state.start_url != start_url {
+        return Err(CrawlError.Conflict)
+    }
+    return Ok(state.checkpoint)
+}
+
+fn init_checkpoint(path: String, job: String, start_url: String) -> Result < CrawlCheckpoint, CrawlError > effects [Database, FileRead, FileWrite] {
+    if !valid_crawl_job(job) {
+        return Err(CrawlError.InvalidJob)
+    }
+    if start_url == "" {
+        return Err(CrawlError.InvalidStart)
+    }
+    let connection_result = sqlite.open_readwrite(path)
+    return match connection_result {
+        Ok(connection) => init_checkpoint_connection(connection, job, start_url),
+        Err(error) => Err(CrawlError.Storage(error)),
+    }
+}
+
+fn read_checkpoint_connection(connection: Connection, job: String) -> Result < Option < CrawlCheckpoint >, CrawlError > effects [Database, FileRead, FileWrite] {
+    using database = connection
+    let empty: Array < SqlValue > = array.empty()
+    let schema_args = array.push(empty, sql.text_value("scatto_crawl_checkpoints_v1"))
+    let schema_sql = "SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name = ?1"
+    let schema_count = crawl_storage_int(sqlite.query_int(database, schema_sql, schema_args))?
+    if schema_count == 0 {
+        return Ok(None)
+    }
+    if schema_count != 1 {
+        return Err(CrawlError.InvalidCheckpoint)
+    }
+    let query_args = array.push(empty, sql.text_value(job))
+    let query_sql = "SELECT start_url, pages, next_url FROM scatto_crawl_checkpoints_v1 WHERE job = ?1"
+    let rows = crawl_storage_rows(sqlite.query(database, query_sql, query_args))?
+    if array.len(rows) == 0 {
+        return Ok(None)
+    }
+    let state = decode_checkpoint_rows(rows)?
+    return Ok(Some(state.checkpoint))
+}
+
+pub fn read_checkpoint(path: String, job: String) -> Result < Option < CrawlCheckpoint >, CrawlError > effects [Database, FileRead, FileWrite] {
+    if !valid_crawl_job(job) {
+        return Err(CrawlError.InvalidJob)
+    }
+    let connection_result = sqlite.open_readonly(path)
+    return match connection_result {
+        Ok(connection) => read_checkpoint_connection(connection, job),
+        Err(DbError.NotFound) => Ok(None),
+        Err(error) => Err(CrawlError.Storage(error)),
+    }
+}
+
+fn read_page_connection(connection: Connection, job: String, index: Int) -> Result < Option < StoredPage >, CrawlError > effects [Database, FileRead, FileWrite] {
+    using database = connection
+    let empty: Array < SqlValue > = array.empty()
+    let checkpoint_schema_args = array.push(empty, sql.text_value("scatto_crawl_checkpoints_v1"))
+    let schema_sql = "SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name = ?1"
+    let checkpoint_schema_count = crawl_storage_int(sqlite.query_int(database, schema_sql, checkpoint_schema_args))?
+    if checkpoint_schema_count == 0 {
+        return Ok(None)
+    }
+    if checkpoint_schema_count != 1 {
+        return Err(CrawlError.InvalidCheckpoint)
+    }
+
+    let checkpoint_args = array.push(empty, sql.text_value(job))
+    let checkpoint_sql = "SELECT start_url, pages, next_url FROM scatto_crawl_checkpoints_v1 WHERE job = ?1"
+    let checkpoint_rows = crawl_storage_rows(sqlite.query(database, checkpoint_sql, checkpoint_args))?
+    if array.len(checkpoint_rows) == 0 {
+        return Ok(None)
+    }
+    let checkpoint_state = decode_checkpoint_rows(checkpoint_rows)?
+    if index >= checkpoint_state.checkpoint.pages {
+        return Ok(None)
+    }
+
+    let page_schema_args = array.push(empty, sql.text_value("scatto_crawl_pages_v1"))
+    let page_schema_count = crawl_storage_int(sqlite.query_int(database, schema_sql, page_schema_args))?
+    if page_schema_count != 1 {
+        return Err(CrawlError.InvalidCheckpoint)
+    }
+    let query_base = array.push(empty, sql.text_value(job))
+    let query_args = array.push(query_base, sql.int_value(index))
+    let query_sql = "SELECT page.url, page.body, page.next_url, (SELECT previous.next_url FROM scatto_crawl_pages_v1 AS previous WHERE previous.job = page.job AND previous.page_index = page.page_index - 1) FROM scatto_crawl_pages_v1 AS page WHERE page.job = ?1 AND page.page_index = ?2"
+    let page_rows = crawl_storage_rows(sqlite.query(database, query_sql, query_args))?
+    if array.len(page_rows) == 0 {
+        return Err(CrawlError.InvalidCheckpoint)
+    }
+    let row_result: Result < Array < SqlValue >, CrawlError > = match array.get(page_rows, 0) {
+        Some(value) => Ok(value),
+        None => Err(CrawlError.InvalidCheckpoint),
+    }
+    let row = row_result?
+    let stored = decode_page_row(row)?
+    if index == 0 {
+        if stored.page.url != checkpoint_state.start_url || !same_optional_text(stored.previous_next, None) {
+            return Err(CrawlError.InvalidCheckpoint)
+        }
+    } else {
+        let follows_previous = match stored.previous_next {
+            Some(previous_next) => previous_next == stored.page.url,
+            None => false,
+        }
+        if !follows_previous {
+            return Err(CrawlError.InvalidCheckpoint)
+        }
+    }
+    if index == checkpoint_state.checkpoint.pages - 1 && !same_optional_text(stored.page.next, checkpoint_state.checkpoint.next) {
+        return Err(CrawlError.InvalidCheckpoint)
+    }
+    return Ok(Some(stored.page))
+}
+
+pub fn read_page(path: String, job: String, index: Int) -> Result < Option < StoredPage >, CrawlError > effects [Database, FileRead, FileWrite] {
+    if !valid_crawl_job(job) {
+        return Err(CrawlError.InvalidJob)
+    }
+    if index < 0 || index >= 256 {
+        return Err(CrawlError.InvalidPage)
+    }
+    let connection_result = sqlite.open_readonly(path)
+    return match connection_result {
+        Ok(connection) => read_page_connection(connection, job, index),
+        Err(DbError.NotFound) => Ok(None),
+        Err(error) => Err(CrawlError.Storage(error)),
+    }
+}
+
+fn commit_checkpoint_transaction(transaction: Transaction, checkpoint: CrawlCheckpoint) -> Result < CrawlCheckpoint, CrawlError > effects [Database, FileRead, FileWrite] {
+    let commit_result = sqlite.commit(transaction)
+    return match commit_result {
+        Ok(_) => Ok(checkpoint),
+        Err(error) => Err(CrawlError.Storage(error)),
+    }
+}
+
+fn rollback_checkpoint_transaction(transaction: Transaction, original: CrawlError) -> Result < CrawlCheckpoint, CrawlError > effects [Database, FileRead, FileWrite] {
+    let rollback_result = sqlite.rollback(transaction)
+    return match rollback_result {
+        Ok(_) => Err(original),
+        Err(error) => Err(CrawlError.Storage(error)),
+    }
+}
+
+fn finish_checkpoint_transaction(transaction: Transaction, result: Result < CrawlCheckpoint, CrawlError >) -> Result < CrawlCheckpoint, CrawlError > effects [Database, FileRead, FileWrite] {
+    return match result {
+        Ok(checkpoint) => commit_checkpoint_transaction(transaction, checkpoint),
+        Err(error) => rollback_checkpoint_transaction(transaction, error),
+    }
+}
+
+fn advance_checkpoint_connection(connection: Connection, job: String, expected: CrawlCheckpoint, url: String, body: Bytes, next_url: Option < String >) -> Result < CrawlCheckpoint, CrawlError > effects [Database, FileRead, FileWrite] {
+    using database = connection
+    let transaction_result = sqlite.begin(database)
+    let mapped_transaction: Result < Transaction, CrawlError > = match transaction_result {
+        Ok(transaction) => Ok(transaction),
+        Err(error) => Err(CrawlError.Storage(error)),
+    }
+    let transaction = mapped_transaction?
+
+    let new_pages = expected.pages + 1
+    let next_value = match next_url {
+        Some(value) => sql.text_value(value),
+        None => sql.null_value(),
+    }
+    let update_base = array.push(array.empty < SqlValue > (), sql.int_value(new_pages))
+    let update_with_next = array.push(update_base, next_value)
+    let update_with_job = array.push(update_with_next, sql.text_value(job))
+    let update_with_pages = array.push(update_with_job, sql.int_value(expected.pages))
+    let update_args = array.push(update_with_pages, sql.text_value(url))
+    let update_sql = "UPDATE scatto_crawl_checkpoints_v1 SET pages = ?1, next_url = ?2 WHERE job = ?3 AND pages = ?4 AND next_url = ?5 AND NOT EXISTS (SELECT 1 FROM scatto_crawl_pages_v1 WHERE job = ?3 AND url = ?5) AND (?2 IS NULL OR (?2 IS NOT ?5 AND NOT EXISTS (SELECT 1 FROM scatto_crawl_pages_v1 WHERE job = ?3 AND url = ?2)))"
+    let update_attempt = checkpoint_count_attempt(crawl_storage_int(sqlite.execute(database, update_sql, update_args)))
+    if update_attempt.count < 0 {
+        let error = match update_attempt.error {
+            Some(value) => value,
+            None => CrawlError.InvalidCheckpoint,
+        }
+        return finish_checkpoint_transaction(transaction, Err(error))
+    }
+    if update_attempt.count == 0 {
+        let check_args = array.push(array.empty < SqlValue > (), sql.text_value(job))
+        let check_sql = "SELECT start_url, pages, next_url FROM scatto_crawl_checkpoints_v1 WHERE job = ?1"
+        let check_result = crawl_storage_rows(sqlite.query(database, check_sql, check_args))
+        return match check_result {
+            Err(error) => finish_checkpoint_transaction(transaction, Err(error)),
+            Ok(rows) => finish_checkpoint_transaction(transaction, classify_checkpoint_update_miss(rows, expected)),
+        }
+    }
+    if update_attempt.count != 1 {
+        return finish_checkpoint_transaction(transaction, Err(CrawlError.InvalidCheckpoint))
+    }
+    let page_base = array.push(array.empty < SqlValue > (), sql.text_value(job))
+    let page_with_index = array.push(page_base, sql.int_value(expected.pages))
+    let page_with_url = array.push(page_with_index, sql.text_value(url))
+    let page_with_body = array.push(page_with_url, sql.blob_value(body))
+    let page_args = array.push(page_with_body, next_value)
+    let insert_sql = "INSERT INTO scatto_crawl_pages_v1(job, page_index, url, body, next_url) VALUES (?1, ?2, ?3, ?4, ?5)"
+    let insert_result = crawl_storage_int(sqlite.execute(database, insert_sql, page_args))
+    let outcome: Result < CrawlCheckpoint, CrawlError > = match insert_result {
+        Err(error) => Err(error),
+        Ok(inserted) => checkpoint_after_insert(inserted, new_pages, next_url),
+    }
+    return finish_checkpoint_transaction(transaction, outcome)
+}
+
+fn advance_checkpoint(path: String, job: String, expected: CrawlCheckpoint, url: String, body: Bytes, next_url: Option < String >) -> Result < CrawlCheckpoint, CrawlError > effects [Database, FileRead, FileWrite] {
+    if !valid_crawl_job(job) {
+        return Err(CrawlError.InvalidJob)
+    }
+    if expected.pages < 0 {
+        return Err(CrawlError.InvalidCheckpoint)
+    }
+    if expected.pages >= 256 {
+        return Err(CrawlError.PageLimit)
+    }
+    if url == "" {
+        return Err(CrawlError.InvalidPage)
+    }
+    let expected_current_matches = match expected.next {
+        Some(current) => current == url,
+        None => false,
+    }
+    if !expected_current_matches {
+        return Err(CrawlError.InvalidCheckpoint)
+    }
+    let next_is_empty = match next_url {
+        Some(next) => next == "",
+        None => false,
+    }
+    if next_is_empty {
+        return Err(CrawlError.InvalidPage)
+    }
+    let connection_result = sqlite.open_readwrite(path)
+    return match connection_result {
+        Ok(connection) => advance_checkpoint_connection(connection, job, expected, url, body, next_url),
+        Err(error) => Err(CrawlError.Storage(error)),
+    }
+}
+
+pub enum WriteError {
+    InvalidKey,
+    Limit,
+    Conflict,
+    Storage(DbError),
+}
+
+pub enum WriteOutcome {
+    Applied,
+    AlreadyApplied,
+}
+
+fn persisted_write_limit() -> Int {
+    return 1048576
+}
+
+fn write_storage < T > (result: Result < T, DbError >) -> Result < T, WriteError > {
+    return match result {
+        Ok(value) => Ok(value),
+        Err(DbError.Limit) => Err(WriteError.Limit),
+        Err(error) => Err(WriteError.Storage(error)),
+    }
+}
+
+fn write_identity_parameters(stream: String, key: String) -> Array < SqlValue > {
+    let empty: Array < SqlValue > = array.empty()
+    let with_stream = array.push(empty, sql.text_value(stream))
+    return array.push(with_stream, sql.text_value(key))
+}
+
+fn write_payload_parameters(payload: Bytes) -> Array < SqlValue > {
+    let empty: Array < SqlValue > = array.empty()
+    return array.push(empty, sql.blob_value(payload))
+}
+
+fn decode_persisted_write_row(row: Array < SqlValue >) -> Result < Bytes, WriteError > {
+    if array.len(row) != 2 {
+        return Err(WriteError.Storage(DbError.TypeMismatch))
+    }
+
+    let length_cell_result: Result < SqlValue, WriteError > = match array.get(row, 0) {
+        Some(value) => Ok(value),
+        None => Err(WriteError.Storage(DbError.TypeMismatch)),
+    }
+    let length_cell = length_cell_result?
+    let length = write_storage(sql.as_int(length_cell))?
+    if length < 0 {
+        return Err(WriteError.Storage(DbError.TypeMismatch))
+    }
+    if length > persisted_write_limit() {
+        return Err(WriteError.Limit)
+    }
+
+    let payload_cell_result: Result < SqlValue, WriteError > = match array.get(row, 1) {
+        Some(value) => Ok(value),
+        None => Err(WriteError.Storage(DbError.TypeMismatch)),
+    }
+    let payload_cell = payload_cell_result?
+    return write_storage(sql.as_blob(payload_cell))
+}
+
+fn decode_optional_persisted_write(
+    rows: Array < Array < SqlValue > >,
+) -> Result < Option < Bytes >, WriteError > {
+    if array.len(rows) > 1 {
+        return Err(WriteError.Storage(DbError.TypeMismatch))
+    }
+    return match array.get(rows, 0) {
+        Some(row) => match decode_persisted_write_row(row) {
+            Ok(payload) => Ok(Some(payload)),
+            Err(error) => Err(error),
+        },
+        None => Ok(None),
+    }
+}
+
+// The BINARY (stream, key) identity and immutable BLOB row make this a
+// package-managed local durable result. It does not make later HTTP or other
+// remote effects exactly-once.
+pub fn put_once(
+    path: String,
+    stream: String,
+    key: String,
+    payload: Bytes,
+) -> Result < WriteOutcome, WriteError > effects [Database, FileRead, FileWrite] {
+    if !valid_crawl_job(stream) || !valid_crawl_job(key) {
+        return Err(WriteError.InvalidKey)
+    }
+
+    let connection_result: Result < Connection, WriteError > = match sqlite.open_readwrite(path) {
+        Ok(value) => Ok(value),
+        Err(DbError.Limit) => Err(WriteError.Limit),
+        Err(error) => Err(WriteError.Storage(error)),
+    }
+    let connection = connection_result?
+    using database = connection
+
+    let payload_length_result = sqlite.query_int(
+        database,
+        "SELECT length(?1)",
+        write_payload_parameters(payload)
+    )
+    let payload_length = write_storage(payload_length_result)?
+    if payload_length < 0 {
+        return Err(WriteError.Storage(DbError.TypeMismatch))
+    }
+    if payload_length > persisted_write_limit() {
+        return Err(WriteError.Limit)
+    }
+
+    let empty: Array < SqlValue > = array.empty()
+    let table_statement = "CREATE TABLE IF NOT EXISTS scatto_crawl_writes_v1 (stream TEXT COLLATE BINARY NOT NULL, idempotency_key TEXT COLLATE BINARY NOT NULL, payload BLOB NOT NULL CHECK (typeof(payload) = 'blob' AND length(payload) <= 1048576), PRIMARY KEY (stream, idempotency_key)) WITHOUT ROWID"
+    let table_result = sqlite.execute(database, table_statement, empty)
+    let _table = write_storage(table_result)?
+
+    let insert_parameters = array.push(
+        write_identity_parameters(stream, key),
+        sql.blob_value(payload)
+    )
+    let changes_result = sqlite.execute(
+        database,
+        "INSERT INTO scatto_crawl_writes_v1 (stream, idempotency_key, payload) VALUES (?1, ?2, ?3) ON CONFLICT(stream, idempotency_key) DO NOTHING",
+        insert_parameters
+    )
+    let changes = write_storage(changes_result)?
+    if changes == 1 {
+        return Ok(WriteOutcome.Applied)
+    }
+    if changes != 0 {
+        return Err(WriteError.Storage(DbError.TypeMismatch))
+    }
+
+    let existing_rows_result = sqlite.query(
+        database,
+        "SELECT length(payload), CASE WHEN length(payload) <= 1048576 THEN payload ELSE NULL END FROM scatto_crawl_writes_v1 WHERE stream = ?1 COLLATE BINARY AND idempotency_key = ?2 COLLATE BINARY",
+        write_identity_parameters(stream, key)
+    )
+    let existing_rows = write_storage(existing_rows_result)?
+    let existing_payload_result: Result < Bytes, WriteError > = match decode_optional_persisted_write(existing_rows)? {
+        Some(value) => Ok(value),
+        None => Err(WriteError.Storage(DbError.NotFound)),
+    }
+    let existing_payload = existing_payload_result?
+    if existing_payload == payload {
+        return Ok(WriteOutcome.AlreadyApplied)
+    }
+    return Err(WriteError.Conflict)
+}
+
+pub fn read_write(
+    path: String,
+    stream: String,
+    key: String,
+) -> Result < Option < Bytes >, WriteError > effects [Database, FileRead, FileWrite] {
+    if !valid_crawl_job(stream) || !valid_crawl_job(key) {
+        return Err(WriteError.InvalidKey)
+    }
+
+    let connection_result = sqlite.open_readonly(path)
+    return match connection_result {
+        Ok(connection) => read_persisted_write_from_connection(connection, stream, key),
+        Err(DbError.NotFound) => Ok(None),
+        Err(DbError.Limit) => Err(WriteError.Limit),
+        Err(error) => Err(WriteError.Storage(error)),
+    }
+}
+
+fn read_persisted_write_from_connection(
+    connection: Connection,
+    stream: String,
+    key: String,
+) -> Result < Option < Bytes >, WriteError > effects [Database, FileRead, FileWrite] {
+    using database = connection
+    let empty: Array < SqlValue > = array.empty()
+    let table_name = "scatto_crawl_writes_v1"
+    let table_parameters = array.push(empty, sql.text_value(table_name))
+    let table_count_result = sqlite.query_int(
+        database,
+        "SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name = ?1 COLLATE BINARY",
+        table_parameters
+    )
+    let table_count = write_storage(table_count_result)?
+    if table_count == 0 {
+        return Ok(None)
+    }
+    if table_count != 1 {
+        return Err(WriteError.Storage(DbError.TypeMismatch))
+    }
+
+    let rows_result = sqlite.query(
+        database,
+        "SELECT length(payload), CASE WHEN length(payload) <= 1048576 THEN payload ELSE NULL END FROM scatto_crawl_writes_v1 WHERE stream = ?1 COLLATE BINARY AND idempotency_key = ?2 COLLATE BINARY",
+        write_identity_parameters(stream, key)
+    )
+    let rows = write_storage(rows_result)?
+    return decode_optional_persisted_write(rows)
+}

@@ -575,19 +575,23 @@ async fn fetch_for_host(
     return step.report
 }
 
+pub fn valid_fetch_options(options: FetchOptions) -> Bool {
+    return (valid_retry(options.retry)
+        && options.min_interval_ms >= 0
+        && options.min_interval_ms <= 60000
+        && options.timeout_ms >= 1
+        && options.timeout_ms <= 60000
+        && options.max_body_bytes >= 1
+        && options.max_body_bytes <= 8388608)
+}
+
 /// Pass the returned state to the next sequential call, including after an error.
 pub async fn fetch(
     state: RateState,
     url: String,
     options: FetchOptions,
 ) -> FetchReport effects [Clock, Network, Task] {
-    if (!valid_retry(options.retry)
-        || options.min_interval_ms < 0
-        || options.min_interval_ms > 60000
-        || options.timeout_ms < 1
-        || options.timeout_ms > 60000
-        || options.max_body_bytes < 1
-        || options.max_body_bytes > 8388608) {
+    if !valid_fetch_options(options) {
         return FetchReport {state: state, attempts: 0, result: Err(FetchError.InvalidOptions)}
     }
     return match host_key(url) {

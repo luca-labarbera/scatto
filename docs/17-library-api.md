@@ -206,6 +206,17 @@ operation requires `Random` but no manifest capability because the closed
 permission table has no random key. Zero length returns empty managed `Bytes`.
 No fallback PRNG, truncated buffer or partially filled success is exposed.
 
+## Crawler packages (X3.19)
+
+`scatto_crawler` provides sequential bounded HTTPS GET retry and per-host
+pacing. `scatto_crawler_store` adds `crawl`, `read_checkpoint` and `read_page`
+for capped same-origin pagination with an atomic SQLite page-and-cursor
+commit. In the same package, `put_once` and `read_write` provide idempotent
+local records by stream and key. The store uses the existing SQLite adapter
+and filesystem grants.
+[Retry package](../packages/scatto-crawler/README.md) ·
+[Durable store and installation](../packages/scatto-crawler-store/README.md)
+
 ## std.http and advanced net
 
 ```text

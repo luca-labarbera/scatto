@@ -194,6 +194,8 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D194 | IMPLEMENTED | ADR 0156 scans whole words for bounded variable repetitions of ASCII word-character classes between ordinary word boundaries on ASCII input. The original managed operands, UTF-8 validation, output, match-count and search limits continue to apply. |
 | D195 | IMPLEMENTED | ADR 0157 extends bounded ASCII whole-word substitutions to UTF-8 subjects by checking each Unicode endpoint with the regex engine’s word-character table. Managed operands and all replacement limits remain in force under runtime ABI 0.47.0. |
 | D196 | IMPLEMENTED | ADR 0158 adds bounded HTTPS GET retry with timer backoff, `Retry-After` and caller-owned per-host pacing in `scatto_crawler`. Runtime ABI 0.48.0 adds the pure borrowing `std.http.response_status` accessor. |
+| D197 | IMPLEMENTED | ADR 0159 adds same-origin HTTPS pagination, explicit run and job limits and atomic SQLite page/cursor commits in the opt-in `scatto_crawler_store` package. |
+| D198 | IMPLEMENTED | ADR 0160 adds package-owned SQLite writes keyed by `(stream, key)`. Identical bytes replay successfully, mismatched bytes preserve the original and report a conflict. |
 
 D064 implementation note: the first slice now also rejects live `using`
 resources across `await`, rejects resource-bearing async payloads, validates

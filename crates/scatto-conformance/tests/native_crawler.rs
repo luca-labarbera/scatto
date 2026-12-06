@@ -18,6 +18,10 @@ use std::time::{Duration, Instant};
 
 use rcgen::{CertificateParams, KeyPair, SanType};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
+use scatto_abi::{
+    FS_READ_ROOT_COUNT_ENV, FS_READ_ROOT_ENV_PREFIX, FS_WRITE_ROOT_COUNT_ENV,
+    FS_WRITE_ROOT_ENV_PREFIX,
+};
 use scatto_cranelift::{CodegenProfile, NativeExport, emit_program_object_with_profile};
 use scatto_hir::{ModuleSource, analyze};
 use scatto_link::SystemLinker;
@@ -30,7 +34,7 @@ mod common;
 struct ScriptedReply {
     status: u16,
     headers: Vec<(String, String)>,
-    body: &'static [u8],
+    body: Vec<u8>,
 }
 
 struct CapturedRequest {
@@ -184,7 +188,7 @@ fn serve_request(
         .unwrap_or(ScriptedReply {
             status: 500,
             headers: Vec::new(),
-            body: b"unexpected extra request",
+            body: b"unexpected extra request".to_vec(),
         });
 
     let reason = match reply.status {
@@ -213,7 +217,7 @@ fn serve_request(
     }
     response.push_str("\r\n");
     tls.write_all(response.as_bytes())?;
-    tls.write_all(reply.body)?;
+    tls.write_all(&reply.body)?;
     tls.flush()
 }
 
@@ -243,6 +247,39 @@ fn adapter_archive() -> Option<PathBuf> {
     candidate.is_file().then_some(candidate)
 }
 
+fn sqlite_adapter_archive() -> Option<PathBuf> {
+    if let Some(path) = env::var_os("SCATTO_SQLITE_ADAPTER_ARCHIVE") {
+        return Some(PathBuf::from(path));
+    }
+    let target = env::var_os("CARGO_TARGET_TMPDIR")
+        .map(PathBuf::from)
+        .and_then(|path| path.parent().map(Path::to_path_buf))
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"));
+    let candidate = target.join("debug/libscatto_sqlite_adapter.a");
+    candidate.is_file().then_some(candidate)
+}
+
+#[derive(Clone)]
+struct NativeAdapters {
+    network: PathBuf,
+    sqlite: PathBuf,
+}
+
+fn database_adapters_or_skip() -> Option<NativeAdapters> {
+    let network = adapter_archive();
+    let sqlite = sqlite_adapter_archive();
+    if network.is_none() || sqlite.is_none() {
+        eprintln!(
+            "skipping native crawler test: build scatto-net-adapter with --features test-support and, for durable crawler tests, scatto-sqlite-adapter, or set SCATTO_NET_ADAPTER_ARCHIVE and SCATTO_SQLITE_ADAPTER_ARCHIVE"
+        );
+        return None;
+    }
+    Some(NativeAdapters {
+        network: network.expect("network archive checked above"),
+        sqlite: sqlite.expect("SQLite archive checked above"),
+    })
+}
+
 fn adapter_or_skip() -> Option<PathBuf> {
     let adapter = adapter_archive();
     if adapter.is_none() {
@@ -259,6 +296,13 @@ fn crawler_source() -> String {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/scatto-crawler/src/lib.sctt");
     fs::read_to_string(&path)
         .unwrap_or_else(|error| panic!("read crawler package source {}: {error}", path.display()))
+}
+
+fn crawler_store_source() -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../packages/scatto-crawler-store/src/lib.sctt");
+    fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("read crawler store source {}: {error}", path.display()))
 }
 
 fn compile_and_run(
@@ -305,6 +349,72 @@ fn compile_and_run(
     run_with_deadline(command, Duration::from_secs(10))
 }
 
+fn compile_database_program(
+    crawler: &str,
+    store: &str,
+    main: &str,
+    directory: &Path,
+    adapters: &NativeAdapters,
+    profile: CodegenProfile,
+    label: &str,
+) -> PathBuf {
+    let analysis = analyze([
+        ModuleSource::new("src/scatto_crawler/lib.sctt", crawler),
+        ModuleSource::new("src/scatto_crawler_store/lib.sctt", store),
+        ModuleSource::new("src/main.sctt", main),
+    ]);
+    let checked = check(&analysis);
+    assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
+    let program = lower(&checked.program.expect("checked program")).expect("MIR lowering");
+    verify(&program).expect("verified MIR");
+    let entry = program
+        .functions
+        .iter()
+        .find(|function| function.name == "main")
+        .expect("main function");
+    let object = emit_program_object_with_profile(
+        &program,
+        Some(&NativeExport::process_main(entry.id)),
+        profile,
+    )
+    .expect("native crawler persistence object");
+    let object_path = directory.join(format!("crawler-persistence-{label}.o"));
+    fs::write(&object_path, object).expect("write crawler persistence object");
+    let runtime = common::build_runtime_archive(directory);
+    let executable = directory.join(format!("crawler-persistence-{label}-program"));
+    let linker = env::var_os("CC").unwrap_or_else(|| OsString::from("cc"));
+    SystemLinker::new(&linker)
+        .link_objects_with_sqlite_adapter(
+            &[&object_path],
+            &runtime,
+            Some(&adapters.network),
+            None,
+            Some(&adapters.sqlite),
+            &executable,
+        )
+        .expect("link crawler persistence program");
+    executable
+}
+
+fn run_database_program(executable: &Path, directory: &Path, ca: &Path) -> std::process::Output {
+    let data_directory = directory.join("data");
+    fs::create_dir_all(&data_directory).expect("create crawler database directory");
+    let read_root = format!("{FS_READ_ROOT_ENV_PREFIX}0");
+    let write_root = format!("{FS_WRITE_ROOT_ENV_PREFIX}0");
+    let mut command = Command::new(executable);
+    command
+        .current_dir(directory)
+        .env("SCATTO_NET_TEST_CA", ca)
+        .env("SCATTO_GC_STRESS", "1")
+        .env(FS_READ_ROOT_COUNT_ENV, "1")
+        .env(&read_root, directory)
+        .env(FS_WRITE_ROOT_COUNT_ENV, "1")
+        .env(&write_root, directory)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    run_with_deadline(command, Duration::from_secs(35))
+}
+
 fn run_with_deadline(mut command: Command, deadline: Duration) -> std::process::Output {
     let mut child = command.spawn().expect("run crawler program");
     let started = Instant::now();
@@ -332,7 +442,7 @@ fn run_with_deadline(mut command: Command, deadline: Duration) -> std::process::
 fn scripted_reply(
     status: u16,
     headers: &[(&'static str, &'static str)],
-    body: &'static [u8],
+    body: &[u8],
 ) -> ScriptedReply {
     ScriptedReply {
         status,
@@ -340,7 +450,7 @@ fn scripted_reply(
             .iter()
             .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
             .collect(),
-        body,
+        body: body.to_vec(),
     }
 }
 
@@ -348,7 +458,7 @@ fn scripted_redirect(location: String) -> ScriptedReply {
     ScriptedReply {
         status: 302,
         headers: vec![("Location".to_owned(), location)],
-        body: b"redirect",
+        body: b"redirect".to_vec(),
     }
 }
 
@@ -598,5 +708,403 @@ async fn main() -> Unit effects [Clock, Console, Network, Task] {
 
     drop(retry_server);
     drop(permanent_server);
+    fs::remove_dir_all(directory).expect("remove crawler test directory");
+}
+
+fn durable_pagination_main(
+    start_url: &str,
+    job: &str,
+    pages_per_run: i64,
+    max_pages: i64,
+) -> String {
+    let source = r#"import scatto_crawler.lib as crawler
+import scatto_crawler_store.lib as store
+import std.io
+import std.text
+
+fn emit_next(next: Option<String>) -> Unit effects [Console] {
+    return match next {
+        Some(url) => io.print(url),
+        None => io.print("none"),
+    }
+}
+
+fn emit_checkpoint(checkpoint: store.CrawlCheckpoint) -> Unit effects [Console] {
+    let _pages = io.print_int(checkpoint.pages)
+    return emit_next(checkpoint.next)
+}
+
+fn emit_checkpoint_option(checkpoint: Option<store.CrawlCheckpoint>) -> Unit effects [Console] {
+    return match checkpoint {
+        Some(value) => emit_checkpoint(value),
+        None => io.print("none"),
+    }
+}
+
+fn emit_checkpoint_result(
+    result: Result<Option<store.CrawlCheckpoint>, store.CrawlError>,
+) -> Unit effects [Console] {
+    return match result {
+        Ok(value) => emit_checkpoint_option(value),
+        Err(_) => io.print("checkpoint-error"),
+    }
+}
+
+fn emit_page_record(page: store.StoredPage) -> Unit effects [Console] {
+    let _url = io.print(page.url)
+    let body = match text.from_utf8(page.body) {
+        Ok(value) => value,
+        Err(_) => "invalid-page-body",
+    }
+    let _body = io.print(body)
+    return emit_next(page.next)
+}
+
+fn emit_page_result(result: Result<Option<store.StoredPage>, store.CrawlError>) -> Unit effects [Console] {
+    return match result {
+        Ok(Some(page)) => emit_page_record(page),
+        Ok(None) => io.print("no-page"),
+        Err(_) => io.print("page-error"),
+    }
+}
+
+fn emit_crawl_result(result: Result<Unit, store.CrawlError>) -> Unit effects [Console] {
+    return match result {
+        Ok(_) => io.print("ok"),
+        Err(store.CrawlError.PageLimit) => io.print("page-limit"),
+        Err(store.CrawlError.PageLoop) => io.print("page-loop"),
+        Err(store.CrawlError.InvalidPage) => io.print("invalid-page"),
+        Err(store.CrawlError.CrossOrigin) => io.print("cross-origin"),
+        Err(store.CrawlError.Fetch(crawler.FetchError.Status(status))) => io.print_int(status),
+        Err(_) => io.print("crawl-error"),
+    }
+}
+
+async fn main() -> Unit effects [Clock, Console, Database, FileRead, FileWrite, Network, Task] {
+    let options = store.CrawlOptions {
+        fetch: crawler.FetchOptions {
+            retry: crawler.RetryPolicy {
+                max_attempts: 1,
+                initial_delay_ms: 0,
+                max_delay_ms: 0,
+                jitter_ms: 0,
+                seed: 0,
+            },
+            min_interval_ms: 0,
+            timeout_ms: 5000,
+            max_body_bytes: 4096,
+        },
+        pages_per_run: __PAGES_PER_RUN__,
+        max_pages: __MAX_PAGES__,
+    }
+    let report = await store.crawl(
+        "./data/pages.sqlite",
+        "__JOB__",
+        "__START_URL__",
+        crawler.rate_empty(),
+        options
+    )
+    let result = report.result
+    let checkpoint = report.checkpoint
+    let _result_label = io.print("result")
+    let _result = emit_crawl_result(result)
+    let _report_label = io.print("report-checkpoint")
+    let _report_checkpoint = emit_checkpoint_option(checkpoint)
+    let _stored_label = io.print("stored-checkpoint")
+    let _stored_checkpoint = emit_checkpoint_result(
+        store.read_checkpoint("./data/pages.sqlite", "__JOB__")
+    )
+    let _page_zero_label = io.print("page-zero")
+    let _page_zero = emit_page_result(store.read_page("./data/pages.sqlite", "__JOB__", 0))
+    let _page_one_label = io.print("page-one")
+    let _page_one = emit_page_result(store.read_page("./data/pages.sqlite", "__JOB__", 1))
+}
+"#;
+    source
+        .replace("__PAGES_PER_RUN__", &pages_per_run.to_string())
+        .replace("__MAX_PAGES__", &max_pages.to_string())
+        .replace("__JOB__", job)
+        .replace("__START_URL__", start_url)
+}
+
+fn assert_process_output(output: &std::process::Output, expected: &[&str]) {
+    assert!(
+        output.status.success(),
+        "crawler executable failed: stdout={:?} stderr={:?}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let lines = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        lines,
+        expected,
+        "stderr={:?}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn scripted_json_reply(status: u16, body: &serde_json::Value) -> ScriptedReply {
+    ScriptedReply {
+        status,
+        headers: vec![("Content-Type".to_owned(), "application/json".to_owned())],
+        body: body.to_string().into_bytes(),
+    }
+}
+
+fn request_paths(server: &ScriptedTlsServer) -> Vec<String> {
+    server
+        .requests()
+        .iter()
+        .map(|request| {
+            String::from_utf8_lossy(&request.bytes)
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .to_owned()
+        })
+        .collect()
+}
+
+#[test]
+fn durable_pagination_resumes_after_pause_limit_and_failed_fetch() {
+    let Some(adapters) = database_adapters_or_skip() else {
+        return;
+    };
+    let directory = test_directory("durable-resume");
+    let pki = TlsPki::create(&directory);
+    let server = ScriptedTlsServer::start(Arc::clone(&pki.server_config), Vec::new());
+    let first_url = server.url("/page/one");
+    let second_url = server.url("/page/two");
+    let first_body = serde_json::json!({
+        "next": second_url,
+        "id": "first",
+        "meta": {"retained": true},
+    });
+    let final_body = serde_json::json!({
+        "next": null,
+        "id": "second",
+        "meta": {"retained": true},
+    });
+    {
+        let mut replies = server
+            .replies
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        replies.push_back(scripted_json_reply(200, &first_body));
+        replies.push_back(scripted_reply(503, &[], b"temporarily unavailable"));
+        replies.push_back(scripted_json_reply(
+            200,
+            &serde_json::json!({"id": "missing-next"}),
+        ));
+        replies.push_back(scripted_json_reply(
+            200,
+            &serde_json::json!({"next": first_url}),
+        ));
+        replies.push_back(scripted_json_reply(200, &final_body));
+    }
+    let crawler = crawler_source();
+    let store = crawler_store_source();
+    let job = "durable-resume";
+    let bounded = compile_database_program(
+        &crawler,
+        &store,
+        &durable_pagination_main(&first_url, job, 1, 8),
+        &directory,
+        &adapters,
+        CodegenProfile::Debug,
+        "bounded",
+    );
+    let limited = compile_database_program(
+        &crawler,
+        &store,
+        &durable_pagination_main(&first_url, job, 1, 1),
+        &directory,
+        &adapters,
+        CodegenProfile::Debug,
+        "limited",
+    );
+
+    let first_body_text = first_body.to_string();
+    let final_body_text = final_body.to_string();
+    let first_page_summary = [
+        "result",
+        "ok",
+        "report-checkpoint",
+        "1",
+        second_url.as_str(),
+        "stored-checkpoint",
+        "1",
+        second_url.as_str(),
+        "page-zero",
+        first_url.as_str(),
+        first_body_text.as_str(),
+        second_url.as_str(),
+        "page-one",
+        "no-page",
+    ];
+    // The same generated executable is launched repeatedly as separate OS
+    // processes; only the SQLite file carries progress between invocations.
+    let output = run_database_program(&bounded, &directory, &pki.ca_path);
+    assert_process_output(&output, &first_page_summary);
+    assert_eq!(
+        request_paths(&server),
+        vec![String::from("GET /page/one HTTP/1.1")]
+    );
+
+    let limited_summary = [
+        "result",
+        "page-limit",
+        "report-checkpoint",
+        "1",
+        second_url.as_str(),
+        "stored-checkpoint",
+        "1",
+        second_url.as_str(),
+        "page-zero",
+        first_url.as_str(),
+        first_body_text.as_str(),
+        second_url.as_str(),
+        "page-one",
+        "no-page",
+    ];
+    let output = run_database_program(&limited, &directory, &pki.ca_path);
+    assert_process_output(&output, &limited_summary);
+    assert_eq!(
+        request_paths(&server),
+        vec![String::from("GET /page/one HTTP/1.1")]
+    );
+
+    let failed_summary = [
+        "result",
+        "503",
+        "report-checkpoint",
+        "1",
+        second_url.as_str(),
+        "stored-checkpoint",
+        "1",
+        second_url.as_str(),
+        "page-zero",
+        first_url.as_str(),
+        first_body_text.as_str(),
+        second_url.as_str(),
+        "page-one",
+        "no-page",
+    ];
+    let output = run_database_program(&bounded, &directory, &pki.ca_path);
+    assert_process_output(&output, &failed_summary);
+    assert_eq!(
+        request_paths(&server),
+        vec![
+            String::from("GET /page/one HTTP/1.1"),
+            String::from("GET /page/two HTTP/1.1"),
+        ]
+    );
+
+    for error in ["invalid-page", "page-loop"] {
+        let mut unchanged = failed_summary;
+        unchanged[1] = error;
+        assert_process_output(
+            &run_database_program(&bounded, &directory, &pki.ca_path),
+            &unchanged,
+        );
+    }
+
+    let completed_summary = [
+        "result",
+        "ok",
+        "report-checkpoint",
+        "2",
+        "none",
+        "stored-checkpoint",
+        "2",
+        "none",
+        "page-zero",
+        first_url.as_str(),
+        first_body_text.as_str(),
+        second_url.as_str(),
+        "page-one",
+        second_url.as_str(),
+        final_body_text.as_str(),
+        "none",
+    ];
+    let output = run_database_program(&bounded, &directory, &pki.ca_path);
+    assert_process_output(&output, &completed_summary);
+    let completed_paths = request_paths(&server);
+    assert_eq!(
+        completed_paths,
+        vec![
+            String::from("GET /page/one HTTP/1.1"),
+            String::from("GET /page/two HTTP/1.1"),
+            String::from("GET /page/two HTTP/1.1"),
+            String::from("GET /page/two HTTP/1.1"),
+            String::from("GET /page/two HTTP/1.1"),
+        ]
+    );
+    assert_eq!(server.unused_replies(), 0);
+
+    let output = run_database_program(&bounded, &directory, &pki.ca_path);
+    assert_process_output(&output, &completed_summary);
+    assert_eq!(request_paths(&server), completed_paths);
+    fs::remove_dir_all(directory).expect("remove crawler test directory");
+}
+
+#[test]
+fn durable_pagination_rejects_cross_origin_next_without_fetching_it() {
+    let Some(adapters) = database_adapters_or_skip() else {
+        return;
+    };
+    let directory = test_directory("durable-cross-origin");
+    let pki = TlsPki::create(&directory);
+    let origin = ScriptedTlsServer::start(Arc::clone(&pki.server_config), Vec::new());
+    let foreign = ScriptedTlsServer::start(Arc::clone(&pki.server_config), Vec::new());
+    assert_ne!(origin.port, foreign.port);
+    let start_url = origin.url("/page/one");
+    let foreign_url = foreign.url("/page/two");
+    let body = serde_json::json!({"next": foreign_url, "id": "first"});
+    origin
+        .replies
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .push_back(scripted_json_reply(200, &body));
+
+    let crawler = crawler_source();
+    let store = crawler_store_source();
+    let executable = compile_database_program(
+        &crawler,
+        &store,
+        &durable_pagination_main(&start_url, "cross-origin", 8, 8),
+        &directory,
+        &adapters,
+        CodegenProfile::Release,
+        "cross-origin",
+    );
+    let expected = [
+        "result",
+        "cross-origin",
+        "report-checkpoint",
+        "0",
+        start_url.as_str(),
+        "stored-checkpoint",
+        "0",
+        start_url.as_str(),
+        "page-zero",
+        "no-page",
+        "page-one",
+        "no-page",
+    ];
+    let output = run_database_program(&executable, &directory, &pki.ca_path);
+    assert_process_output(&output, &expected);
+    assert_eq!(
+        request_paths(&origin),
+        vec![String::from("GET /page/one HTTP/1.1")]
+    );
+    assert!(
+        foreign.requests().is_empty(),
+        "cross-origin next URL was fetched"
+    );
+    assert_eq!(foreign.unused_replies(), 0);
     fs::remove_dir_all(directory).expect("remove crawler test directory");
 }

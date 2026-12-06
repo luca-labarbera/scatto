@@ -2,7 +2,9 @@
 
 `scatto_crawler` is a source library for sequential HTTPS GET requests. It
 returns the HTTP status and a bounded body for a successful request. Import it
-as `scatto_crawler.lib` from the `scatto-labs/scatto-crawler` dependency.
+as `scatto_crawler.lib` from the `scatto-labs/scatto-crawler` dependency. For pagination,
+SQLite checkpoints and keyed writes, use the
+[durable store](../scatto-crawler-store/README.md).
 
 ```scatto
 import scatto_crawler.lib as crawler
