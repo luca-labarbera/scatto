@@ -1,5 +1,54 @@
 # Implementation status
 
+## TOML scalar schemas and defaults (D193 / ADR 0155)
+
+`std.toml.apply_schema(TomlDocument, String)` returns a new document with
+typed String, Int and Bool fields. Schema rules declare exact paths and an
+optional default. Present values take precedence. Unknown fields are
+rejected by default and retained when the schema sets `unknown = "allow"`.
+The original document remains independently usable. ABI `0.47.0` adds
+one entry, bringing the inventory to 120 runtime symbols.
+
+The `c8a64a5` archive passed 60 tests inside local OrbStack
+`linux/amd64` emulation using `scatto/m43c-linux:rust-1.97.1`. Source,
+target and Cargo cache were mounted from SSD. The guest ran Linux x86_64
+with the network disabled:
+
+```sh
+cargo fetch --locked --target x86_64-unknown-linux-gnu --offline
+cargo test --locked --offline -p scatto-cli --test toml_schema --test toml_config --test time_sleep
+cargo test --locked --offline -p scatto-types --test toml_stdlib --test time_sleep
+cargo test --locked --offline -p scatto-runtime --lib toml
+cargo test --locked --offline -p scatto-runtime --lib time_sleep
+cargo test --locked --offline -p scatto-runtime --test p_ticket_docs
+```
+
+The total comprises six native CLI tests, 15 checker tests, 36 runtime
+tests and three inventory documentation tests. The
+[TOML defaults example](examples/extensions/toml-defaults/README.md)
+produced the documented output on macOS arm64 and emulated Linux x86_64
+with `SCATTO_GC_STRESS=1` under `scatto run` and
+`scatto run --profile release`. No hosted CI or release workflow was started.
+
+On macOS arm64 with Rust 1.97.1, the workspace run passed 1,354 tests,
+ignored 45 and exposed two MIR fixtures that used invalid pattern syntax.
+Both entire MIR targets passed after correcting the fixtures, on macOS and
+on the local Linux container: 12 layout tests and 46 MIR tests per platform.
+The implementation tested on `c8a64a5` is unchanged on `c52672c`, which
+includes the two test corrections and the upstream README update.
+
+```sh
+./scripts/cargo build --locked --offline -p scatto-http-server-adapter
+SCATTO_HTTP_SERVER_ADAPTER_ARCHIVE="$CARGO_TARGET_DIR/debug/libscatto_http_server_adapter.a" \
+  ./scripts/cargo test --workspace --all-targets --locked --offline --no-fail-fast
+./scripts/cargo test --locked --offline -p scatto-mir --test layout --test mir
+./scripts/cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+python3 scripts/test_prepare_release_assets.py
+git diff --check
+```
+
 ## Typed TOML, monotonic sleep and local recipes
 
 - X3.17 (D190 / ADR 0152, `be973f8`) adds bounded `std.toml` parsing and typed
