@@ -22,22 +22,37 @@ Scatto is a strictly typed language that compiles `.sctt` programs to native exe
 - **Less build disk space than Rust:** 112 MiB versus 1,181 MiB in one HTTP, JSON and SQLite comparison, including toolchains and debug/release builds.
 - **Small build loop:** the recorded small-program benchmark is close to Rust at runtime and builds faster than the Rust and Go baselines tested. See the measured scope below.
 
-## Build and run from source
+## Install and update
 
-### Install Scatto 0.2.0
+### Install Scatto
 
-On macOS ARM64 or glibc-based Linux x86_64, install the published toolchain
+On macOS ARM64 or glibc-based Linux x86_64, install the latest stable release
 without Rust or Cargo:
 
 ```sh
-curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/luca-labarbera/scatto/main/scripts/install.sh | sh
+curl -q --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL \
+  https://raw.githubusercontent.com/luca-labarbera/scatto/main/scripts/install.sh | sh
 ```
 
-The installer verifies the release archive's SHA-256 sidecar and installs under
-`~/.local` without `sudo`. It prints a `PATH` command if `~/.local/bin` is not
-already available. Other operating systems and architectures are unsupported.
+The installer verifies the release archive's SHA-256 checksum and installs under
+`~/.local` without `sudo`. Add `~/.local/bin` to your `PATH` if needed.
+Use `| SCATTO_VERSION=0.2.0 sh` to select a release or set
+`SCATTO_INSTALL_DIR` before `sh` to choose another installation prefix.
 
-### Build a project from source
+### Update Scatto
+
+For an installer-managed toolchain, run:
+
+```sh
+scatto update
+```
+
+The updater switches to the new toolchain only after verification and keeps
+previously installed versions. When Scatto is current, it checks the latest
+release without downloading the archive. If you installed Scatto with an older
+installer, rerun the installation command once to enable `scatto update`.
+
+## Build and run from source
 
 Scatto currently supports macOS ARM64 and glibc-based Linux x86_64. Building the compiler requires Rustup with Rust `1.97.1` and a native C compiler. The repository's `scripts/cargo` wrapper selects the pinned toolchain.
 
