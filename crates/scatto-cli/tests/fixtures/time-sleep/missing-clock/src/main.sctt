@@ -1,0 +1,5 @@
+import std.time
+
+async fn main() -> Unit effects [Task] {
+    let _result = await time.sleep(1)
+}

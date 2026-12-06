@@ -720,6 +720,7 @@ fn infer_value_types(
                 .map(|function| function.signature.return_type),
             Inst::HttpSessionCreate { .. } => Some(Type::HttpSessionResult),
             Inst::HttpSessionGet { .. } => program.types.task_type(Type::ResponseHttpResult),
+            Inst::TimeSleep { payload, .. } => program.types.task_type(*payload),
             Inst::HttpSessionStream { .. } => {
                 program.types.task_type(Type::ResponseStreamHttpResult)
             }
@@ -781,6 +782,7 @@ fn inst_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::TaskCreate { result, .. }
         | Inst::TaskAwait { result, .. }
         | Inst::TaskCombinator { result, .. }
+        | Inst::TimeSleep { result, .. }
         | Inst::HttpDefaults { result }
         | Inst::HttpOptions { result, .. }
         | Inst::HttpHeader { result, .. }
@@ -884,6 +886,7 @@ fn inst_uses(instruction: &Inst) -> Vec<ValueId> {
         Inst::DistinctWrap { value, .. } | Inst::DistinctUnwrap { value, .. } => vec![*value],
         Inst::Call { arguments, .. } | Inst::TaskCreate { arguments, .. } => arguments.clone(),
         Inst::TaskAwait { task, .. } => vec![*task],
+        Inst::TimeSleep { delay, .. } => vec![*delay],
         Inst::TaskCombinator { first, second, .. } => second
             .iter()
             .copied()
@@ -1081,6 +1084,7 @@ fn remap_instruction(mut instruction: Inst, remap: &BTreeMap<ValueId, ValueId>) 
                 apply(second);
             }
         }
+        Inst::TimeSleep { delay, .. } => apply(delay),
         Inst::HttpOptions {
             timeout,
             redirects,

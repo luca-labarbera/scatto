@@ -109,6 +109,127 @@ async fn main() -> Unit effects [Task] {
 }
 
 #[test]
+fn time_sleep_lowers_to_a_task_handle_and_resumable_await() {
+    let program = lower_source(
+        "import std.time\n\
+async fn main() -> Unit effects [Clock, Task] {\n\
+    let _completed = await time.sleep(7)\n\
+}\n",
+    );
+    let main = function(&program, "main");
+    let (task_result, delay, payload) = main
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .find_map(|instruction| match instruction {
+            Inst::TimeSleep {
+                result,
+                delay,
+                payload,
+            } => Some((*result, *delay, *payload)),
+            _ => None,
+        })
+        .expect("time.sleep task instruction");
+    assert!(matches!(
+        program.types.kind(payload),
+        scatto_hir::TypeKind::Result(Type::Unit, Type::TaskError)
+    ));
+    assert!(
+        main.blocks
+            .iter()
+            .flat_map(|block| &block.instructions)
+            .any(|instruction| matches!(
+                instruction,
+                Inst::Const {
+                    result,
+                    value: Constant::Integer { value: 7, ty: Type::Int },
+                } if result == &delay
+            ))
+    );
+
+    let task_type = program
+        .types
+        .task_type(payload)
+        .expect("time.sleep task type");
+    let stored_task_local = main
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .find_map(|instruction| match instruction {
+            Inst::StoreLocal { local, value } if *value == task_result => Some(*local),
+            _ => None,
+        })
+        .expect("time.sleep handle stored in frame local");
+    assert_eq!(
+        main.locals[stored_task_local.as_u32() as usize].ty,
+        task_type
+    );
+
+    let (resume_block, destination) = main
+        .blocks
+        .iter()
+        .find_map(|block| {
+            let Some(Inst::TaskAwait {
+                task, destination, ..
+            }) = block.instructions.get(1)
+            else {
+                return None;
+            };
+            let Some(Inst::LoadLocal { result, local }) = block.instructions.first() else {
+                return None;
+            };
+            (*result == *task && *local == stored_task_local).then_some((block.id, *destination))
+        })
+        .expect("frame-backed task reload feeds resume await");
+    assert_eq!(
+        main.locals[destination.as_u32() as usize].ty,
+        payload,
+        "await destination stores the runtime Result payload"
+    );
+    assert_eq!(
+        main.async_frame
+            .as_ref()
+            .expect("async frame")
+            .resume_points
+            .iter()
+            .map(|point| point.block)
+            .collect::<Vec<_>>(),
+        vec![resume_block]
+    );
+}
+
+#[test]
+fn verifier_rejects_time_sleep_payloads_that_do_not_match_the_runtime_result() {
+    let mut program = lower_source(
+        "import std.time\n\
+async fn main() -> Unit effects [Clock, Task] {\n\
+    let _completed = await time.sleep(7)\n\
+}\n",
+    );
+    let main = program
+        .functions
+        .iter_mut()
+        .find(|function| function.name == "main")
+        .expect("main function");
+    let sleep = main
+        .blocks
+        .iter_mut()
+        .flat_map(|block| &mut block.instructions)
+        .find(|instruction| matches!(instruction, Inst::TimeSleep { .. }))
+        .expect("time.sleep task instruction");
+    let Inst::TimeSleep { payload, .. } = sleep else {
+        unreachable!("filtered time.sleep")
+    };
+    *payload = Type::IntNumericResult;
+
+    let error = verify(&program).expect_err("invalid timer result payload must fail");
+    assert_eq!(
+        error.message,
+        "time.sleep payload must be Result<Unit,TaskError>"
+    );
+}
+
+#[test]
 fn m5_1_distinct_wrap_and_unwrap_verifier_enforce_exact_nominal_types() {
     let source = "\
 type UserId = distinct Int
@@ -208,6 +329,7 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
                 | Inst::TaskCreate { result, .. }
                 | Inst::TaskAwait { result, .. }
                 | Inst::TaskCombinator { result, .. }
+                | Inst::TimeSleep { result, .. }
                 | Inst::HttpDefaults { result }
                 | Inst::HttpOptions { result, .. }
                 | Inst::HttpHeader { result, .. }

@@ -1014,3 +1014,11 @@ a 24-byte Result slot with a u32 tag at byte 0 and payload at byte 8. The
 error payload has a u32 tag and an optional i64 Syntax offset at byte 16
 of the outer result. Generated callers root managed operands. Object kind
 8 has a pointer-free snapshot payload. The ABI does not expose its bytes.
+
+## Cancellable monotonic sleep (ABI 0.46.0, D191)
+
+`scatto_rt_time_sleep(i64) -> i64` allocates a lazy native task for a
+millisecond delay. The result uses the existing 8-byte layout
+`Result<Unit, TaskError>` at the start of its private frame. Generated code
+awaits the handle through the checked task protocol. Polling arms a
+monotonic timer and parks. Task removal clears the timer.

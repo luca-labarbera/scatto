@@ -122,7 +122,7 @@ full acceptance criteria and safety boundaries live in
 | X3.15 | X3.9 + X3.14 | IMPLEMENTED | D182/ADR 0144 implements the bounded HTML parser and CSS subset. D183/ADR 0145 exposes managed `std.html` documents and nodes with typed errors, text and optional attributes. |
 | X3.16 | X3.9 + M3.5 | IMPLEMENTED | D184/ADR 0146 exposes `std.regex.compile/is_match/find/replace_all` with typed limits and a bounded, cached compiled pattern. Replacement is literal and has a separate work budget. |
 | X3.17 | M6.1 | IN PROGRESS | D190/ADR 0152 adds bounded `std.toml` parsing and String/Int/Bool lookups with exact paths and typed errors. Application schemas, defaults and unknown-field validation remain open. |
-| X3.18 | M4.2 | PLANNED | Awaitable monotonic timer/sleep with Clock permission, cancellation and no busy-wait. |
+| X3.18 | M4.2 | IMPLEMENTED (N=1) | D191/ADR 0153 adds await-only `std.time.sleep` with Clock and Task effects, a monotonic timer, idle parking and structured cancellation. |
 | X3.19 | X3.12–X3.18 + M6.4 | PLANNED | Crawler pagination, per-host rate limits, retry/backoff, idempotency and durable checkpoints. |
 | X3.20 | X3.9 + X3.10 | PLANNED | Curated native package catalog: HTML/regex, SQLite/compression, then image/audio/video families with per-target license, size and update gates. |
 | X3.21 | X3.10–X3.12 | PLANNED | Offline C, Rust-shim, C++-facade and process-adapter examples; FFmpeg starts as a process package. WhatsApp is an interop example, not part of the agency-bot port. |

@@ -935,7 +935,7 @@ fn version_json_is_machine_readable_and_clean() {
         ["abi", "compiler", "edition", "schema", "std", "target"]
     );
     assert_eq!(object["compiler"], "0.2.0");
-    assert_eq!(object["abi"], "0.45.0");
+    assert_eq!(object["abi"], "0.46.0");
     assert_eq!(object["std"], "0.2.0");
     assert_eq!(object["schema"], 1);
     assert_eq!(object["edition"], "2026");
@@ -3488,7 +3488,7 @@ fn doctor_json_reports_stable_checks_without_mutating_the_cache() {
     assert_eq!(report["schema"], 1);
     assert_eq!(report["overall"], "ok");
     assert_eq!(report["compiler"]["version"], "0.2.0");
-    assert_eq!(report["compiler"]["abi"], "0.45.0");
+    assert_eq!(report["compiler"]["abi"], "0.46.0");
     let checks = report["checks"].as_array().unwrap();
     let ids = checks
         .iter()

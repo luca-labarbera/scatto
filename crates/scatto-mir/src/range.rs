@@ -1111,6 +1111,7 @@ fn instruction_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::Call { result, .. }
         | Inst::TaskAwait { result, .. }
         | Inst::TaskCombinator { result, .. }
+        | Inst::TimeSleep { result, .. }
         | Inst::HttpDefaults { result }
         | Inst::HttpOptions { result, .. }
         | Inst::HttpHeader { result, .. }

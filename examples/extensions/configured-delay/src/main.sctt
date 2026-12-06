@@ -1,0 +1,26 @@
+import std.io
+import std.time
+import std.toml
+
+async fn run() -> Result<Unit, TomlError> effects [Clock, Console, Task] {
+    let settings = toml.parse("[run]\nlabel = \"configured-delay-ok\"\ndelay_ms = 15\n")?
+    let label = toml.get_string(settings, "/run/label")?
+    let delay = toml.get_int(settings, "/run/delay_ms")?
+    let result = await time.sleep(delay)
+    let _printed = match result {
+        Ok(_) => io.print(label),
+        Err(TaskError.InvalidTimeout) => io.print("invalid delay"),
+        Err(_) => io.print("timer error"),
+    }
+    return Ok(())
+}
+
+async fn main() -> Unit effects [Clock, Console, Task] {
+    let pending = run()
+    let result = await pending
+    let _printed = match result {
+        Ok(_) => (),
+        Err(TomlError.Missing) => io.print("missing configuration key"),
+        Err(_) => io.print("invalid configuration"),
+    }
+}

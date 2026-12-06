@@ -267,6 +267,7 @@ pub(crate) fn instruction_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::TaskCreate { result, .. }
         | Inst::TaskAwait { result, .. }
         | Inst::TaskCombinator { result, .. }
+        | Inst::TimeSleep { result, .. }
         | Inst::HttpDefaults { result }
         | Inst::HttpOptions { result, .. }
         | Inst::HttpHeader { result, .. }
@@ -376,6 +377,7 @@ pub(crate) fn instruction_uses(instruction: &Inst) -> Vec<ValueId> {
             values.extend(second.iter().copied());
             values
         }
+        Inst::TimeSleep { delay, .. } => vec![*delay],
         Inst::HttpDefaults { .. } => Vec::new(),
         Inst::HttpOptions {
             timeout,

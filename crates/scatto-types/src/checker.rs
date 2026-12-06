@@ -3395,6 +3395,9 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     span,
                 );
             }
+            if *intrinsic == BuiltinFunction::TimeSleep {
+                return self.check_time_sleep_await(type_arguments, arguments, reachable, span);
+            }
             if intrinsic.is_http_task() {
                 return self.check_http_intrinsic_await(
                     *intrinsic,
@@ -3565,6 +3568,54 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             intrinsic,
             arguments: vec![first, second],
             ty: Ty::Known(result_type),
+        }
+    }
+
+    fn check_time_sleep_await(
+        &mut self,
+        type_arguments: &[Type],
+        arguments: &[HirExpr],
+        reachable: bool,
+        span: &Span,
+    ) -> ExprKindDraft {
+        if !type_arguments.is_empty() {
+            self.diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E2006,
+                "sleep does not accept type arguments",
+                Some(span.clone()),
+            ));
+            return ExprKindDraft::Invalid;
+        }
+        if arguments.len() != 1 {
+            let mut diagnostic = Diagnostic::error(
+                DiagnosticCode::E2006,
+                format!("sleep expects 1 argument, found {}", arguments.len()),
+                Some(span.clone()),
+            );
+            diagnostic.expected = Some("1".to_owned());
+            diagnostic.actual = Some(arguments.len().to_string());
+            self.diagnostics.push(diagnostic);
+            return ExprKindDraft::Invalid;
+        }
+
+        let delay = self.check_expression(&arguments[0], reachable);
+        self.expect_type(delay.ty, Ty::Known(Type::Int), &delay.span, "sleep delay");
+
+        if !self.is_async {
+            self.diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E5003,
+                "`await` is only allowed inside an async function",
+                Some(span.clone()),
+            ));
+        }
+        if reachable {
+            self.reject_resources_across_await(span);
+            self.check_call_effects(BuiltinFunction::TimeSleep.effects(), None, reachable, span);
+        }
+
+        ExprKindDraft::TimeSleep {
+            delay: Box::new(delay),
+            ty: Ty::Known(self.types.result(Type::Unit, Type::TaskError)),
         }
     }
 
@@ -5097,7 +5148,8 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 BuiltinFunction::TaskJoin2
                     | BuiltinFunction::TaskTryJoin2
                     | BuiltinFunction::TaskTimeout
-            ) || intrinsic.is_http_task()
+            ) || *intrinsic == BuiltinFunction::TimeSleep
+                || intrinsic.is_http_task()
                 || intrinsic.is_http_server_task())
         {
             self.diagnostics.push(Diagnostic::error(
@@ -6248,6 +6300,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             | ExprKindDraft::Try { ty, .. }
             | ExprKindDraft::Match { ty, .. }
             | ExprKindDraft::TaskIntrinsic { ty, .. }
+            | ExprKindDraft::TimeSleep { ty, .. }
             | ExprKindDraft::ServerRun { ty, .. } => *ty,
             ExprKindDraft::Call { return_type, .. } => *return_type,
             ExprKindDraft::Unary(UnaryOp::Negate, operand) => operand.ty,
@@ -7318,6 +7371,10 @@ enum ExprKindDraft {
         arguments: Vec<ExprDraft>,
         ty: Ty,
     },
+    TimeSleep {
+        delay: Box<ExprDraft>,
+        ty: Ty,
+    },
     Await {
         operand: Box<ExprDraft>,
         ty: Ty,
@@ -7637,6 +7694,9 @@ impl ExprDraft {
                     .into_iter()
                     .map(ExprDraft::into_public)
                     .collect::<Result<_, _>>()?,
+            },
+            ExprKindDraft::TimeSleep { delay, .. } => CheckedExprKind::TimeSleep {
+                delay: Box::new(delay.into_public()?),
             },
             ExprKindDraft::Await { operand, .. } => {
                 CheckedExprKind::Await(Box::new(operand.into_public()?))

@@ -127,6 +127,7 @@ std.env.get(name: String) -> Result<Option<String>, EnvError> effects [Env]
 std.env.args() -> Array<String> effects [Env]
 std.time.monotonic_ms() -> Int effects [Clock]
 std.time.unix_ms() -> Int effects [Clock]
+await std.time.sleep(delay_ms: Int) -> Result<Unit, TaskError> effects [Clock, Task]
 std.random.secure_bytes(n: Int) -> Result<Bytes, RandomError> effects [Random]
 std.json.parse(input: String) -> Result<Value, JsonError>
 std.json.stringify(value: Value) -> Result<String, JsonError>
@@ -148,6 +149,12 @@ await std.task.try_join2(
 ) -> Result<Result<(A, B), E>, TaskError>
 await std.task.timeout(task: Task<T>, timeout_ms: Int) -> Result<T, TaskError>
 ```
+
+`time.sleep` may appear as the direct operand of `await` in an async function.
+A zero delay returns `Ok(())`. A negative or unrepresentable delay returns
+`InvalidTimeout`. A positive delay parks the task until its monotonic
+deadline. The task timer shares the existing limit and cancellation cleanup.
+See [ADR 0153](../adr/0153-cancellable-monotonic-sleep.md).
 
 The three `std.task` signatures are compiler-recognised intrinsics, valid only
 as the direct operand of `await`; ordinary functions still cannot accept or

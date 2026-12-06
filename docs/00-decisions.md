@@ -188,6 +188,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D188 | IMPLEMENTED | ADR 0150 delegates literal regex substitution to the engine when a static match-length bound proves the existing search, replacement count and output limits. Other cases use the original checked loop. Managed operand checks, UTF-8 guarantees and runtime ABI 0.44.0 remain in force. |
 | D189 | IMPLEMENTED | ADR 0151 uses leftmost-first end offsets for bounded literal substitutions when the parsed regex proves a fixed positive byte width. The runtime derives each start from its end and retains full subject context, UTF-8 validation and all limits. Runtime ABI 0.44.0 remains in force. |
 | D190 | IMPLEMENTED | ADR 0152 adds pure `std.toml.parse/get_string/get_int/get_bool` with an opaque immutable document, bounded exact paths, and distinct typed errors for invalid TOML, bad paths, missing entries, wrong types and limits. Runtime ABI 0.45.0 adds two entries. |
+| D191 | IMPLEMENTED | ADR 0153 adds `await std.time.sleep(Int) -> Result<Unit,TaskError>` with declared Clock and Task effects. The task parks until its monotonic deadline and cancellation removes its timer through the existing scheduler. Runtime ABI 0.46.0 adds one entry. |
 
 D064 implementation note: the first slice now also rejects live `using`
 resources across `await`, rejects resource-bearing async payloads, validates

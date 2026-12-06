@@ -838,6 +838,55 @@ impl<'a> FunctionLowerer<'a> {
         })
     }
 
+    fn lower_time_sleep(
+        &mut self,
+        delay_expression: &CheckedExpr,
+        result_type: Type,
+        span: &Span,
+    ) -> Result<ValueId, LowerError> {
+        if !matches!(
+            self.types.kind(result_type),
+            scatto_hir::TypeKind::Result(Type::Unit, Type::TaskError)
+        ) {
+            return Err(self.invalid(
+                "time.sleep result must be Result<Unit, TaskError>",
+                Some(span.clone()),
+            ));
+        }
+
+        let delay = self.lower_expression(delay_expression)?;
+        let task_type = self.types.task(result_type);
+        let task = self.new_value();
+        self.emit_value(Inst::TimeSleep {
+            result: task,
+            delay,
+            payload: result_type,
+        })?;
+        self.lower_awaited_task(task, task_type, result_type, span)
+    }
+
+    fn lower_awaited_task(
+        &mut self,
+        task: ValueId,
+        task_type: Type,
+        result_type: Type,
+        span: &Span,
+    ) -> Result<ValueId, LowerError> {
+        let task_local = self.store_temporary(task_type, task)?;
+        let resume_block = self.new_block();
+        let current = self.current_or_error(span)?;
+        self.terminate_in(current, Terminator::Goto(resume_block))?;
+        self.switch_to(resume_block);
+        let task = self.load_temporary(task_local)?;
+        let result = self.new_value();
+        let destination = self.allocate_temporary(result_type);
+        self.emit_value(Inst::TaskAwait {
+            result,
+            task,
+            destination,
+        })
+    }
+
     fn lower_expression(&mut self, expression: &CheckedExpr) -> Result<ValueId, LowerError> {
         match &expression.kind {
             CheckedExprKind::Unit => {
@@ -1043,19 +1092,10 @@ impl<'a> FunctionLowerer<'a> {
                     )
                 })?;
                 let task = self.lower_expression(operand)?;
-                let task_local = self.store_temporary(task_ty, task)?;
-                let resume_block = self.new_block();
-                let current = self.current_or_error(&expression.span)?;
-                self.terminate_in(current, Terminator::Goto(resume_block))?;
-                self.switch_to(resume_block);
-                let task = self.load_temporary(task_local)?;
-                let result = self.new_value();
-                let destination = self.allocate_temporary(expression.ty);
-                self.emit_value(Inst::TaskAwait {
-                    result,
-                    task,
-                    destination,
-                })
+                self.lower_awaited_task(task, task_ty, expression.ty, &expression.span)
+            }
+            CheckedExprKind::TimeSleep { delay } => {
+                self.lower_time_sleep(delay, expression.ty, &expression.span)
             }
             CheckedExprKind::Try(operand) => self.lower_try(operand, expression.ty),
             CheckedExprKind::Match { scrutinee, arms } => {
@@ -1984,7 +2024,8 @@ impl<'a> FunctionLowerer<'a> {
                     CallTarget::Builtin(
                         BuiltinFunction::TaskJoin2
                         | BuiltinFunction::TaskTryJoin2
-                        | BuiltinFunction::TaskTimeout,
+                        | BuiltinFunction::TaskTimeout
+                        | BuiltinFunction::TimeSleep,
                     ) => Err(self.invalid(
                         "task intrinsic reached MIR as an ordinary call",
                         Some(expression.span.clone()),
@@ -3273,6 +3314,7 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::TaskCreate { result, .. }
             | Inst::TaskAwait { result, .. }
             | Inst::TaskCombinator { result, .. }
+            | Inst::TimeSleep { result, .. }
             | Inst::HttpDefaults { result }
             | Inst::HttpOptions { result, .. }
             | Inst::HttpHeader { result, .. }
@@ -3514,6 +3556,7 @@ fn may_change_block(expression: &CheckedExpr) -> bool {
         CheckedExprKind::Constructor { arguments, .. }
         | CheckedExprKind::Call { arguments, .. } => arguments.iter().any(may_change_block),
         CheckedExprKind::TaskIntrinsic { .. }
+        | CheckedExprKind::TimeSleep { .. }
         | CheckedExprKind::ServerRun { .. }
         | CheckedExprKind::Try(_)
         | CheckedExprKind::Match { .. } => true,

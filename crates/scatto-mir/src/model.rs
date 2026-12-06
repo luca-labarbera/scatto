@@ -360,6 +360,11 @@ pub enum Inst {
         second_output: Option<LocalId>,
         error_output: Option<LocalId>,
     },
+    TimeSleep {
+        result: ValueId,
+        delay: ValueId,
+        payload: Type,
+    },
     HttpDefaults {
         result: ValueId,
     },

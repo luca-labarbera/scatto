@@ -1,6 +1,6 @@
 # Native adapter and runtime entry-point inventory
 
-Status: P0 inventory for runtime ABI `0.45.0`. This is a point-in-time audit,
+Status: P0 inventory for runtime ABI `0.46.0`. This is a point-in-time audit,
 not evidence that any entry point is safe under multiple managed workers.
 ADR 0053 adds the internal native-quiescent transition used by the current
 blocking filesystem and entropy rows; it does not complete their P7 worker
@@ -127,6 +127,7 @@ options setter that the API contract does not define.
 | `scatto_rt_regex_replace_all` | H | C+A | read/create | pure | ABI 0.44.0: bounded literal replacement |
 | `scatto_rt_time_monotonic_ms` | P | N | none | Clock | P3/P7: process clock read is not a managed boundary |
 | `scatto_rt_time_unix_ms` | P | N | none | Clock | P3/P7: process clock read is not a managed boundary |
+| `scatto_rt_time_sleep` | T | A | create | Clock, Task | ABI 0.46.0: lazy monotonic timer task; waiter and cancellation use the task table |
 | `scatto_rt_env_get` | P/H | N | read/create | Env | P7: process policy and worker-safe result allocation |
 | `scatto_rt_env_args` | P/H | N | create/read | Env | P7: process policy, bounded copies and allocation |
 | `scatto_rt_array_empty` | H | A | create | pure | P2: worker-safe allocation |

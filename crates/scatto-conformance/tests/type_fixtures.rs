@@ -168,6 +168,9 @@ fn dump_expr(
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
+        CheckedExprKind::TimeSleep { delay } => {
+            format!("task sleep({})", dump_expr(program, function, delay))
+        }
         CheckedExprKind::Tuple(elements) => format!(
             "tuple({})",
             elements

@@ -121,6 +121,9 @@ fn expression_uses_builtin_module(expression: &CheckedExpr, module: BuiltinModul
                     .iter()
                     .any(|argument| expression_uses_builtin_module(argument, module))
         }
+        CheckedExprKind::TimeSleep { delay } => {
+            module == BuiltinModule::StdTime || expression_uses_builtin_module(delay, module)
+        }
         CheckedExprKind::Group(inner)
         | CheckedExprKind::Await(inner)
         | CheckedExprKind::Try(inner)

@@ -1,0 +1,11 @@
+import std.array
+import std.env
+import std.time
+
+fn delay_ms() -> Int effects [Env] {
+    return array.len(env.args())
+}
+
+async fn main() -> Unit effects [Clock, Env, Task] {
+    let _result = await time.sleep(delay_ms())
+}

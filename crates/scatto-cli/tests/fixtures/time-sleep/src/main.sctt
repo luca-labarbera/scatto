@@ -1,0 +1,120 @@
+import std.io
+import std.task
+import std.time
+
+async fn sleep_status(delay_ms: Int) -> Int effects [Clock, Task] {
+    let result = await time.sleep(delay_ms)
+    return match result {
+        Ok(_) => 0,
+        Err(TaskError.InvalidTimeout) => 1,
+        Err(TaskError.Timeout) => 2,
+        Err(TaskError.Cancelled) => 3,
+        Err(TaskError.Limit) => 4,
+    }
+}
+
+async fn zero_rounds() -> Int effects [Clock, Task] {
+    let mut completed = 0
+    while completed < 128 {
+        let result = await time.sleep(0)
+        let status = match result {
+            Ok(_) => 0,
+            Err(_) => 1,
+        }
+        if status != 0 {
+            return status
+        }
+        completed = completed + 1
+    }
+    return completed
+}
+
+async fn positive_interval() -> Int effects [Clock, Task] {
+    let started = time.monotonic_ms()
+    let result = await time.sleep(40)
+    let elapsed = time.monotonic_ms() - started
+    let status = match result {
+        Ok(_) => 0,
+        Err(_) => 1,
+    }
+    if status != 0 {
+        return 2
+    }
+    if elapsed >= 20 {
+        return 1
+    }
+    return 3
+}
+
+async fn long_child() -> Int effects [Clock, Task] {
+    let result = await time.sleep(5000)
+    return match result {
+        Ok(_) => 1,
+        Err(_) => 2,
+    }
+}
+
+async fn timeout_child() -> Int effects [Clock, Task] {
+    let child = long_child()
+    let result = await task.timeout(child, 20)
+    return match result {
+        Ok(_) => 0,
+        Err(TaskError.Timeout) => 1,
+        Err(TaskError.Cancelled) => 2,
+        Err(TaskError.InvalidTimeout) => 3,
+        Err(TaskError.Limit) => 4,
+    }
+}
+
+async fn main() -> Unit effects [Clock, Console, Task] {
+    let zero = sleep_status(0)
+    let zero_result = await zero
+    if zero_result == 0 {
+        io.print("zero-ok")
+    } else {
+        io.print("zero-error")
+    }
+
+    let negative = sleep_status(-1)
+    let negative_result = await negative
+    if negative_result == 1 {
+        io.print("negative-invalid")
+    } else {
+        io.print("negative-wrong-result")
+    }
+
+    let rounds = zero_rounds()
+    let rounds_result = await rounds
+    if rounds_result == 128 {
+        io.print("zero-rounds-ok")
+    } else {
+        io.print("zero-rounds-error")
+    }
+
+    let interval = positive_interval()
+    let interval_result = await interval
+    if interval_result == 1 {
+        io.print("interval-ok")
+    } else {
+        io.print("interval-error")
+    }
+
+    let timed = timeout_child()
+    let timeout_result = await timed
+    if timeout_result == 1 {
+        io.print("timeout-ok")
+    } else {
+        io.print("timeout-error")
+    }
+
+    let after_timeout = await time.sleep(5)
+    let after_status = match after_timeout {
+        Ok(_) => 0,
+        Err(_) => 1,
+    }
+    if after_status == 0 {
+        io.print("after-timeout-ok")
+    } else {
+        io.print("after-timeout-error")
+    }
+}

@@ -1122,6 +1122,54 @@ fn verify_instruction(
                 seen_values,
             )
         }
+        Inst::TimeSleep {
+            result,
+            delay,
+            payload,
+        } => {
+            if !function.is_async {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "TimeSleep is only valid in an async function",
+                ));
+            }
+            if value_type(function, block, *delay, values)? != Type::Int {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "time.sleep delay must be Int",
+                ));
+            }
+            if !matches!(
+                program.types.kind(*payload),
+                TypeKind::Result(Type::Unit, Type::TaskError)
+            ) {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "time.sleep payload must be Result<Unit,TaskError>",
+                ));
+            }
+            if layouts
+                .layout(*payload)
+                .is_none_or(|layout| layout.size() != 8)
+            {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "time.sleep payload must have an 8-byte native layout",
+                ));
+            }
+            let task_type = program.types.task_type(*payload).ok_or_else(|| {
+                function_error(
+                    function,
+                    Some(block),
+                    "time.sleep payload has no matching Task type",
+                )
+            })?;
+            define_value(function, block, *result, task_type, values, seen_values)
+        }
         Inst::HttpDefaults { result } => define_value(
             function,
             block,

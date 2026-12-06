@@ -317,6 +317,7 @@ struct RuntimeIds {
     html_select: FuncId,
     html_text: FuncId,
     html_attribute: FuncId,
+    time_sleep: FuncId,
     time_monotonic_ms: FuncId,
     time_unix_ms: FuncId,
     task_new: FuncId,
@@ -429,6 +430,7 @@ struct RuntimeRefs {
     html_select: FuncRef,
     html_text: FuncRef,
     html_attribute: FuncRef,
+    time_sleep: FuncRef,
     time_monotonic_ms: FuncRef,
     time_unix_ms: FuncRef,
     task_new: FuncRef,
@@ -866,6 +868,7 @@ fn define_async_poll(
             html_select: module.declare_func_in_func(runtime_ids.html_select, builder.func),
             html_text: module.declare_func_in_func(runtime_ids.html_text, builder.func),
             html_attribute: module.declare_func_in_func(runtime_ids.html_attribute, builder.func),
+            time_sleep: module.declare_func_in_func(runtime_ids.time_sleep, builder.func),
             time_monotonic_ms: module
                 .declare_func_in_func(runtime_ids.time_monotonic_ms, builder.func),
             time_unix_ms: module.declare_func_in_func(runtime_ids.time_unix_ms, builder.func),
@@ -1987,6 +1990,14 @@ fn instruction_result_type(
                 .ok_or_else(|| CodegenError::Internal("await operand is not a Task".to_owned()))?;
             (*result, payload)
         }
+        Inst::TimeSleep {
+            result, payload, ..
+        } => {
+            let ty = program.types.task_type(*payload).ok_or_else(|| {
+                CodegenError::Internal("time.sleep Task type is missing".to_owned())
+            })?;
+            (*result, ty)
+        }
         Inst::ConsolePrintInt { result, .. }
         | Inst::ConsolePrintString { result, .. }
         | Inst::TestAssertEqInt { result, .. }
@@ -2973,6 +2984,7 @@ fn define_mir_function(
             html_select: module.declare_func_in_func(runtime_ids.html_select, builder.func),
             html_text: module.declare_func_in_func(runtime_ids.html_text, builder.func),
             html_attribute: module.declare_func_in_func(runtime_ids.html_attribute, builder.func),
+            time_sleep: module.declare_func_in_func(runtime_ids.time_sleep, builder.func),
             time_monotonic_ms: module
                 .declare_func_in_func(runtime_ids.time_monotonic_ms, builder.func),
             time_unix_ms: module.declare_func_in_func(runtime_ids.time_unix_ms, builder.func),
@@ -5811,6 +5823,22 @@ impl FunctionEmitter<'_, '_> {
                 let value = self.call_result(call)?;
                 self.define(*result, MachineValue::Scalar(value), Type::Int)
             }
+            Inst::TimeSleep {
+                result,
+                delay,
+                payload,
+            } => {
+                let delay = self.scalar(*delay)?;
+                let call = self
+                    .builder
+                    .ins()
+                    .call(self.runtime_refs.time_sleep, &[delay]);
+                let handle = self.call_result(call)?;
+                let task_type = self.program.types.task_type(*payload).ok_or_else(|| {
+                    CodegenError::Internal("time.sleep Task type is missing".to_owned())
+                })?;
+                self.define(*result, MachineValue::Scalar(handle), task_type)
+            }
             Inst::TimeUnixMs { result } => {
                 let call = self.builder.ins().call(self.runtime_refs.time_unix_ms, &[]);
                 let value = self.call_result(call)?;
@@ -8506,6 +8534,13 @@ fn declare_runtime_imports(
             &[types::I64, types::I64, types::I64],
             None,
         )?,
+        time_sleep: import(
+            module,
+            scatto_abi::RUNTIME_TIME_SLEEP_SYMBOL,
+            call_conv,
+            &[types::I64],
+            Some(types::I64),
+        )?,
         time_monotonic_ms: import(
             module,
             scatto_abi::RUNTIME_TIME_MONOTONIC_MS_SYMBOL,
@@ -9156,7 +9191,10 @@ fn internal_symbol(id: FunctionId) -> String {
 
 #[cfg(test)]
 mod tests {
-    use scatto_mir::{Local, LocalKind, Signature, TrapCode, TypeTable};
+    use scatto_mir::{
+        AsyncFrame, AsyncFrameField, AsyncFrameFieldKind, AsyncResumePoint, Local, LocalKind,
+        Signature, TrapCode, TypeTable,
+    };
 
     use super::*;
 
@@ -9218,6 +9256,150 @@ mod tests {
                 }],
             }],
         }
+    }
+
+    fn time_sleep_program() -> Program {
+        let mut types = TypeTable::default();
+        let result_type = types.result(Type::Unit, Type::TaskError);
+        let task_type = types.task(result_type);
+        let frame_payload = types.tuple(vec![Type::Unit]);
+        let mut program = Program {
+            types,
+            type_declarations: Vec::new(),
+            functions: vec![Function {
+                id: FunctionId::new(0),
+                source_path: "src/main.sctt".to_owned(),
+                module_path: "main".to_owned(),
+                name: "main".to_owned(),
+                is_async: true,
+                async_frame: None,
+                signature: Signature {
+                    parameters: Vec::new(),
+                    return_type: Type::Unit,
+                },
+                params: Vec::new(),
+                locals: vec![
+                    Local {
+                        id: LocalId::new(0),
+                        name: None,
+                        ty: task_type,
+                        kind: LocalKind::Temporary,
+                    },
+                    Local {
+                        id: LocalId::new(1),
+                        name: None,
+                        ty: result_type,
+                        kind: LocalKind::Temporary,
+                    },
+                ],
+                entry: BlockId::new(0),
+                blocks: vec![
+                    scatto_mir::Block {
+                        id: BlockId::new(0),
+                        instructions: vec![
+                            Inst::Const {
+                                result: ValueId::new(0),
+                                value: Constant::Integer {
+                                    value: 7,
+                                    ty: Type::Int,
+                                },
+                            },
+                            Inst::TimeSleep {
+                                result: ValueId::new(1),
+                                delay: ValueId::new(0),
+                                payload: result_type,
+                            },
+                            Inst::StoreLocal {
+                                local: LocalId::new(0),
+                                value: ValueId::new(1),
+                            },
+                        ],
+                        terminator: Terminator::Goto(BlockId::new(1)),
+                    },
+                    scatto_mir::Block {
+                        id: BlockId::new(1),
+                        instructions: vec![
+                            Inst::LoadLocal {
+                                result: ValueId::new(2),
+                                local: LocalId::new(0),
+                            },
+                            Inst::TaskAwait {
+                                result: ValueId::new(3),
+                                task: ValueId::new(2),
+                                destination: LocalId::new(1),
+                            },
+                        ],
+                        terminator: Terminator::Return(None),
+                    },
+                ],
+            }],
+        };
+        program.functions[0].async_frame = Some(AsyncFrame {
+            version: scatto_mir::ASYNC_FRAME_VERSION,
+            payload: frame_payload,
+            size: 32,
+            align: 8,
+            source_end: 0,
+            result_offset: 0,
+            resume_state_count: 1,
+            fields: vec![
+                AsyncFrameField {
+                    offset: 0,
+                    ty: Type::Unit,
+                    kind: AsyncFrameFieldKind::Result,
+                },
+                AsyncFrameField {
+                    offset: 0,
+                    ty: Type::U32,
+                    kind: AsyncFrameFieldKind::Header { index: 0 },
+                },
+                AsyncFrameField {
+                    offset: 4,
+                    ty: Type::U32,
+                    kind: AsyncFrameFieldKind::Header { index: 1 },
+                },
+                AsyncFrameField {
+                    offset: 8,
+                    ty: Type::U32,
+                    kind: AsyncFrameFieldKind::Header { index: 2 },
+                },
+                AsyncFrameField {
+                    offset: 12,
+                    ty: Type::U32,
+                    kind: AsyncFrameFieldKind::Header { index: 3 },
+                },
+                AsyncFrameField {
+                    offset: 16,
+                    ty: task_type,
+                    kind: AsyncFrameFieldKind::Local {
+                        local: LocalId::new(0),
+                    },
+                },
+                AsyncFrameField {
+                    offset: 24,
+                    ty: result_type,
+                    kind: AsyncFrameFieldKind::Local {
+                        local: LocalId::new(1),
+                    },
+                },
+            ],
+            resume_points: vec![AsyncResumePoint {
+                state: 1,
+                block: BlockId::new(1),
+                instruction: 0,
+            }],
+        });
+        program
+    }
+
+    #[test]
+    fn time_sleep_task_uses_the_declared_runtime_import() {
+        let object =
+            emit_program_object(&time_sleep_program(), None).expect("time.sleep async object");
+        assert!(object_has_symbol(
+            &object,
+            scatto_abi::RUNTIME_TIME_SLEEP_SYMBOL
+        ));
     }
 
     #[test]

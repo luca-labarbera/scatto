@@ -366,6 +366,9 @@ fn scan_expression_for_module(
                     .iter()
                     .any(|argument| scan_expression_for_module(argument, module, callees))
         }
+        CheckedExprKind::TimeSleep { delay } => {
+            module == BuiltinModule::StdTime || scan_expression_for_module(delay, module, callees)
+        }
         CheckedExprKind::Group(inner)
         | CheckedExprKind::Await(inner)
         | CheckedExprKind::Try(inner)
@@ -483,6 +486,7 @@ fn scan_expression(expression: &CheckedExpr, callees: &mut Vec<FunctionId>) -> b
         | CheckedExprKind::DistinctValue { base: inner }
         | CheckedExprKind::TupleField { base: inner, .. }
         | CheckedExprKind::Await(inner)
+        | CheckedExprKind::TimeSleep { delay: inner }
         | CheckedExprKind::Try(inner)
         | CheckedExprKind::Unary(_, inner) => scan_expression(inner, callees),
         CheckedExprKind::Tuple(elements) => elements

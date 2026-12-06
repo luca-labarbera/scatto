@@ -212,6 +212,9 @@ pub enum CheckedExprKind {
         intrinsic: BuiltinFunction,
         arguments: Vec<CheckedExpr>,
     },
+    TimeSleep {
+        delay: Box<CheckedExpr>,
+    },
     Await(Box<CheckedExpr>),
     Try(Box<CheckedExpr>),
     Match {

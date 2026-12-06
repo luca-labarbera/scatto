@@ -77,9 +77,10 @@ runtime must verify the tuple before bind. An outbound `network` request grants
 no listener and `network_listen` grants no outbound request.
 
 `Clock` is a closed effect but has no manifest capability. `std.time` exposes
-only opaque process-local monotonic milliseconds and signed Unix milliseconds;
-it cannot read environment, files or process arguments. Callers still declare
-`Clock`. Deterministic clock injection belongs to the staged testkit.
+opaque process-local monotonic milliseconds, signed Unix milliseconds and
+cancellable monotonic sleep. These operations do not access the environment,
+files or process arguments. Callers declare `Clock`; sleep also declares
+`Task`. Deterministic clock injection belongs to the staged testkit.
 
 ## Async and tasks (M4)
 
@@ -136,8 +137,9 @@ cancellation request and wakes a Waiting task; a Running task observes the
 request at an eligible generated checkpoint. The two timer kinds are
 independent, so an ordinary wake does not cancel a task deadline. `task_await`
 sleeps until the earliest timer or deadline on the waiting chain without
-holding the task-table lock. There is still no public `sleep`, timeout, scope
-or I/O event API, and source-level resumable frames remain open.
+holding the task-table lock. ADR 0060 exposes structured timeout. ADR 0153
+exposes `await std.time.sleep` in async functions via the existing worker
+park and cancellation protocol.
 
 ADR 0053 adds the internal native transition for the current blocking
 filesystem and entropy adapters. Managed paths and write payloads are copied

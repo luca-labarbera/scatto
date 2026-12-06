@@ -15,3 +15,5 @@ the implemented `std.regex` API and needs no file or network permissions.
 future API example requiring explicitly authorized network and should use a
 local mock in conformance; `hole` must fail with E5001. Adapt stage-specific
 design fixtures through the documented ADR process only.
+
+[Read TOML settings and wait](extensions/configured-delay/README.md) runs locally and shows typed configuration with a cancellable timer.

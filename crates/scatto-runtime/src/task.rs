@@ -34,6 +34,10 @@ const TASK_ERROR_CANCELLED: u32 = 0;
 const TASK_ERROR_TIMEOUT: u32 = 1;
 const TASK_ERROR_INVALID_TIMEOUT: u32 = 2;
 const TASK_ERROR_LIMIT: u32 = 3;
+const TASK_RESULT_ERR: u32 = 0;
+const TASK_RESULT_OK: u32 = 1;
+
+const TIME_SLEEP_UNFINISHED: u32 = u32::MAX;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -162,9 +166,8 @@ struct TaskRecord {
     waiter: Option<i64>,
     waiting_on: Option<i64>,
     await_destination: Option<AwaitDestination>,
-    // One internal wake timer and one internal cancellation deadline. M4.2 has
-    // no public sleep or timeout syntax yet; both become reachable through
-    // reviewed adapters.
+    // One monotonic wake timer and one cancellation deadline may be attached
+    // to a task. Public sleep and timeout operations use this bounded table.
     timer: Option<(Instant, u64)>,
     deadline: Option<(Instant, u64)>,
     poll_count: u64,
@@ -1791,15 +1794,121 @@ fn poll_task(poll: usize, payload: *mut u8) -> i32 {
     unsafe { poll(payload) }
 }
 
-#[cfg(test)]
-fn arm_current_timer(delay: Duration) -> TimerResult {
+fn arm_current_timer_until(deadline: Instant) -> TimerResult {
     let Some(handle) = crate::worker::current_task() else {
         return TimerResult::InvalidState;
     };
+    with_tasks(|tasks| tasks.arm_timer(handle, deadline))
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn arm_current_timer(delay: Duration) -> TimerResult {
     let Some(deadline) = Instant::now().checked_add(delay) else {
         return TimerResult::Limit;
     };
-    with_tasks(|tasks| tasks.arm_timer(handle, deadline))
+    arm_current_timer_until(deadline)
+}
+
+/// Native payload for the compiler-recognized `await time.sleep(ms)` task.
+/// The first two words are exactly the native layout of
+/// `Result<Unit, TaskError>`; the remaining fields are private poll state.
+#[repr(C)]
+struct TimeSleepPayload {
+    result_tag: u32,
+    error_tag: u32,
+    delay_ms: i64,
+    deadline: Option<Instant>,
+}
+
+impl TimeSleepPayload {
+    fn new(delay_ms: i64) -> Self {
+        Self {
+            result_tag: TIME_SLEEP_UNFINISHED,
+            error_tag: 0,
+            delay_ms,
+            deadline: None,
+        }
+    }
+
+    fn complete(&mut self, result: Result<(), u32>) -> i32 {
+        (self.result_tag, self.error_tag) = match result {
+            Ok(()) => (TASK_RESULT_OK, 0),
+            Err(error) => (TASK_RESULT_ERR, error),
+        };
+        TASK_STATUS_READY
+    }
+}
+
+fn poll_time_sleep(
+    payload: &mut TimeSleepPayload,
+    now: Instant,
+    arm_timer: impl FnOnce(Instant) -> TimerResult,
+) -> i32 {
+    if payload.result_tag != TIME_SLEEP_UNFINISHED {
+        return TASK_STATUS_FAILURE;
+    }
+    let deadline = match payload.deadline {
+        Some(deadline) => deadline,
+        None => {
+            let Ok(delay_ms) = u64::try_from(payload.delay_ms) else {
+                return payload.complete(Err(TASK_ERROR_INVALID_TIMEOUT));
+            };
+            let Some(deadline) = now.checked_add(Duration::from_millis(delay_ms)) else {
+                return payload.complete(Err(TASK_ERROR_INVALID_TIMEOUT));
+            };
+            deadline
+        }
+    };
+    if now >= deadline {
+        return payload.complete(Ok(()));
+    }
+
+    // Keep the original deadline if the scheduler wakes this task early.
+    match arm_timer(deadline) {
+        TimerResult::Armed | TimerResult::Replaced => {
+            payload.deadline = Some(deadline);
+            TASK_STATUS_PENDING
+        }
+        TimerResult::InvalidHandle | TimerResult::InvalidState | TimerResult::Limit => {
+            payload.complete(Err(TASK_ERROR_LIMIT))
+        }
+    }
+}
+
+unsafe extern "C" fn time_sleep_poll(frame: *mut u8) -> i32 {
+    if frame.is_null() {
+        return TASK_STATUS_FAILURE;
+    }
+    // SAFETY: `scatto_rt_time_sleep` creates this task with a copied,
+    // `align_of::<TimeSleepPayload>()`-aligned payload of exactly this type;
+    // task-table polling preserves that allocation until this callback ends.
+    let payload = unsafe { &mut *frame.cast::<TimeSleepPayload>() };
+    poll_time_sleep(payload, Instant::now(), arm_current_timer_until)
+}
+
+/// Creates the lazy monotonic sleep task consumed by `await time.sleep(ms)`.
+///
+/// The timer is armed by the first poll, not by task creation. A zero delay
+/// completes immediately; invalid and overflowing delays complete as a typed
+/// `TaskError.InvalidTimeout`. A zero handle is reserved for runtime task
+/// admission or allocation failure.
+#[unsafe(no_mangle)]
+pub extern "C" fn scatto_rt_time_sleep(delay_ms: i64) -> i64 {
+    let payload = TimeSleepPayload::new(delay_ms);
+    // SAFETY: the matching native poll uses this exact layout and the
+    // constructor copies the payload before returning. The native Instant
+    // has no managed references, so this frame needs no root descriptor.
+    unsafe {
+        task_new_with_context(
+            time_sleep_poll as *const () as usize,
+            ptr::addr_of!(payload).cast::<u8>(),
+            std::mem::size_of::<TimeSleepPayload>(),
+            std::mem::align_of::<TimeSleepPayload>(),
+            0,
+            None,
+            false,
+        )
+    }
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -5676,6 +5785,161 @@ mod tests {
             assert_eq!(task_state(handle), None);
         }
         assert!(with_tasks(|tasks| tasks.active.is_empty()));
+    }
+
+    #[test]
+    fn time_sleep_is_lazy_and_resumes_after_its_monotonic_deadline() {
+        let _guard = test_lock();
+        let task = scatto_rt_time_sleep(50);
+        assert_ne!(task, 0, "sleep task admission");
+        let (state, has_timer, timer_count) = with_tasks(|tasks| {
+            let record = tasks.record(task).expect("new sleep task");
+            (record.state, record.timer.is_some(), tasks.timers.len())
+        });
+        assert_eq!(state, TaskState::New);
+        assert!(!has_timer, "constructing sleep must not arm its timer");
+        assert_eq!(timer_count, 0);
+
+        // If the timer were armed by construction, this delay would expire it
+        // before the task is first polled.
+        std::thread::sleep(Duration::from_millis(60));
+        let await_started = Instant::now();
+        let mut output = [0u8; 8];
+        // SAFETY: `output` is writable for the exact eight-byte native result
+        // layout copied from the sleep task's payload.
+        let status = unsafe { scatto_rt_task_await(task, output.as_mut_ptr(), 0, output.len()) };
+
+        assert_eq!(status, TASK_STATUS_READY);
+        assert!(
+            await_started.elapsed() >= Duration::from_millis(35),
+            "sleep deadline must start on first poll"
+        );
+        assert_eq!(
+            u32::from_ne_bytes(output[0..4].try_into().unwrap()),
+            TASK_RESULT_OK
+        );
+        assert_eq!(u32::from_ne_bytes(output[4..8].try_into().unwrap()), 0);
+        assert_eq!(task_state(task), None);
+        assert!(with_tasks(|tasks| tasks.timers.is_empty()));
+    }
+
+    #[test]
+    fn time_sleep_zero_is_immediate_and_invalid_delays_are_typed_errors() {
+        let _guard = test_lock();
+
+        let zero = scatto_rt_time_sleep(0);
+        assert_ne!(zero, 0);
+        let mut output = [0u8; 8];
+        // SAFETY: `output` is writable for the exact native sleep result size.
+        let status = unsafe { scatto_rt_task_await(zero, output.as_mut_ptr(), 0, output.len()) };
+        assert_eq!(status, TASK_STATUS_READY);
+        assert_eq!(
+            u32::from_ne_bytes(output[0..4].try_into().unwrap()),
+            TASK_RESULT_OK
+        );
+        assert_eq!(u32::from_ne_bytes(output[4..8].try_into().unwrap()), 0);
+        assert!(with_tasks(|tasks| tasks.timers.is_empty()));
+
+        let task = scatto_rt_time_sleep(-1);
+        assert_ne!(task, 0, "invalid delay is still a lazy task value");
+        // SAFETY: `output` is writable for the exact native sleep result size.
+        let status = unsafe { scatto_rt_task_await(task, output.as_mut_ptr(), 0, output.len()) };
+        assert_eq!(status, TASK_STATUS_READY);
+        assert_eq!(
+            u32::from_ne_bytes(output[0..4].try_into().unwrap()),
+            TASK_RESULT_ERR
+        );
+        assert_eq!(
+            u32::from_ne_bytes(output[4..8].try_into().unwrap()),
+            TASK_ERROR_INVALID_TIMEOUT
+        );
+        assert!(with_tasks(|tasks| tasks.timers.is_empty()));
+    }
+
+    #[test]
+    fn time_sleep_rearms_at_the_same_deadline_after_an_early_wake() {
+        let now = Instant::now();
+        let expected = now + Duration::from_millis(100);
+        let mut payload = TimeSleepPayload::new(100);
+        let arm = |deadline| {
+            assert_eq!(deadline, expected);
+            TimerResult::Armed
+        };
+
+        assert_eq!(poll_time_sleep(&mut payload, now, arm), TASK_STATUS_PENDING);
+        let early = now + Duration::from_millis(40);
+        assert_eq!(
+            poll_time_sleep(&mut payload, early, arm),
+            TASK_STATUS_PENDING
+        );
+        let status = poll_time_sleep(&mut payload, expected, |_| panic!("already expired"));
+        assert_eq!(status, TASK_STATUS_READY);
+        assert_eq!(payload.result_tag, TASK_RESULT_OK);
+    }
+
+    #[test]
+    fn time_sleep_largest_delay_uses_the_hosts_monotonic_range() {
+        let now = Instant::now();
+        let mut payload = TimeSleepPayload::new(i64::MAX);
+        match now.checked_add(Duration::from_millis(i64::MAX as u64)) {
+            Some(expected) => {
+                let status = poll_time_sleep(&mut payload, now, |deadline| {
+                    assert_eq!(deadline, expected);
+                    TimerResult::Armed
+                });
+                assert_eq!(status, TASK_STATUS_PENDING);
+            }
+            None => {
+                let status = poll_time_sleep(&mut payload, now, |_| panic!("overflowed"));
+                assert_eq!(status, TASK_STATUS_READY);
+                assert_eq!(payload.error_tag, TASK_ERROR_INVALID_TIMEOUT);
+            }
+        }
+    }
+
+    #[test]
+    fn time_sleep_timer_admission_failure_returns_task_limit() {
+        let _guard = test_lock();
+        for failure in [
+            TimerResult::InvalidHandle,
+            TimerResult::InvalidState,
+            TimerResult::Limit,
+        ] {
+            let mut payload = TimeSleepPayload::new(1);
+            let status = poll_time_sleep(&mut payload, Instant::now(), |_| failure);
+
+            assert_eq!(status, TASK_STATUS_READY);
+            assert_eq!(payload.result_tag, TASK_RESULT_ERR);
+            assert_eq!(payload.error_tag, TASK_ERROR_LIMIT);
+        }
+        assert!(with_tasks(|tasks| tasks.timers.is_empty()));
+    }
+
+    #[test]
+    fn cancelling_a_parked_time_sleep_removes_its_timer_once() {
+        let _guard = test_lock();
+        let task = scatto_rt_time_sleep(60_000);
+        assert_ne!(task, 0);
+        with_tasks(|tasks| {
+            assert_eq!(tasks.enqueue_first(task), ScheduleResult::Enqueued);
+            assert_eq!(tasks.dequeue_next(), Some(task));
+        });
+
+        assert!(matches!(
+            unsafe { poll_running(task, &PollRequest::internal()) },
+            PollOutcome::Pending
+        ));
+        assert_eq!(task_state(task), Some(TaskState::Waiting));
+        assert!(with_tasks(|tasks| tasks
+            .record(task)
+            .unwrap()
+            .timer
+            .is_some()));
+        assert_eq!(with_tasks(|tasks| tasks.timers.len()), 1);
+
+        assert_eq!(scatto_rt_task_cancel(task), 0);
+        assert_eq!(task_state(task), None);
+        assert!(with_tasks(|tasks| tasks.timers.is_empty()));
     }
 
     #[test]

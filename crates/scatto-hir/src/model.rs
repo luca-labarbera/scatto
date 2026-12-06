@@ -990,6 +990,7 @@ pub enum BuiltinFunction {
     NumericToI32,
     TimeMonotonicMs,
     TimeUnixMs,
+    TimeSleep,
     RandomSecureBytes,
     JsonParse,
     JsonStringify,
@@ -1146,6 +1147,7 @@ impl BuiltinFunction {
         Self::NumericToI32,
         Self::TimeMonotonicMs,
         Self::TimeUnixMs,
+        Self::TimeSleep,
         Self::RandomSecureBytes,
         Self::JsonParse,
         Self::JsonStringify,
@@ -1298,6 +1300,7 @@ impl BuiltinFunction {
             Self::NumericToI32 => "to_i32",
             Self::TimeMonotonicMs => "monotonic_ms",
             Self::TimeUnixMs => "unix_ms",
+            Self::TimeSleep => "sleep",
             Self::RandomSecureBytes => "secure_bytes",
             Self::JsonParse => "parse",
             Self::JsonStringify => "stringify",
@@ -1447,7 +1450,7 @@ impl BuiltinFunction {
             | Self::NumericCheckedMul
             | Self::NumericCheckedDiv
             | Self::NumericToI32 => BuiltinModule::StdNum,
-            Self::TimeMonotonicMs | Self::TimeUnixMs => BuiltinModule::StdTime,
+            Self::TimeMonotonicMs | Self::TimeUnixMs | Self::TimeSleep => BuiltinModule::StdTime,
             Self::RandomSecureBytes => BuiltinModule::StdRandom,
             Self::JsonParse
             | Self::JsonStringify
@@ -1614,6 +1617,7 @@ impl BuiltinFunction {
             | Self::NumericCheckedDiv => &[Type::Int, Type::Int],
             Self::NumericToI32 => &[Type::Int],
             Self::TimeMonotonicMs | Self::TimeUnixMs => &[],
+            Self::TimeSleep => &[Type::Int],
             Self::RandomSecureBytes => &[Type::Int],
             Self::JsonParse => &[Type::String],
             Self::TomlParse => &[Type::String],
@@ -1818,7 +1822,9 @@ impl BuiltinFunction {
                 Type::PathOptionStringResult
             }
             Self::PathIsAbsolute => Type::PathBoolResult,
-            Self::TaskJoin2 | Self::TaskTryJoin2 | Self::TaskTimeout => Type::Error,
+            Self::TaskJoin2 | Self::TaskTryJoin2 | Self::TaskTimeout | Self::TimeSleep => {
+                Type::Error
+            }
             Self::ConsolePrintInt
             | Self::ConsolePrintString
             | Self::TestAssertEqInt
@@ -1933,6 +1939,7 @@ impl BuiltinFunction {
             | Self::TestAssertEqInt
             | Self::TestAssertBool => &[],
             Self::TimeMonotonicMs | Self::TimeUnixMs => &[Effect::Clock],
+            Self::TimeSleep => &[Effect::Clock, Effect::Task],
             Self::RandomSecureBytes => &[Effect::Random],
             Self::JsonParse
             | Self::JsonStringify
@@ -2103,6 +2110,7 @@ impl BuiltinFunction {
             (BuiltinModule::StdNum, "to_i32") => Some(Self::NumericToI32),
             (BuiltinModule::StdTime, "monotonic_ms") => Some(Self::TimeMonotonicMs),
             (BuiltinModule::StdTime, "unix_ms") => Some(Self::TimeUnixMs),
+            (BuiltinModule::StdTime, "sleep") => Some(Self::TimeSleep),
             (BuiltinModule::StdRandom, "secure_bytes") => Some(Self::RandomSecureBytes),
             (BuiltinModule::StdJson, "parse") => Some(Self::JsonParse),
             (BuiltinModule::StdJson, "stringify") => Some(Self::JsonStringify),
