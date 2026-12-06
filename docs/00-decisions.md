@@ -199,6 +199,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D199 | IMPLEMENTED | ADR 0163 adds typed application methods and bounded HTTP request bodies, form and URL helpers, final response metadata and explicit cookie snapshots. Client adapter ABI 6 uses a shared lazy request path, keeps HTTPS and affine session ownership, and caps the generated Cookie header at 8 KiB within the existing aggregate header budget. |
 | D200 | IMPLEMENTED | ADR 0164 shares one immutable public suffix list across cookie stores. Response updates stage only active cookies and commit within the existing limits. Suffix scoping and snapshot validation use the same vendored rules. The HTTP API and ABI are unchanged. |
 | D201 | IMPLEMENTED | ADR 0165 packs the vendored HTTP cookie suffix rules at build time and uses a read-only lookup at runtime. Exact, wildcard, exception, private and IDNA rules retain parity with the pinned list. Cookie scoping, snapshot validation and the HTTP API are unchanged. |
+| D202 | IMPLEMENTED | ADR 0166 measures the bounded HTML snapshot and writes it directly to the final managed allocation using the existing format. HTML limits, inert parsing, validation and GC ownership are unchanged. |
 
 D064 implementation note: the first slice now also rejects live `using`
 resources across `await`, rejects resource-bearing async payloads, validates
