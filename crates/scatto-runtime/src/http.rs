@@ -2823,8 +2823,8 @@ mod tests {
     #[test]
     fn response_status_reads_without_consuming_the_response() {
         let _guard = test_lock();
-        let response =
-            allocate_response(418, Vec::new(), b"hello".to_vec()).expect("response handle");
+        let response = allocate_response(418, ResponseMetadata::default(), b"hello".to_vec())
+            .expect("response handle");
         assert_eq!(scatto_rt_http_response_status(response), 418);
 
         let task = scatto_rt_http_body_task(response, 5, abi::HTTP_BODY_MODE_BYTES, 0);
@@ -2857,7 +2857,8 @@ mod tests {
             "body consumption should remain the operation that consumes the handle"
         );
 
-        let close_only = allocate_response(204, Vec::new(), Vec::new()).expect("response handle");
+        let close_only = allocate_response(204, ResponseMetadata::default(), Vec::new())
+            .expect("response handle");
         assert_eq!(scatto_rt_http_response_status(close_only), 204);
         assert_eq!(
             scatto_rt_http_close(close_only),
