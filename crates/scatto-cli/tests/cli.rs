@@ -3475,7 +3475,8 @@ fn doctor_json_reports_stable_checks_without_mutating_the_cache() {
     let cache = project.root.join("home/cache");
     std::fs::create_dir_all(&cache).unwrap();
 
-    let doctor = project.command(&["doctor", "--json"]);
+    let archive = doctor_archive_fixture(&project);
+    let doctor = project.command_with_runtime(&["doctor", "--json"], &archive);
 
     assert_eq!(
         doctor.status.code(),
@@ -3512,7 +3513,7 @@ fn doctor_json_reports_stable_checks_without_mutating_the_cache() {
         0,
         "doctor must not create cache entries"
     );
-    let repeated = project.command(&["doctor", "--json"]);
+    let repeated = project.command_with_runtime(&["doctor", "--json"], &archive);
     assert_eq!(repeated.status.code(), Some(0));
     assert_eq!(doctor.stdout, repeated.stdout);
 }
@@ -3593,7 +3594,8 @@ fn doctor_verbose_human_output_includes_evidence() {
     project.source(HELLO);
     std::fs::create_dir_all(project.root.join("home/cache")).unwrap();
 
-    let doctor = project.command(&["doctor", "--verbose"]);
+    let archive = doctor_archive_fixture(&project);
+    let doctor = project.command_with_runtime(&["doctor", "--verbose"], &archive);
 
     assert_eq!(
         doctor.status.code(),
@@ -3615,7 +3617,8 @@ fn doctor_outside_a_project_reports_manifest_not_run() {
     std::fs::remove_file(project.root.join("scatto.toml")).unwrap();
     std::fs::create_dir_all(project.root.join("home/cache")).unwrap();
 
-    let doctor = project.command(&["doctor", "--json"]);
+    let archive = doctor_archive_fixture(&project);
+    let doctor = project.command_with_runtime(&["doctor", "--json"], &archive);
 
     assert_eq!(doctor.status.code(), Some(0));
     let report: Value = serde_json::from_slice(&doctor.stdout).unwrap();
@@ -3627,6 +3630,46 @@ fn doctor_outside_a_project_reports_manifest_not_run() {
         .find(|check| check["id"] == "project.manifest")
         .unwrap();
     assert_eq!(manifest["status"], "not_run");
+}
+
+fn doctor_archive_fixture(project: &TempProject) -> PathBuf {
+    // The readability and hash checks don't link the archive. Keep the
+    // fixture size independent of dependencies and build debug settings.
+    let archive = project.root.join("libfixture.a");
+    fs::write(&archive, b"!<arch>\n").expect("empty static archive fixture");
+    archive
+}
+
+#[test]
+fn doctor_warns_and_skips_hashing_an_oversized_runtime_archive() {
+    let project = TempProject::new("doctor-large-runtime");
+    project.source(HELLO);
+    fs::create_dir_all(project.root.join("home/cache")).unwrap();
+    let archive = doctor_archive_fixture(&project);
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&archive)
+        .unwrap()
+        .set_len(64 * 1024 * 1024 + 1)
+        .unwrap();
+
+    let doctor = project.command_with_runtime(&["doctor", "--json"], &archive);
+    assert_eq!(doctor.status.code(), Some(0));
+    let report: Value = serde_json::from_slice(&doctor.stdout).unwrap();
+    assert_eq!(report["overall"], "warning");
+    let runtime = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["id"] == "toolchain.runtime")
+        .unwrap();
+    assert_eq!(runtime["status"], "warning");
+    assert!(
+        runtime["evidence"]
+            .as_str()
+            .unwrap()
+            .contains("hash skipped above")
+    );
 }
 
 #[test]

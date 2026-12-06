@@ -1,6 +1,6 @@
 use std::env;
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use scatto_build::{MANIFEST_FILE_NAME, Project, default_cache_root};
@@ -267,20 +267,16 @@ fn runtime_check(cwd: Option<&Path>) -> Check {
         .manual();
     }
     if metadata.len() > RUNTIME_HASH_LIMIT {
-        return Check::new(
-            "toolchain.runtime",
-            Status::Warning,
-            "Runtime archive is readable but exceeds the doctor hash limit",
-        )
-        .evidence(format!(
-            "{} ({} bytes; hash skipped above {} bytes)",
-            display_path(&path, cwd),
-            metadata.len(),
-            RUNTIME_HASH_LIMIT
-        ));
+        return runtime_hash_limit_warning(&path, cwd, metadata.len());
     }
-    let bytes = match fs::read(&path) {
-        Ok(bytes) => bytes,
+    let hash_and_size = fs::File::open(&path).and_then(|file| {
+        let mut capped = file.take(RUNTIME_HASH_LIMIT + 1);
+        let mut hasher = blake3::Hasher::new();
+        hasher.update_reader(&mut capped)?;
+        Ok((hasher.finalize(), RUNTIME_HASH_LIMIT + 1 - capped.limit()))
+    });
+    let (hash, size) = match hash_and_size {
+        Ok(result) => result,
         Err(error) => {
             return Check::new(
                 "toolchain.runtime",
@@ -292,7 +288,9 @@ fn runtime_check(cwd: Option<&Path>) -> Check {
             .manual();
         }
     };
-    let hash = blake3::hash(&bytes);
+    if size > RUNTIME_HASH_LIMIT {
+        return runtime_hash_limit_warning(&path, cwd, size);
+    }
     Check::new(
         "toolchain.runtime",
         Status::Ok,
@@ -301,8 +299,20 @@ fn runtime_check(cwd: Option<&Path>) -> Check {
     .evidence(format!(
         "{} ({} bytes, BLAKE3 {})",
         display_path(&path, cwd),
-        bytes.len(),
+        size,
         hash.to_hex()
+    ))
+}
+
+fn runtime_hash_limit_warning(path: &Path, cwd: Option<&Path>, size: u64) -> Check {
+    Check::new(
+        "toolchain.runtime",
+        Status::Warning,
+        "Runtime archive is readable but exceeds the doctor hash limit",
+    )
+    .evidence(format!(
+        "{} ({size} bytes or more; hash skipped above {RUNTIME_HASH_LIMIT} bytes)",
+        display_path(path, cwd),
     ))
 }
 
