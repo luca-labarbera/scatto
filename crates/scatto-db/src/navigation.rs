@@ -652,6 +652,13 @@ fn constructor_markdown(analysis: &Analysis, constructor: Constructor) -> String
         Constructor::JsonError(variant) => {
             format!("```scatto\nJsonError.{variant:?}(path)\n```")
         }
+        Constructor::HtmlError(variant) => {
+            if matches!(variant, scatto_hir::HtmlErrorVariant::InvalidSelector) {
+                format!("```scatto\nHtmlError.{variant:?}(offset)\n```")
+            } else {
+                format!("```scatto\nHtmlError.{variant:?}\n```")
+            }
+        }
         Constructor::HttpError(variant) => {
             format!("```scatto\nHttpError.{}\n```", variant.name())
         }

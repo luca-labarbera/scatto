@@ -4,6 +4,7 @@
 
 mod parse;
 mod selector;
+pub mod snapshot;
 
 use std::fmt;
 
@@ -22,6 +23,8 @@ pub enum HtmlError {
     InvalidSelector { offset: usize },
     MatchLimit,
     TextLimit,
+    SnapshotLimit,
+    InvalidNode,
 }
 
 impl fmt::Display for HtmlError {
@@ -38,6 +41,8 @@ impl fmt::Display for HtmlError {
             }
             Self::MatchLimit => out.write_str("HTML selector exceeds the match limit"),
             Self::TextLimit => out.write_str("HTML element text exceeds the byte limit"),
+            Self::SnapshotLimit => out.write_str("HTML snapshot exceeds the byte limit"),
+            Self::InvalidNode => out.write_str("HTML snapshot node is invalid"),
         }
     }
 }
@@ -68,7 +73,12 @@ impl Document {
                     }
                     let element = ElementRef::wrap(node).filter(|_| template_depth == 0);
                     let parent = frames.last().copied().unwrap_or_default();
-                    let frame = selector.frame(element, parent);
+                    let frame = selector.frame(
+                        element
+                            .as_ref()
+                            .map(|element| element as &dyn selector::MatchElement),
+                        parent,
+                    );
                     if let Some(element) = element
                         && selector.matched(frame)
                     {

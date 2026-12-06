@@ -1,0 +1,45 @@
+import std.array
+import std.html
+import std.io
+
+fn links() -> Result<Array<HtmlNode>, HtmlError> {
+    let page = html.parse("<ul><li><a HREF='/one'>Roma &amp; Milano</a><li><a href=''>Torino</a></ul>")?
+    return html.select(page, "ul > li a[HREF]")
+}
+
+async fn ready() -> Unit {
+    return
+}
+
+async fn report() -> Result<Unit, HtmlError> effects [Console, Task] {
+    let nodes = links()?
+    let task = ready()
+    let _ = await task
+    io.print_int(array.len(nodes))
+    for node in nodes {
+        io.print(html.text(node)?)
+        let _ = match html.attribute(node, "HREF") {
+            Some(path) => io.print(path),
+            None => io.print("missing href"),
+        }
+        let _ = match html.attribute(node, "title") {
+            Some(_) => io.print("unexpected title"),
+            None => io.print("no title"),
+        }
+    }
+    let document = html.parse("<p>more</p>")?
+    let _ = match html.select(document, "p:hover") {
+        Err(HtmlError.InvalidSelector(offset)) => io.print_int(offset),
+        _ => io.print("unexpected selector result"),
+    }
+    return Ok(())
+}
+
+async fn main() -> Unit effects [Console, Task] {
+    let task = report()
+    let result = await task
+    let _ = match result {
+        Ok(_) => io.print("html-ok"),
+        Err(_) => io.print("html-error"),
+    }
+}

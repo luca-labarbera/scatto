@@ -977,3 +977,20 @@ zero-initialized array while it copies the decoded names.
 operands and writes the existing 16-byte String result layout. The error
 payload uses tags 0 (UnknownEncoding), 1 (InvalidSequence) and 2 (Limit).
 The caller roots both operands across the String allocation. No adapter changes.
+
+## Managed HTML (ABI 0.43.0, D183)
+
+The compiler roots managed input operands and emits these calls:
+
+| Runtime entry | Arguments |
+|---|---|
+| `scatto_rt_html_parse` | String pointer, Result storage |
+| `scatto_rt_html_select` | HtmlDocument pointer, String pointer, static `Array<HtmlNode>` descriptor, Result storage |
+| `scatto_rt_html_text` | HtmlNode pointer, Result storage |
+| `scatto_rt_html_attribute` | HtmlNode pointer, String pointer, Option storage |
+
+Result storage is 24 bytes. An `Ok` stores a managed pointer at offset 8.
+An `Err` stores the HtmlError tag at offset 8 and the byte offset at 16 for
+`InvalidSelector` (tag 4). Attribute Option storage is 16 bytes with the
+`Some` String pointer at offset 8. The runtime keeps the result array rooted
+while materializing nodes, and the collector traces each node's document.

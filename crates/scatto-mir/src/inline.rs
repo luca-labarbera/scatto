@@ -730,6 +730,10 @@ fn infer_value_types(
             }
             Inst::HttpStreamClose { .. } | Inst::HttpSessionClose { .. } => Some(Type::Unit),
             Inst::SqliteCall { result_type, .. } => Some(*result_type),
+            Inst::HtmlParse { .. } => Some(Type::HtmlDocumentResult),
+            Inst::HtmlSelect { .. } => Some(Type::HtmlNodeArrayResult),
+            Inst::HtmlText { .. } => Some(Type::HtmlStringResult),
+            Inst::HtmlAttribute { .. } => Some(Type::OptionString),
             _ => None,
         };
         if let (Some(result), Some(ty)) = (inst_result(instruction), inferred) {
@@ -842,6 +846,10 @@ fn inst_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::JsonAsBool { result, .. }
         | Inst::JsonAsFloat { result, .. }
         | Inst::JsonIsNull { result, .. }
+        | Inst::HtmlParse { result, .. }
+        | Inst::HtmlSelect { result, .. }
+        | Inst::HtmlText { result, .. }
+        | Inst::HtmlAttribute { result, .. }
         | Inst::TestAssertEqInt { result, .. }
         | Inst::TestAssertBool { result, .. } => *result,
         Inst::StoreLocal { .. } => return None,
@@ -982,6 +990,12 @@ fn inst_uses(instruction: &Inst) -> Vec<ValueId> {
         Inst::EnvGet { name, .. } => vec![*name],
         Inst::RandomSecureBytes { length, .. } => vec![*length],
         Inst::JsonParse { input, .. } => vec![*input],
+        Inst::HtmlParse { input, .. } => vec![*input],
+        Inst::HtmlSelect {
+            document, selector, ..
+        } => vec![*document, *selector],
+        Inst::HtmlText { node, .. } => vec![*node],
+        Inst::HtmlAttribute { node, name, .. } => vec![*node, *name],
         Inst::JsonStringify { value, .. } => vec![*value],
         Inst::JsonField { value, name, .. } => vec![*value, *name],
         Inst::JsonHasField { value, name, .. } => vec![*value, *name],
@@ -1221,6 +1235,18 @@ fn remap_instruction(mut instruction: Inst, remap: &BTreeMap<ValueId, ValueId>) 
         Inst::EnvGet { name, .. } => apply(name),
         Inst::RandomSecureBytes { length, .. } => apply(length),
         Inst::JsonParse { input, .. } => apply(input),
+        Inst::HtmlParse { input, .. } => apply(input),
+        Inst::HtmlSelect {
+            document, selector, ..
+        } => {
+            apply(document);
+            apply(selector);
+        }
+        Inst::HtmlText { node, .. } => apply(node),
+        Inst::HtmlAttribute { node, name, .. } => {
+            apply(node);
+            apply(name);
+        }
         Inst::JsonStringify { value, .. } => apply(value),
         Inst::JsonField { value, name, .. } => {
             apply(value);

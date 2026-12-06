@@ -340,6 +340,10 @@ pub(crate) fn instruction_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::JsonAsBool { result, .. }
         | Inst::JsonAsFloat { result, .. }
         | Inst::JsonIsNull { result, .. }
+        | Inst::HtmlParse { result, .. }
+        | Inst::HtmlSelect { result, .. }
+        | Inst::HtmlText { result, .. }
+        | Inst::HtmlAttribute { result, .. }
         | Inst::TestAssertEqInt { result, .. }
         | Inst::TestAssertBool { result, .. } => Some(*result),
         Inst::StoreLocal { .. } => None,
@@ -474,6 +478,12 @@ pub(crate) fn instruction_uses(instruction: &Inst) -> Vec<ValueId> {
         Inst::PathJoin { base, child, .. } => vec![*base, *child],
         Inst::RandomSecureBytes { length, .. } => vec![*length],
         Inst::JsonParse { input, .. } => vec![*input],
+        Inst::HtmlParse { input, .. } => vec![*input],
+        Inst::HtmlSelect {
+            document, selector, ..
+        } => vec![*document, *selector],
+        Inst::HtmlText { node, .. } => vec![*node],
+        Inst::HtmlAttribute { node, name, .. } => vec![*node, *name],
         Inst::JsonStringify { value, .. } => vec![*value],
         Inst::JsonField { value, name, .. } => vec![*value, *name],
         Inst::JsonHasField { value, name, .. } => vec![*value, *name],

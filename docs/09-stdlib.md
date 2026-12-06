@@ -330,6 +330,20 @@ owner-approved contract and must not be inferred from this dynamic slice. No
 `Any`, raw native-memory exposure or logging of the complete input document is
 introduced.
 
+## HTML
+
+`std.html` accepts decoded Unicode text. `parse` returns an immutable
+`HtmlDocument` and `select` returns an `Array<HtmlNode>` in document order.
+The selector subset includes tag names, `*`, IDs, classes, attribute
+presence and equality, and child and descendant combinators. Invalid and
+unsupported syntax returns `HtmlError.InvalidSelector` with its byte offset.
+
+`text` concatenates descendant text in document order and
+`attribute` returns `Some(value)` for a present attribute, including the
+empty string, or `None` if it is absent. Nodes keep their document alive.
+Parsing and selection are pure, and keep the input, DOM and output limits
+specified in ADR 0144 and ADR 0145.
+
 ## Networking design
 
 Standard HTTP uses mature Rust stack candidates (hyper/reqwest/rustls, select after prototype), default verified TLS, bounded body/decompression, deadline, redirect policy, cancellation, connection pooling with per-host limits; no implicit retries on non-idempotent operations, no disabling verification in normal API. HTTP/1.1 + HTTP/2 initially only once tests pass; HTTP/3 optional package. Server request body streaming, graceful shutdown, header/body/time limits, typed status/headers; no web framework baked into compiler. Advanced transport settings live in optional `net` package. Native adapters return typed error, never expose Rust ABI. Use local TLS fixtures in tests, no live websites necessary. Cryptography only audited libraries; library licenses and CVEs reviewed. Database adapters parameterize queries, explicit transaction, roll back on unfinished using; migrations separate tool, no automatic destructive operations.

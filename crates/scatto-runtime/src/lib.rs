@@ -15,6 +15,7 @@ use std::str;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
+mod html;
 mod http;
 mod http_server;
 mod scheduler;
@@ -731,6 +732,8 @@ const OBJECT_KIND_BYTES: u16 = 2;
 const OBJECT_KIND_ARRAY: u16 = 3;
 const OBJECT_KIND_MAP: u16 = 4;
 const OBJECT_KIND_JSON: u16 = 5;
+const OBJECT_KIND_HTML_DOCUMENT: u16 = 6;
+const OBJECT_KIND_HTML_NODE: u16 = 7;
 
 const ROOT_KIND_SCALAR: u16 = 4;
 const ROOT_KIND_ARRAY: u16 = 5;
@@ -1337,6 +1340,8 @@ fn validate_object_descriptor(descriptor: usize) -> &'static ObjectDescriptor {
             | OBJECT_KIND_ARRAY
             | OBJECT_KIND_MAP
             | OBJECT_KIND_JSON
+            | OBJECT_KIND_HTML_DOCUMENT
+            | OBJECT_KIND_HTML_NODE
     ) {
         runtime_failure("scatto runtime: invalid object kind\n");
     }
@@ -1880,7 +1885,17 @@ fn scan_object(header_address: usize, objects: &HashMap<usize, usize>, worklist:
             scan_array_object(payload, payload_size, descriptor, objects, worklist)
         }
         OBJECT_KIND_MAP => scan_map_object(payload, payload_size, descriptor, objects, worklist),
-        OBJECT_KIND_JSON => {}
+        OBJECT_KIND_JSON | OBJECT_KIND_HTML_DOCUMENT => {}
+        OBJECT_KIND_HTML_NODE => {
+            if payload_size != html::HTML_NODE_SIZE {
+                runtime_failure("scatto runtime: invalid HTML node handle size\n");
+            }
+            // SAFETY: the marked allocation has the fixed HTML node layout.
+            // The allocator initializes the document word and the runtime sets
+            // it before publishing the node, without an intervening safepoint.
+            let document = unsafe { ptr::read_unaligned(payload as *const usize) };
+            mark_pointer(document, objects, worklist);
+        }
         _ => runtime_failure("scatto runtime: unknown object kind during collection\n"),
     }
 }

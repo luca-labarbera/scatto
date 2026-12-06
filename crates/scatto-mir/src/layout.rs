@@ -349,6 +349,16 @@ impl Layouts {
             TypeKind::EnvError => Some(vec![Vec::new(); 1]),
             TypeKind::RandomError => Some(vec![Vec::new(); 2]),
             TypeKind::JsonError => Some(vec![vec![Type::String]; 6]),
+            TypeKind::HtmlError => Some(vec![
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                vec![Type::Int],
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+            ]),
             TypeKind::PathError => Some(vec![Vec::new(); 2]),
             TypeKind::TaskError => Some(vec![Vec::new(); 4]),
             TypeKind::Nominal {
@@ -434,9 +444,12 @@ impl Layouts {
                 let size = usize::from(bits) / 8;
                 Layout::new(size, size)
             }
-            TypeKind::String | TypeKind::Bytes | TypeKind::Array(_) | TypeKind::Map(_, _) => {
-                Layout::new(8, 8)
-            }
+            TypeKind::String
+            | TypeKind::Bytes
+            | TypeKind::HtmlDocument
+            | TypeKind::HtmlNode
+            | TypeKind::Array(_)
+            | TypeKind::Map(_, _) => Layout::new(8, 8),
             TypeKind::Task(_) => Layout::new(8, 8),
             TypeKind::JsonValue => Layout::new(16, 8),
             TypeKind::NumericError => tagged_layout(Layout::new(0, 1))?,
@@ -446,6 +459,7 @@ impl Layouts {
             TypeKind::EnvError => tagged_layout(Layout::new(0, 1))?,
             TypeKind::RandomError => tagged_layout(Layout::new(0, 1))?,
             TypeKind::JsonError => tagged_layout(Layout::new(8, 8))?,
+            TypeKind::HtmlError => tagged_layout(Layout::new(8, 8))?,
             TypeKind::PathError => tagged_layout(Layout::new(0, 1))?,
             TypeKind::TaskError => tagged_layout(Layout::new(0, 1))?,
             TypeKind::Opaque(_) => Layout::new(8, 8),

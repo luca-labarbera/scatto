@@ -37,6 +37,26 @@ pub(crate) struct Frame {
     ancestors: u8,
 }
 
+pub(crate) trait MatchElement {
+    fn name(&self) -> &str;
+    fn attribute(&self, name: &str) -> Option<&str>;
+    fn is_html(&self) -> bool;
+}
+
+impl MatchElement for ElementRef<'_> {
+    fn name(&self) -> &str {
+        self.value().name()
+    }
+
+    fn attribute(&self, name: &str) -> Option<&str> {
+        attribute(*self, name)
+    }
+
+    fn is_html(&self) -> bool {
+        self.value().name.ns == ns!(html)
+    }
+}
+
 impl<'s> Selector<'s> {
     pub(crate) fn parse(source: &'s str) -> Result<Self, HtmlError> {
         if source.len() > MAX_SELECTOR_BYTES {
@@ -68,10 +88,10 @@ impl<'s> Selector<'s> {
         }
     }
 
-    pub(crate) fn frame(&self, element: Option<ElementRef<'_>>, parent: Frame) -> Frame {
+    pub(crate) fn frame(&self, element: Option<&dyn MatchElement>, parent: Frame) -> Frame {
         let ancestors = parent.here | parent.ancestors;
         let mut frame = Frame { here: 0, ancestors };
-        let Some(element) = element.filter(|element| element.value().name.ns == ns!(html)) else {
+        let Some(element) = element.filter(|element| element.is_html()) else {
             return frame;
         };
 
@@ -97,16 +117,16 @@ impl<'s> Selector<'s> {
 }
 
 impl Term<'_> {
-    fn matches(&self, element: ElementRef<'_>) -> bool {
+    fn matches(&self, element: &dyn MatchElement) -> bool {
         match self {
             Self::Any => true,
-            Self::Tag(name) => element.value().name().eq_ignore_ascii_case(name),
-            Self::Id(name) => element.value().id() == Some(*name),
-            Self::Class(name) => element.attr("class").is_some_and(|classes| {
+            Self::Tag(name) => element.name().eq_ignore_ascii_case(name),
+            Self::Id(name) => element.attribute("id") == Some(*name),
+            Self::Class(name) => element.attribute("class").is_some_and(|classes| {
                 classes.split_ascii_whitespace().any(|class| class == *name)
             }),
             Self::Attribute(name, expected) => element
-                .attr(name)
+                .attribute(name)
                 .is_some_and(|value| expected.is_none_or(|v| v == value)),
         }
     }

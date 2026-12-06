@@ -210,6 +210,7 @@ pub enum Constructor {
     EnvError(EnvErrorVariant),
     RandomError(RandomErrorVariant),
     JsonError(JsonErrorVariant),
+    HtmlError(HtmlErrorVariant),
     HttpError(HttpErrorVariant),
     PathError(PathErrorVariant),
     TaskError(TaskErrorVariant),
@@ -496,6 +497,58 @@ pub enum JsonErrorVariant {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum HtmlErrorVariant {
+    InputLimit,
+    NodeLimit,
+    DepthLimit,
+    SelectorLimit,
+    InvalidSelector,
+    MatchLimit,
+    TextLimit,
+    SnapshotLimit,
+}
+
+impl HtmlErrorVariant {
+    pub const ALL: [Self; 8] = [
+        Self::InputLimit,
+        Self::NodeLimit,
+        Self::DepthLimit,
+        Self::SelectorLimit,
+        Self::InvalidSelector,
+        Self::MatchLimit,
+        Self::TextLimit,
+        Self::SnapshotLimit,
+    ];
+
+    pub const fn index(self) -> u32 {
+        match self {
+            Self::InputLimit => 0,
+            Self::NodeLimit => 1,
+            Self::DepthLimit => 2,
+            Self::SelectorLimit => 3,
+            Self::InvalidSelector => 4,
+            Self::MatchLimit => 5,
+            Self::TextLimit => 6,
+            Self::SnapshotLimit => 7,
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "InputLimit" => Some(Self::InputLimit),
+            "NodeLimit" => Some(Self::NodeLimit),
+            "DepthLimit" => Some(Self::DepthLimit),
+            "SelectorLimit" => Some(Self::SelectorLimit),
+            "InvalidSelector" => Some(Self::InvalidSelector),
+            "MatchLimit" => Some(Self::MatchLimit),
+            "TextLimit" => Some(Self::TextLimit),
+            "SnapshotLimit" => Some(Self::SnapshotLimit),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum HttpErrorVariant {
     InvalidUrl,
     Denied,
@@ -770,6 +823,7 @@ pub enum BuiltinModule {
     StdTime,
     StdRandom,
     StdJson,
+    StdHtml,
     StdTask,
     StdTest,
     StdHttp,
@@ -792,6 +846,7 @@ impl BuiltinModule {
             Self::StdTime => "std.time",
             Self::StdRandom => "std.random",
             Self::StdJson => "std.json",
+            Self::StdHtml => "std.html",
             Self::StdTask => "std.task",
             Self::StdTest => "std.test",
             Self::StdHttp => "std.http",
@@ -814,6 +869,7 @@ impl BuiltinModule {
             "std.time" => Some(Self::StdTime),
             "std.random" => Some(Self::StdRandom),
             "std.json" => Some(Self::StdJson),
+            "std.html" => Some(Self::StdHtml),
             "std.task" => Some(Self::StdTask),
             "std.test" => Some(Self::StdTest),
             "std.http" => Some(Self::StdHttp),
@@ -856,6 +912,10 @@ pub enum BuiltinFunction {
     JsonAsBool,
     JsonAsFloat,
     JsonIsNull,
+    HtmlParse,
+    HtmlSelect,
+    HtmlText,
+    HtmlAttribute,
     TextCharCount,
     TextFromUtf8,
     TextDecode,
@@ -1000,6 +1060,10 @@ impl BuiltinFunction {
         Self::JsonAsBool,
         Self::JsonAsFloat,
         Self::JsonIsNull,
+        Self::HtmlParse,
+        Self::HtmlSelect,
+        Self::HtmlText,
+        Self::HtmlAttribute,
         Self::TextCharCount,
         Self::TextFromUtf8,
         Self::TextDecode,
@@ -1140,6 +1204,10 @@ impl BuiltinFunction {
             Self::JsonAsBool => "as_bool",
             Self::JsonAsFloat => "as_float",
             Self::JsonIsNull => "is_null",
+            Self::HtmlParse => "parse",
+            Self::HtmlSelect => "select",
+            Self::HtmlText => "text",
+            Self::HtmlAttribute => "attribute",
             Self::TextCharCount => "char_count",
             Self::TextFromUtf8 => "from_utf8",
             Self::TextDecode => "decode",
@@ -1276,6 +1344,9 @@ impl BuiltinFunction {
             | Self::JsonAsString
             | Self::JsonAsInt => BuiltinModule::StdJson,
             Self::JsonAsBool | Self::JsonAsFloat | Self::JsonIsNull => BuiltinModule::StdJson,
+            Self::HtmlParse | Self::HtmlSelect | Self::HtmlText | Self::HtmlAttribute => {
+                BuiltinModule::StdHtml
+            }
             Self::TextCharCount
             | Self::TextFromUtf8
             | Self::TextDecode
@@ -1423,6 +1494,10 @@ impl BuiltinFunction {
             Self::TimeMonotonicMs | Self::TimeUnixMs => &[],
             Self::RandomSecureBytes => &[Type::Int],
             Self::JsonParse => &[Type::String],
+            Self::HtmlParse => &[Type::String],
+            Self::HtmlSelect => &[Type::HtmlDocument, Type::String],
+            Self::HtmlText => &[Type::HtmlNode],
+            Self::HtmlAttribute => &[Type::HtmlNode, Type::String],
             Self::JsonStringify
             | Self::JsonAsString
             | Self::JsonAsInt
@@ -1565,6 +1640,10 @@ impl BuiltinFunction {
             Self::TimeMonotonicMs | Self::TimeUnixMs => Type::Int,
             Self::RandomSecureBytes => Type::BytesRandomResult,
             Self::JsonParse | Self::JsonField | Self::JsonArrayGet => Type::JsonValueResult,
+            Self::HtmlParse => Type::HtmlDocumentResult,
+            Self::HtmlSelect => Type::HtmlNodeArrayResult,
+            Self::HtmlText => Type::HtmlStringResult,
+            Self::HtmlAttribute => Type::OptionString,
             Self::JsonHasField => Type::BoolJsonResult,
             Self::JsonObjectKeys => Type::StringArrayJsonResult,
             Self::JsonStringify | Self::JsonAsString => Type::StringJsonResult,
@@ -1730,7 +1809,11 @@ impl BuiltinFunction {
             | Self::JsonAsInt
             | Self::JsonAsBool
             | Self::JsonAsFloat
-            | Self::JsonIsNull => &[],
+            | Self::JsonIsNull
+            | Self::HtmlParse
+            | Self::HtmlSelect
+            | Self::HtmlText
+            | Self::HtmlAttribute => &[],
             Self::FsOpen | Self::FsRead | Self::FsReadChunk | Self::FsCloseRead => {
                 &[Effect::FileRead]
             }
@@ -1889,6 +1972,10 @@ impl BuiltinFunction {
             (BuiltinModule::StdJson, "as_bool") => Some(Self::JsonAsBool),
             (BuiltinModule::StdJson, "as_float") => Some(Self::JsonAsFloat),
             (BuiltinModule::StdJson, "is_null") => Some(Self::JsonIsNull),
+            (BuiltinModule::StdHtml, "parse") => Some(Self::HtmlParse),
+            (BuiltinModule::StdHtml, "select") => Some(Self::HtmlSelect),
+            (BuiltinModule::StdHtml, "text") => Some(Self::HtmlText),
+            (BuiltinModule::StdHtml, "attribute") => Some(Self::HtmlAttribute),
             (BuiltinModule::StdText, "char_count") => Some(Self::TextCharCount),
             (BuiltinModule::StdText, "from_utf8") => Some(Self::TextFromUtf8),
             (BuiltinModule::StdText, "decode") => Some(Self::TextDecode),

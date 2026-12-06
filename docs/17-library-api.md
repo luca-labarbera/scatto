@@ -435,7 +435,7 @@ verified source example; runtime and adapter ABI remain unchanged.
 
 | Package | First supported operation | Required result/ownership |
 |---|---|---|
-| html | parse(String) -> Result<Document, HtmlError>; select(Document, String) -> Result<Array<Node>, HtmlError> | Document/Node immutable snapshots or safe handle ADR, malformed selectors errors, bounded tree |
+| html | `parse(String) -> Result<HtmlDocument, HtmlError>`, `select(HtmlDocument, String) -> Result<Array<HtmlNode>, HtmlError>`, `text(HtmlNode) -> Result<String, HtmlError>`, `attribute(HtmlNode, String) -> Option<String>` | Pure bounded parsing and extraction under ADR 0144 and ADR 0145. Nodes retain the immutable document. Invalid selectors report their byte offset. |
 | sqlite | See the implemented source slice and D162 prepared-statement API above; D163 adds transactions and D165 defines cached schema reprepare; declarative schema binding and migrations remain staged | Connection, Statement and Transaction affine, bound parameters, Database + FileRead/FileWrite, no SQL interpolation |
 | config | parse_toml(String) -> Result<ConfigValue, ConfigError> | explicit typed extraction, no automatic environment merge; path-aware errors |
 | cli | parse(Array<String>, CommandSpec) -> Result<ParsedArgs, CliError> | no implicit exit, caller handles help/errors |

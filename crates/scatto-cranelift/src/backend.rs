@@ -307,6 +307,10 @@ struct RuntimeIds {
     json_as_bool: FuncId,
     json_as_float: FuncId,
     json_is_null: FuncId,
+    html_parse: FuncId,
+    html_select: FuncId,
+    html_text: FuncId,
+    html_attribute: FuncId,
     time_monotonic_ms: FuncId,
     time_unix_ms: FuncId,
     task_new: FuncId,
@@ -409,6 +413,10 @@ struct RuntimeRefs {
     json_as_bool: FuncRef,
     json_as_float: FuncRef,
     json_is_null: FuncRef,
+    html_parse: FuncRef,
+    html_select: FuncRef,
+    html_text: FuncRef,
+    html_attribute: FuncRef,
     time_monotonic_ms: FuncRef,
     time_unix_ms: FuncRef,
     task_new: FuncRef,
@@ -835,6 +843,10 @@ fn define_async_poll(
             json_as_bool: module.declare_func_in_func(runtime_ids.json_as_bool, builder.func),
             json_as_float: module.declare_func_in_func(runtime_ids.json_as_float, builder.func),
             json_is_null: module.declare_func_in_func(runtime_ids.json_is_null, builder.func),
+            html_parse: module.declare_func_in_func(runtime_ids.html_parse, builder.func),
+            html_select: module.declare_func_in_func(runtime_ids.html_select, builder.func),
+            html_text: module.declare_func_in_func(runtime_ids.html_text, builder.func),
+            html_attribute: module.declare_func_in_func(runtime_ids.html_attribute, builder.func),
             time_monotonic_ms: module
                 .declare_func_in_func(runtime_ids.time_monotonic_ms, builder.func),
             time_unix_ms: module.declare_func_in_func(runtime_ids.time_unix_ms, builder.func),
@@ -1357,6 +1369,8 @@ fn collect_container_types(
         | TypeKind::NumericError
         | TypeKind::String
         | TypeKind::Bytes
+        | TypeKind::HtmlDocument
+        | TypeKind::HtmlNode
         | TypeKind::TextError
         | TypeKind::CharsetError
         | TypeKind::IndexError
@@ -1365,6 +1379,7 @@ fn collect_container_types(
         | TypeKind::RandomError
         | TypeKind::JsonValue
         | TypeKind::JsonError
+        | TypeKind::HtmlError
         | TypeKind::PathError
         | TypeKind::TaskError
         | TypeKind::Task(_)
@@ -2077,6 +2092,10 @@ fn instruction_result_type(
         Inst::JsonAsBool { result, .. } => (*result, Type::BoolJsonResult),
         Inst::JsonAsFloat { result, .. } => (*result, Type::FloatJsonResult),
         Inst::JsonIsNull { result, .. } => (*result, Type::Bool),
+        Inst::HtmlParse { result, .. } => (*result, Type::HtmlDocumentResult),
+        Inst::HtmlSelect { result, .. } => (*result, Type::HtmlNodeArrayResult),
+        Inst::HtmlText { result, .. } => (*result, Type::HtmlStringResult),
+        Inst::HtmlAttribute { result, .. } => (*result, Type::OptionString),
         Inst::TimeMonotonicMs { result } | Inst::TimeUnixMs { result } => (*result, Type::Int),
         Inst::HttpDefaults { result }
         | Inst::HttpOptions { result, .. }
@@ -2179,6 +2198,8 @@ fn contains_managed(program: &Program, layouts: &Layouts, ty: Type) -> Result<bo
     match program.types.kind(ty) {
         TypeKind::String
         | TypeKind::Bytes
+        | TypeKind::HtmlDocument
+        | TypeKind::HtmlNode
         | TypeKind::Array(_)
         | TypeKind::Map(_, _)
         | TypeKind::JsonValue
@@ -2234,6 +2255,7 @@ fn contains_managed(program: &Program, layouts: &Layouts, ty: Type) -> Result<bo
         | TypeKind::TextError
         | TypeKind::CharsetError
         | TypeKind::IndexError
+        | TypeKind::HtmlError
         | TypeKind::FsError
         | TypeKind::EnvError
         | TypeKind::RandomError
@@ -2281,6 +2303,8 @@ fn root_descriptor_node(
         ),
         TypeKind::String
         | TypeKind::Bytes
+        | TypeKind::HtmlDocument
+        | TypeKind::HtmlNode
         | TypeKind::Array(_)
         | TypeKind::Map(_, _)
         | TypeKind::Opaque(
@@ -2389,6 +2413,7 @@ fn root_descriptor_node(
         | TypeKind::EnvError
         | TypeKind::RandomError
         | TypeKind::PathError
+        | TypeKind::HtmlError
         | TypeKind::TaskError
         | TypeKind::Opaque(
             OpaqueKind::HttpError
@@ -2489,6 +2514,8 @@ fn layout_descriptor_node(
         ),
         TypeKind::String
         | TypeKind::Bytes
+        | TypeKind::HtmlDocument
+        | TypeKind::HtmlNode
         | TypeKind::Array(_)
         | TypeKind::Map(_, _)
         | TypeKind::Opaque(
@@ -2601,6 +2628,7 @@ fn layout_descriptor_node(
         | TypeKind::FsError
         | TypeKind::EnvError
         | TypeKind::RandomError
+        | TypeKind::HtmlError
         | TypeKind::PathError
         | TypeKind::TaskError
         | TypeKind::Opaque(
@@ -2887,6 +2915,10 @@ fn define_mir_function(
             json_as_bool: module.declare_func_in_func(runtime_ids.json_as_bool, builder.func),
             json_as_float: module.declare_func_in_func(runtime_ids.json_as_float, builder.func),
             json_is_null: module.declare_func_in_func(runtime_ids.json_is_null, builder.func),
+            html_parse: module.declare_func_in_func(runtime_ids.html_parse, builder.func),
+            html_select: module.declare_func_in_func(runtime_ids.html_select, builder.func),
+            html_text: module.declare_func_in_func(runtime_ids.html_text, builder.func),
+            html_attribute: module.declare_func_in_func(runtime_ids.html_attribute, builder.func),
             time_monotonic_ms: module
                 .declare_func_in_func(runtime_ids.time_monotonic_ms, builder.func),
             time_unix_ms: module.declare_func_in_func(runtime_ids.time_unix_ms, builder.func),
@@ -5573,6 +5605,66 @@ impl FunctionEmitter<'_, '_> {
                 let value = self.call_result(call)?;
                 self.define(*result, MachineValue::Scalar(value), Type::Bool)
             }
+            Inst::HtmlParse { result, input } => {
+                let input = self.scalar(*input)?;
+                let slot = self.text_result_slot(Type::HtmlDocumentResult)?;
+                let output = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.builder
+                    .ins()
+                    .call(self.runtime_refs.html_parse, &[input, output]);
+                let value = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.define(
+                    *result,
+                    MachineValue::Aggregate(value),
+                    Type::HtmlDocumentResult,
+                )
+            }
+            Inst::HtmlSelect {
+                result,
+                document,
+                selector,
+            } => {
+                let document = self.scalar(*document)?;
+                let selector = self.scalar(*selector)?;
+                let descriptor = self.container_descriptor(Type::HtmlNodeArray)?;
+                let slot = self.text_result_slot(Type::HtmlNodeArrayResult)?;
+                let output = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.builder.ins().call(
+                    self.runtime_refs.html_select,
+                    &[document, selector, descriptor, output],
+                );
+                let value = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.define(
+                    *result,
+                    MachineValue::Aggregate(value),
+                    Type::HtmlNodeArrayResult,
+                )
+            }
+            Inst::HtmlText { result, node } => {
+                let node = self.scalar(*node)?;
+                let slot = self.text_result_slot(Type::HtmlStringResult)?;
+                let output = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.builder
+                    .ins()
+                    .call(self.runtime_refs.html_text, &[node, output]);
+                let value = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.define(
+                    *result,
+                    MachineValue::Aggregate(value),
+                    Type::HtmlStringResult,
+                )
+            }
+            Inst::HtmlAttribute { result, node, name } => {
+                let node = self.scalar(*node)?;
+                let name = self.scalar(*name)?;
+                let slot = self.text_result_slot(Type::OptionString)?;
+                let output = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.builder
+                    .ins()
+                    .call(self.runtime_refs.html_attribute, &[node, name, output]);
+                let value = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.define(*result, MachineValue::Aggregate(value), Type::OptionString)
+            }
             Inst::TimeMonotonicMs { result } => {
                 let call = self
                     .builder
@@ -8166,6 +8258,34 @@ fn declare_runtime_imports(
             &[types::I64],
             Some(types::I8),
         )?,
+        html_parse: import(
+            module,
+            scatto_abi::RUNTIME_HTML_PARSE_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64],
+            None,
+        )?,
+        html_select: import(
+            module,
+            scatto_abi::RUNTIME_HTML_SELECT_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I64, types::I64],
+            None,
+        )?,
+        html_text: import(
+            module,
+            scatto_abi::RUNTIME_HTML_TEXT_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64],
+            None,
+        )?,
+        html_attribute: import(
+            module,
+            scatto_abi::RUNTIME_HTML_ATTRIBUTE_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I64],
+            None,
+        )?,
         time_monotonic_ms: import(
             module,
             scatto_abi::RUNTIME_TIME_MONOTONIC_MS_SYMBOL,
@@ -8595,6 +8715,8 @@ fn machine_type(program: &Program, ty: Type) -> Option<cranelift_codegen::ir::Ty
         },
         TypeKind::String
         | TypeKind::Bytes
+        | TypeKind::HtmlDocument
+        | TypeKind::HtmlNode
         | TypeKind::Array(_)
         | TypeKind::Map(_, _)
         | TypeKind::Task(_)
@@ -8612,6 +8734,7 @@ fn machine_type(program: &Program, ty: Type) -> Option<cranelift_codegen::ir::Ty
         | TypeKind::RandomError
         | TypeKind::JsonValue
         | TypeKind::JsonError
+        | TypeKind::HtmlError
         | TypeKind::PathError
         | TypeKind::TaskError
         | TypeKind::Nominal { .. } => None,
@@ -8634,6 +8757,7 @@ fn is_aggregate_type(program: &Program, ty: Type) -> bool {
         | TypeKind::RandomError
         | TypeKind::JsonValue
         | TypeKind::JsonError
+        | TypeKind::HtmlError
         | TypeKind::PathError
         | TypeKind::TaskError => true,
         _ => false,

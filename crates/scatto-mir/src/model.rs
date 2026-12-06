@@ -703,6 +703,24 @@ pub enum Inst {
         result: ValueId,
         value: ValueId,
     },
+    HtmlParse {
+        result: ValueId,
+        input: ValueId,
+    },
+    HtmlSelect {
+        result: ValueId,
+        document: ValueId,
+        selector: ValueId,
+    },
+    HtmlText {
+        result: ValueId,
+        node: ValueId,
+    },
+    HtmlAttribute {
+        result: ValueId,
+        node: ValueId,
+        name: ValueId,
+    },
     TestAssertEqInt {
         result: ValueId,
         expected: ValueId,

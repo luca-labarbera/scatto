@@ -1160,6 +1160,10 @@ fn instruction_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::JsonAsBool { result, .. }
         | Inst::JsonAsFloat { result, .. }
         | Inst::JsonIsNull { result, .. }
+        | Inst::HtmlParse { result, .. }
+        | Inst::HtmlSelect { result, .. }
+        | Inst::HtmlText { result, .. }
+        | Inst::HtmlAttribute { result, .. }
         | Inst::TestAssertEqInt { result, .. }
         | Inst::TestAssertBool { result, .. }
         | Inst::TaskCreate { result, .. }

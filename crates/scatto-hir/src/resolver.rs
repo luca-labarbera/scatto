@@ -11,8 +11,8 @@ use crate::lower::{
 use crate::{
     BinaryOp, BuiltinFunction, CallTarget, CharsetErrorVariant, Constructor, DbErrorVariant,
     ElseBranch, EnvErrorVariant, FsErrorVariant, HirBlock, HirExpr, HirExprKind, HirFieldInit,
-    HirMatchArm, HirPattern, HirPatternKind, HirStmt, HoleId, HttpErrorVariant, IndexErrorVariant,
-    JsonErrorVariant, LocalBinding, LocalId, LocalKind, ModuleId, ModuleTarget,
+    HirMatchArm, HirPattern, HirPatternKind, HirStmt, HoleId, HtmlErrorVariant, HttpErrorVariant,
+    IndexErrorVariant, JsonErrorVariant, LocalBinding, LocalId, LocalKind, ModuleId, ModuleTarget,
     NumericErrorVariant, Parameter, PathErrorVariant, RandomErrorVariant, ServerActionVariant,
     ServerErrorVariant, ServerMethodVariant, TaskErrorVariant, TextErrorVariant, Type, UnaryOp,
     ValueRef, Visibility,
@@ -946,6 +946,11 @@ impl<'a, 'd> Resolver<'a, 'd> {
                 && let Some(variant) = JsonErrorVariant::from_name(&parts.segments[1].text)
             {
                 return Some(Constructor::JsonError(variant));
+            }
+            if first == "HtmlError"
+                && let Some(variant) = HtmlErrorVariant::from_name(&parts.segments[1].text)
+            {
+                return Some(Constructor::HtmlError(variant));
             }
             if first == "HttpError"
                 && let Some(variant) = HttpErrorVariant::from_name(&parts.segments[1].text)

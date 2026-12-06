@@ -121,6 +121,13 @@ impl Type {
     pub const StringArrayJsonResult: Self = Self(107);
     pub const CharsetError: Self = Self(108);
     pub const StringCharsetResult: Self = Self(109);
+    pub const HtmlDocument: Self = Self(110);
+    pub const HtmlNode: Self = Self(111);
+    pub const HtmlError: Self = Self(112);
+    pub const HtmlNodeArray: Self = Self(113);
+    pub const HtmlDocumentResult: Self = Self(114);
+    pub const HtmlNodeArrayResult: Self = Self(115);
+    pub const HtmlStringResult: Self = Self(116);
 
     pub const Int: Self = Self::I64;
     pub const Float: Self = Self::F64;
@@ -230,6 +237,9 @@ pub enum TypeKind {
     RandomError,
     JsonValue,
     JsonError,
+    HtmlDocument,
+    HtmlNode,
+    HtmlError,
     PathError,
     TaskError,
     Opaque(OpaqueKind),
@@ -666,6 +676,22 @@ impl Default for TypeTable {
                 Type::StringCharsetResult,
                 TypeKind::Result(Type::String, Type::CharsetError),
             ),
+            (Type::HtmlDocument, TypeKind::HtmlDocument),
+            (Type::HtmlNode, TypeKind::HtmlNode),
+            (Type::HtmlError, TypeKind::HtmlError),
+            (Type::HtmlNodeArray, TypeKind::Array(Type::HtmlNode)),
+            (
+                Type::HtmlDocumentResult,
+                TypeKind::Result(Type::HtmlDocument, Type::HtmlError),
+            ),
+            (
+                Type::HtmlNodeArrayResult,
+                TypeKind::Result(Type::HtmlNodeArray, Type::HtmlError),
+            ),
+            (
+                Type::HtmlStringResult,
+                TypeKind::Result(Type::String, Type::HtmlError),
+            ),
         ] {
             table.insert_fixed(id, kind);
         }
@@ -756,6 +782,9 @@ impl TypeTable {
             | TypeKind::RandomError
             | TypeKind::JsonValue
             | TypeKind::JsonError
+            | TypeKind::HtmlDocument
+            | TypeKind::HtmlNode
+            | TypeKind::HtmlError
             | TypeKind::PathError
             | TypeKind::TaskError
             | TypeKind::Opaque(_)
@@ -837,6 +866,9 @@ impl TypeTable {
             | TypeKind::RandomError
             | TypeKind::JsonValue
             | TypeKind::JsonError
+            | TypeKind::HtmlDocument
+            | TypeKind::HtmlNode
+            | TypeKind::HtmlError
             | TypeKind::PathError
             | TypeKind::TaskError
             | TypeKind::Opaque(_)
@@ -898,6 +930,9 @@ impl TypeTable {
             | TypeKind::RandomError
             | TypeKind::JsonValue
             | TypeKind::JsonError
+            | TypeKind::HtmlDocument
+            | TypeKind::HtmlNode
+            | TypeKind::HtmlError
             | TypeKind::PathError
             | TypeKind::TaskError
             | TypeKind::Opaque(_)
@@ -963,6 +998,9 @@ impl TypeTable {
             | TypeKind::RandomError
             | TypeKind::JsonValue
             | TypeKind::JsonError
+            | TypeKind::HtmlDocument
+            | TypeKind::HtmlNode
+            | TypeKind::HtmlError
             | TypeKind::PathError
             | TypeKind::TaskError
             | TypeKind::Opaque(_)
@@ -1037,6 +1075,9 @@ impl TypeTable {
             TypeKind::RandomError => "RandomError".to_owned(),
             TypeKind::JsonValue => "Value".to_owned(),
             TypeKind::JsonError => "JsonError".to_owned(),
+            TypeKind::HtmlDocument => "HtmlDocument".to_owned(),
+            TypeKind::HtmlNode => "HtmlNode".to_owned(),
+            TypeKind::HtmlError => "HtmlError".to_owned(),
             TypeKind::PathError => "PathError".to_owned(),
             TypeKind::TaskError => "TaskError".to_owned(),
             TypeKind::Opaque(OpaqueKind::HttpError) => "HttpError".to_owned(),

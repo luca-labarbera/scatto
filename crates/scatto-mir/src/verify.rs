@@ -2503,6 +2503,92 @@ fn verify_instruction(
                 seen_values,
             )
         }
+        Inst::HtmlParse { result, input } => {
+            if value_type(function, block, *input, values)? != Type::String {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "html.parse input must be String",
+                ));
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::HtmlDocumentResult,
+                values,
+                seen_values,
+            )
+        }
+        Inst::HtmlSelect {
+            result,
+            document,
+            selector,
+        } => {
+            if value_type(function, block, *document, values)? != Type::HtmlDocument {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "html.select document must be HtmlDocument",
+                ));
+            }
+            if value_type(function, block, *selector, values)? != Type::String {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "html.select selector must be String",
+                ));
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::HtmlNodeArrayResult,
+                values,
+                seen_values,
+            )
+        }
+        Inst::HtmlText { result, node } => {
+            if value_type(function, block, *node, values)? != Type::HtmlNode {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "html.text argument must be HtmlNode",
+                ));
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::HtmlStringResult,
+                values,
+                seen_values,
+            )
+        }
+        Inst::HtmlAttribute { result, node, name } => {
+            if value_type(function, block, *node, values)? != Type::HtmlNode {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "html.attribute node must be HtmlNode",
+                ));
+            }
+            if value_type(function, block, *name, values)? != Type::String {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "html.attribute name must be String",
+                ));
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::OptionString,
+                values,
+                seen_values,
+            )
+        }
         Inst::JsonStringify { result, value } => {
             if value_type(function, block, *value, values)? != Type::JsonValue {
                 return Err(function_error(
@@ -3204,6 +3290,15 @@ fn aggregate_field_types(
                 "JsonError construction requires tag 0..=5",
             )),
         },
+        TypeKind::HtmlError => match variant {
+            Some(4) => Ok(vec![Type::Int]),
+            Some(0..=3 | 5..=7) => Ok(Vec::new()),
+            _ => Err(function_error(
+                function,
+                Some(block),
+                "HtmlError construction requires tag 0..=7",
+            )),
+        },
         TypeKind::PathError => match variant {
             Some(tag) if (tag as usize) < 2 => Ok(Vec::new()),
             _ => Err(function_error(
@@ -3400,6 +3495,15 @@ fn tag_payload_types(
                 format!("JsonError tag {tag} is outside the closed tag set"),
             )),
         },
+        TypeKind::HtmlError => match tag {
+            4 => Ok(vec![Type::Int]),
+            0..=3 | 5..=7 => Ok(Vec::new()),
+            _ => Err(function_error(
+                function,
+                Some(block),
+                format!("HtmlError tag {tag} is outside the closed tag set"),
+            )),
+        },
         TypeKind::PathError => match tag {
             0..=1 => Ok(Vec::new()),
             _ => Err(function_error(
@@ -3552,9 +3656,12 @@ fn is_equality_capable(program: &Program, layouts: &Layouts, ty: Type, depth: us
         | TypeKind::EnvError
         | TypeKind::RandomError
         | TypeKind::JsonError
+        | TypeKind::HtmlError
         | TypeKind::PathError
         | TypeKind::TaskError => true,
-        TypeKind::Array(_)
+        TypeKind::HtmlDocument
+        | TypeKind::HtmlNode
+        | TypeKind::Array(_)
         | TypeKind::Map(_, _)
         | TypeKind::JsonValue
         | TypeKind::Task(_)

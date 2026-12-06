@@ -1,5 +1,18 @@
 # Implementation status
 
+## X3.15 managed `std.html` (D183 / ADR 0145)
+
+The compiler and runtime expose `parse`, `select`, `text` and `attribute`
+under ABI 0.43.0. The collector traces an element's immutable document.
+The native fixture exercises handle retention across scope exit and await,
+including forced collection, and verifies the typed selector error.
+
+The saved ANSA Politics index yielded eight title and URL pairs in document
+order. Debug and optimized Scatto programs agreed with an independent HTML
+parser. For the input digest, exact test commands and a replay example, see
+the [X3.15 verification record](docs/implementation/09-native-ecosystem-ticket-plan.md#x315-verification-on-macos-arm64).
+Linux runtime and release verification remain open.
+
 ## X3.15 bounded HTML parser and selector core (D182 / ADR 0144)
 
 `scatto-html` owns an inert HTML document, repairs malformed markup using
@@ -16,8 +29,8 @@ Local verification on macOS arm64 with Rust 1.97.1 and the SSD target
 - Parser and selector core `dc077a3`: `./scripts/cargo test --locked --offline -p scatto-html` passed all four regressions. Offline workspace tests (`--all-targets`) passed with the local HTTP server archive supplied via `SCATTO_HTTP_SERVER_ADAPTER_ARCHIVE`. Workspace Clippy with `-D warnings`, formatter and Markdown link checks passed.
 - Integrated tree `e3eb002` (includes attribute-name normalization): the same HTML suite passed all four regressions. `./scripts/cargo clippy --locked --offline -p scatto-html --all-targets -- -D warnings`, formatter and Markdown link checks passed on that tree.
 
-The managed `std.html` runtime boundary, a native `.sctt` fixture and a saved
-real agency page remain open. Linux was not verified for this slice.
+The managed runtime and real agency page verification are recorded under D183
+above. Linux was not verified for this slice.
 
 ## X3.14 bounded charset decoding (D181 / ADR 0143)
 

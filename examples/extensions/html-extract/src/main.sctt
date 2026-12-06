@@ -1,0 +1,40 @@
+import std.array
+import std.fs
+import std.html
+import std.io
+import std.text
+
+fn headlines(source: String) -> Result<Array<HtmlNode>, HtmlError> {
+    let document = html.parse(source)?
+    return html.select(document, "article.is-latest-news h3 a[href]")
+}
+
+fn show(source: String) -> Result<Unit, HtmlError> effects [Console] {
+    let nodes = headlines(source)?
+    io.print_int(array.len(nodes))
+    for node in nodes {
+        let _ = match html.attribute(node, "href") {
+            Some(path) => io.print(path),
+            None => io.print("missing-href"),
+        }
+        io.print(html.text(node)?)
+    }
+    return Ok(())
+}
+
+fn report(source: String) -> Unit effects [Console] {
+    let _ = match show(source) {
+        Ok(_) => io.print("html-ok"),
+        Err(_) => io.print("html-error"),
+    }
+}
+
+fn main() -> Unit effects [Console, FileRead] {
+    let _ = match fs.read("./data/page.html", 1048576) {
+        Ok(bytes) => match text.decode(bytes, "utf-8") {
+            Ok(source) => report(source),
+            Err(_) => io.print("decode-error"),
+        },
+        Err(_) => io.print("read-error"),
+    }
+}

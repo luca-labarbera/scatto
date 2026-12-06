@@ -97,3 +97,27 @@ fn fails_closed_at_the_input_dom_and_extraction_limits() {
         Err(HtmlError::TextLimit)
     );
 }
+
+#[test]
+fn snapshot_round_trips_dom_values_and_rejects_bad_handles_or_blobs() {
+    let source = r#"<!doctype html><main><article data-id="a&amp;b"><a href="/one">Prima <b>notizia</b></a></article><template><a href="/hidden">nascosta</a></template></main>"#;
+    let bytes = scatto_html::snapshot::parse(source).unwrap();
+    let view = scatto_html::snapshot::DocumentView::from_bytes(&bytes).unwrap();
+    let links = view.select("main article > a[href]").unwrap();
+    assert_eq!(links.len(), 1);
+    assert!(view.contains_element(links[0]));
+    assert_eq!(view.attribute(links[0], "HREF"), Some("/one"));
+    assert_eq!(view.text(links[0]).unwrap(), "Prima notizia");
+    assert!(view.select("template a").unwrap().is_empty());
+    assert_eq!(view.text(u32::MAX), Err(HtmlError::InvalidNode));
+    assert!(scatto_html::snapshot::DocumentView::from_bytes(b"not a snapshot").is_none());
+
+    let article = view.select("article").unwrap()[0];
+    assert_eq!(view.attribute(article, "data-id"), Some("a&b"));
+    let mut malformed = bytes;
+    let name_offset = 32 + article as usize * 36 + 12;
+    malformed[name_offset..name_offset + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+    let view = scatto_html::snapshot::DocumentView::from_bytes(&malformed).unwrap();
+    assert_eq!(view.text(article), Err(HtmlError::InvalidNode));
+    assert_eq!(view.select("article"), Err(HtmlError::InvalidNode));
+}

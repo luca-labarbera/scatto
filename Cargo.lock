@@ -2425,6 +2425,7 @@ dependencies = [
  "getrandom 0.4.3",
  "libc",
  "scatto-abi",
+ "scatto-html",
 ]
 
 [[package]]

@@ -500,6 +500,9 @@ fn type_weight(types: &TypeTable, ty: Type, depth: usize) -> usize {
         | TypeKind::RandomError
         | TypeKind::JsonValue
         | TypeKind::JsonError
+        | TypeKind::HtmlDocument
+        | TypeKind::HtmlNode
+        | TypeKind::HtmlError
         | TypeKind::PathError
         | TypeKind::TaskError
         | TypeKind::Opaque(_)
@@ -631,6 +634,9 @@ impl CallInference {
             | TypeKind::RandomError
             | TypeKind::JsonValue
             | TypeKind::JsonError
+            | TypeKind::HtmlDocument
+            | TypeKind::HtmlNode
+            | TypeKind::HtmlError
             | TypeKind::PathError
             | TypeKind::TaskError
             | TypeKind::Opaque(_)
@@ -672,6 +678,9 @@ fn type_is_concrete(types: &TypeTable, ty: Type) -> bool {
         | TypeKind::RandomError
         | TypeKind::JsonValue
         | TypeKind::JsonError
+        | TypeKind::HtmlDocument
+        | TypeKind::HtmlNode
+        | TypeKind::HtmlError
         | TypeKind::PathError
         | TypeKind::TaskError
         | TypeKind::Opaque(_)
@@ -2738,6 +2747,51 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 }
                 self.finish_constructor(constructor, argument_types, Ty::Known(Type::JsonError))
             }
+            Constructor::HtmlError(variant) => {
+                if !type_arguments.is_empty() {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E2006,
+                        "HtmlError does not accept type arguments",
+                        Some(span.clone()),
+                    ));
+                }
+                let expected_payload = if variant == scatto_hir::HtmlErrorVariant::InvalidSelector {
+                    Type::Int
+                } else {
+                    Type::Unit
+                };
+                let argument_types = if expected_payload == Type::Unit {
+                    self.check_arguments(arguments, None, reachable)
+                } else {
+                    self.check_arguments(arguments, Some(expected_payload), reachable)
+                };
+                let expected_arity = usize::from(expected_payload != Type::Unit);
+                if argument_types.len() != expected_arity {
+                    self.constructor_arity(expected_arity, argument_types.len(), span);
+                    return ExprKindDraft::Invalid;
+                }
+                if expected_arity == 1 {
+                    self.expect_type(
+                        argument_types[0].ty,
+                        Ty::Known(Type::Int),
+                        &argument_types[0].span,
+                        "HtmlError.InvalidSelector offset",
+                    );
+                }
+                if let Some(expected) = expected
+                    && expected
+                        .public()
+                        .is_some_and(|ty| type_is_concrete(self.types, ty))
+                {
+                    self.expect_type(
+                        Ty::Known(Type::HtmlError),
+                        expected,
+                        span,
+                        "constructor result",
+                    );
+                }
+                self.finish_constructor(constructor, argument_types, Ty::Known(Type::HtmlError))
+            }
             Constructor::OptionSome => {
                 if !type_arguments.is_empty() && type_arguments.len() != 1 {
                     self.diagnostics.push(Diagnostic::error(
@@ -4189,6 +4243,18 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     None
                 }
             }
+            Constructor::HtmlError(variant) => {
+                if matches!(self.types.kind(expected_type), TypeKind::HtmlError) {
+                    if variant == scatto_hir::HtmlErrorVariant::InvalidSelector {
+                        Some(vec![Type::Int])
+                    } else {
+                        Some(Vec::new())
+                    }
+                } else {
+                    self.invalid_pattern(expected, span);
+                    None
+                }
+            }
             Constructor::OptionSome => {
                 if let TypeKind::Option(payload) = self.types.kind(expected_type) {
                     Some(vec![*payload])
@@ -4316,6 +4382,8 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             | TypeKind::String
             | TypeKind::Bytes
             | TypeKind::JsonValue
+            | TypeKind::HtmlDocument
+            | TypeKind::HtmlNode
             | TypeKind::Array(_)
             | TypeKind::Map(_, _)
             | TypeKind::Parameter(_)
@@ -4510,6 +4578,21 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                         vec![Type::String],
                     ),
                 ],
+                rest,
+                budget,
+            ),
+            TypeKind::HtmlError => self.constructor_rows_exhaustive(
+                rows,
+                &scatto_hir::HtmlErrorVariant::ALL.map(|variant| {
+                    (
+                        Constructor::HtmlError(variant),
+                        if variant == scatto_hir::HtmlErrorVariant::InvalidSelector {
+                            vec![Type::Int]
+                        } else {
+                            Vec::new()
+                        },
+                    )
+                }),
                 rest,
                 budget,
             ),
@@ -6120,6 +6203,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             | TypeKind::EnvError
             | TypeKind::RandomError
             | TypeKind::JsonError
+            | TypeKind::HtmlError
             | TypeKind::PathError
             | TypeKind::TaskError => true,
             TypeKind::Tuple(elements) => elements
@@ -6134,6 +6218,8 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             TypeKind::Array(_)
             | TypeKind::Map(_, _)
             | TypeKind::JsonValue
+            | TypeKind::HtmlDocument
+            | TypeKind::HtmlNode
             | TypeKind::Task(_)
             | TypeKind::Opaque(_)
             | TypeKind::Resource(_) => false,

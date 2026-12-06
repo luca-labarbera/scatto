@@ -1590,6 +1590,60 @@ impl<'a> FunctionLowerer<'a> {
                             input: *input,
                         })
                     }
+                    CallTarget::Builtin(BuiltinFunction::HtmlParse) => {
+                        let [input] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "html.parse requires exactly one checked argument",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::HtmlParse {
+                            result,
+                            input: *input,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::HtmlSelect) => {
+                        let [document, selector] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "html.select requires a document and selector",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::HtmlSelect {
+                            result,
+                            document: *document,
+                            selector: *selector,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::HtmlText) => {
+                        let [node] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "html.text requires exactly one checked argument",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::HtmlText {
+                            result,
+                            node: *node,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::HtmlAttribute) => {
+                        let [node, name] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "html.attribute requires a node and name",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::HtmlAttribute {
+                            result,
+                            node: *node,
+                            name: *name,
+                        })
+                    }
                     CallTarget::Builtin(BuiltinFunction::JsonStringify) => {
                         let [value] = values.as_slice() else {
                             return Err(self.invalid(
@@ -2817,6 +2871,11 @@ impl<'a> FunctionLowerer<'a> {
                 0..=5 => Ok(vec![Type::String]),
                 _ => Err(self.invalid("invalid JsonError tag during MIR lowering", None)),
             },
+            scatto_hir::TypeKind::HtmlError => match tag {
+                4 => Ok(vec![Type::Int]),
+                0..=3 | 5..=7 => Ok(Vec::new()),
+                _ => Err(self.invalid("invalid HtmlError tag during MIR lowering", None)),
+            },
             scatto_hir::TypeKind::PathError => match tag {
                 0..=1 => Ok(Vec::new()),
                 _ => Err(self.invalid("invalid PathError tag during MIR lowering", None)),
@@ -3167,6 +3226,10 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::JsonAsBool { result, .. }
             | Inst::JsonAsFloat { result, .. }
             | Inst::JsonIsNull { result, .. }
+            | Inst::HtmlParse { result, .. }
+            | Inst::HtmlSelect { result, .. }
+            | Inst::HtmlText { result, .. }
+            | Inst::HtmlAttribute { result, .. }
             | Inst::TestAssertEqInt { result, .. }
             | Inst::TestAssertBool { result, .. } => *result,
             Inst::StoreLocal { .. } => {
@@ -3289,6 +3352,7 @@ fn constructor_tag(constructor: Constructor) -> u32 {
         Constructor::EnvError(variant) => variant.index(),
         Constructor::RandomError(variant) => variant.index(),
         Constructor::JsonError(variant) => variant.index(),
+        Constructor::HtmlError(variant) => variant.index(),
         Constructor::HttpError(variant) => variant.index(),
         Constructor::DbError(variant) => variant.index(),
         Constructor::ServerMethod(variant) => variant.index(),

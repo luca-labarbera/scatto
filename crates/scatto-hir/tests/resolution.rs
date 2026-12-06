@@ -736,6 +736,98 @@ fn main() -> Result<Value, JsonError> {
 }
 
 #[test]
+fn std_html_resolves_to_the_bounded_builtin_signatures() {
+    let analysis = analyze_sources(&[(
+        "src/main.sctt",
+        "\
+import std.html
+
+fn parse(source: String) -> Result<HtmlDocument, HtmlError> {
+    return html.parse(source)
+}
+
+fn inspect(document: HtmlDocument, node: HtmlNode) -> Result<String, HtmlError> {
+    let selected = html.select(document, \"article.card\")?
+    let _text = html.text(node)?
+    let _attribute = html.attribute(node, \"href\")
+    let _selected = selected
+    return html.text(node)
+}
+",
+    )]);
+
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:?}",
+        analysis.diagnostics
+    );
+
+    let module = module(&analysis, "src/main.sctt");
+    let parse = function(&analysis, "src/main.sctt", "parse");
+    assert_eq!(
+        calls(parse),
+        [CallTarget::Builtin(BuiltinFunction::HtmlParse)]
+    );
+    let inspect = function(&analysis, "src/main.sctt", "inspect");
+    assert_eq!(
+        calls(inspect),
+        [
+            CallTarget::Builtin(BuiltinFunction::HtmlSelect),
+            CallTarget::Builtin(BuiltinFunction::HtmlText),
+            CallTarget::Builtin(BuiltinFunction::HtmlAttribute),
+            CallTarget::Builtin(BuiltinFunction::HtmlText),
+        ]
+    );
+    assert_eq!(
+        module.imports[0].target,
+        Some(scatto_hir::ModuleTarget::Builtin(
+            scatto_hir::BuiltinModule::StdHtml
+        ))
+    );
+    assert_eq!(
+        BuiltinFunction::HtmlParse.parameter_types(),
+        &[Type::String]
+    );
+    assert_eq!(
+        BuiltinFunction::HtmlParse.return_type(),
+        Type::HtmlDocumentResult
+    );
+    assert_eq!(
+        BuiltinFunction::HtmlSelect.parameter_types(),
+        &[Type::HtmlDocument, Type::String]
+    );
+    assert_eq!(
+        BuiltinFunction::HtmlSelect.return_type(),
+        Type::HtmlNodeArrayResult
+    );
+    assert_eq!(
+        BuiltinFunction::HtmlText.parameter_types(),
+        &[Type::HtmlNode]
+    );
+    assert_eq!(
+        BuiltinFunction::HtmlText.return_type(),
+        Type::HtmlStringResult
+    );
+    assert_eq!(
+        BuiltinFunction::HtmlAttribute.parameter_types(),
+        &[Type::HtmlNode, Type::String]
+    );
+    assert_eq!(
+        BuiltinFunction::HtmlAttribute.return_type(),
+        Type::OptionString
+    );
+    for builtin in [
+        BuiltinFunction::HtmlParse,
+        BuiltinFunction::HtmlSelect,
+        BuiltinFunction::HtmlText,
+        BuiltinFunction::HtmlAttribute,
+    ] {
+        assert_eq!(builtin.module(), scatto_hir::BuiltinModule::StdHtml);
+        assert!(builtin.effects().is_empty());
+    }
+}
+
+#[test]
 fn std_env_get_resolves_to_the_documented_builtin_signature() {
     let analysis = analyze_sources(&[(
         "src/main.sctt",

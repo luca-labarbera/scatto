@@ -1,6 +1,6 @@
 # Native adapter and runtime entry-point inventory
 
-Status: P0 inventory for runtime ABI `0.42.0`. This is a point-in-time audit,
+Status: P0 inventory for runtime ABI `0.43.0`. This is a point-in-time audit,
 not evidence that any entry point is safe under multiple managed workers.
 ADR 0053 adds the internal native-quiescent transition used by the current
 blocking filesystem and entropy rows; it does not complete their P7 worker
@@ -115,6 +115,10 @@ options setter that the API contract does not define.
 | `scatto_rt_json_as_bool` | H | C+A | read/create | pure | ABI 0.36.0: exact Bool-node decoder; path-aware WrongType |
 | `scatto_rt_json_as_float` | H | C+A | read/create | pure | ABI 0.36.0: finite binary64 decoder; path-aware WrongType/Range |
 | `scatto_rt_json_is_null` | H | N | read | pure | ABI 0.36.0: true only for JSON Null |
+| `scatto_rt_html_parse` | H | C+A | read/create | pure | ABI 0.43.0: bounded HTML5 parser and immutable managed DOM snapshot |
+| `scatto_rt_html_select` | H | C+A | read/create | pure | ABI 0.43.0: rooted array of managed element handles in document order |
+| `scatto_rt_html_text` | H | C+A | read/create | pure | ABI 0.43.0: copied, bounded descendant text |
+| `scatto_rt_html_attribute` | H | C+A | read/create | pure | ABI 0.43.0: optional copied attribute value |
 | `scatto_rt_time_monotonic_ms` | P | N | none | Clock | P3/P7: process clock read is not a managed boundary |
 | `scatto_rt_time_unix_ms` | P | N | none | Clock | P3/P7: process clock read is not a managed boundary |
 | `scatto_rt_env_get` | P/H | N | read/create | Env | P7: process policy and worker-safe result allocation |
