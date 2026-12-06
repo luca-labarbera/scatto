@@ -2430,6 +2430,7 @@ dependencies = [
  "scatto-abi",
  "scatto-html",
  "simdutf8",
+ "toml",
 ]
 
 [[package]]

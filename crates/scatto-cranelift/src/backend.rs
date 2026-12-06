@@ -307,6 +307,8 @@ struct RuntimeIds {
     json_as_bool: FuncId,
     json_as_float: FuncId,
     json_is_null: FuncId,
+    toml_parse: FuncId,
+    toml_get: FuncId,
     regex_compile: FuncId,
     regex_is_match: FuncId,
     regex_find: FuncId,
@@ -417,6 +419,8 @@ struct RuntimeRefs {
     json_as_bool: FuncRef,
     json_as_float: FuncRef,
     json_is_null: FuncRef,
+    toml_parse: FuncRef,
+    toml_get: FuncRef,
     regex_compile: FuncRef,
     regex_is_match: FuncRef,
     regex_find: FuncRef,
@@ -851,6 +855,8 @@ fn define_async_poll(
             json_as_bool: module.declare_func_in_func(runtime_ids.json_as_bool, builder.func),
             json_as_float: module.declare_func_in_func(runtime_ids.json_as_float, builder.func),
             json_is_null: module.declare_func_in_func(runtime_ids.json_is_null, builder.func),
+            toml_parse: module.declare_func_in_func(runtime_ids.toml_parse, builder.func),
+            toml_get: module.declare_func_in_func(runtime_ids.toml_get, builder.func),
             regex_compile: module.declare_func_in_func(runtime_ids.regex_compile, builder.func),
             regex_is_match: module.declare_func_in_func(runtime_ids.regex_is_match, builder.func),
             regex_find: module.declare_func_in_func(runtime_ids.regex_find, builder.func),
@@ -1393,6 +1399,7 @@ fn collect_container_types(
         | TypeKind::RandomError
         | TypeKind::JsonValue
         | TypeKind::JsonError
+        | TypeKind::TomlError
         | TypeKind::HtmlError
         | TypeKind::RegexError
         | TypeKind::PathError
@@ -2107,6 +2114,10 @@ fn instruction_result_type(
         Inst::JsonAsBool { result, .. } => (*result, Type::BoolJsonResult),
         Inst::JsonAsFloat { result, .. } => (*result, Type::FloatJsonResult),
         Inst::JsonIsNull { result, .. } => (*result, Type::Bool),
+        Inst::TomlParse { result, .. } => (*result, Type::TomlDocumentResult),
+        Inst::TomlGetString { result, .. } => (*result, Type::TomlStringResult),
+        Inst::TomlGetInt { result, .. } => (*result, Type::TomlIntResult),
+        Inst::TomlGetBool { result, .. } => (*result, Type::TomlBoolResult),
         Inst::RegexCompile { result, .. } => (*result, Type::RegexPatternResult),
         Inst::RegexIsMatch { result, .. } => (*result, Type::RegexBoolResult),
         Inst::RegexFind { result, .. } => (*result, Type::RegexFindResult),
@@ -2233,6 +2244,7 @@ fn contains_managed(program: &Program, layouts: &Layouts, ty: Type) -> Result<bo
             | OpaqueKind::ServerResponse
             | OpaqueKind::ServerRequest
             | OpaqueKind::ServerAction
+            | OpaqueKind::TomlDocument
             | OpaqueKind::SqlValue,
         )
         | TypeKind::JsonError => Ok(true),
@@ -2280,6 +2292,7 @@ fn contains_managed(program: &Program, layouts: &Layouts, ty: Type) -> Result<bo
         | TypeKind::FsError
         | TypeKind::EnvError
         | TypeKind::RandomError
+        | TypeKind::TomlError
         | TypeKind::PathError
         | TypeKind::TaskError
         | TypeKind::Task(_)
@@ -2339,6 +2352,7 @@ fn root_descriptor_node(
             | OpaqueKind::ServerResponse
             | OpaqueKind::ServerRequest
             | OpaqueKind::ServerAction
+            | OpaqueKind::TomlDocument
             | OpaqueKind::SqlValue,
         ) => Ok(RootDescriptorNode::Pointer {
             size: layout.size(),
@@ -2368,6 +2382,10 @@ fn root_descriptor_node(
                 )];
                 6
             ],
+        }),
+        TypeKind::TomlError => Ok(RootDescriptorNode::Scalar {
+            size: layout.size(),
+            align: layout.align(),
         }),
         TypeKind::Task(_) => Ok(RootDescriptorNode::Scalar {
             size: layout.size(),
@@ -2552,6 +2570,7 @@ fn layout_descriptor_node(
             | OpaqueKind::ServerResponse
             | OpaqueKind::ServerRequest
             | OpaqueKind::ServerAction
+            | OpaqueKind::TomlDocument
             | OpaqueKind::SqlValue,
         ) => Ok(RootDescriptorNode::Pointer {
             size: layout.size(),
@@ -2607,7 +2626,10 @@ fn layout_descriptor_node(
                 fields: descriptor_fields,
             })
         }
-        TypeKind::Option(_) | TypeKind::Result(_, _) | TypeKind::Nominal { .. } => {
+        TypeKind::Option(_)
+        | TypeKind::Result(_, _)
+        | TypeKind::TomlError
+        | TypeKind::Nominal { .. } => {
             let variants = layouts.variants(ty).ok_or_else(|| {
                 CodegenError::Internal("container enum has no variant layout".to_owned())
             })?;
@@ -2940,6 +2962,8 @@ fn define_mir_function(
             json_as_bool: module.declare_func_in_func(runtime_ids.json_as_bool, builder.func),
             json_as_float: module.declare_func_in_func(runtime_ids.json_as_float, builder.func),
             json_is_null: module.declare_func_in_func(runtime_ids.json_is_null, builder.func),
+            toml_parse: module.declare_func_in_func(runtime_ids.toml_parse, builder.func),
+            toml_get: module.declare_func_in_func(runtime_ids.toml_get, builder.func),
             regex_compile: module.declare_func_in_func(runtime_ids.regex_compile, builder.func),
             regex_is_match: module.declare_func_in_func(runtime_ids.regex_is_match, builder.func),
             regex_find: module.declare_func_in_func(runtime_ids.regex_find, builder.func),
@@ -5635,6 +5659,53 @@ impl FunctionEmitter<'_, '_> {
                 let value = self.call_result(call)?;
                 self.define(*result, MachineValue::Scalar(value), Type::Bool)
             }
+            Inst::TomlParse { result, input } => {
+                let input = self.scalar(*input)?;
+                let slot = self.text_result_slot(Type::TomlDocumentResult)?;
+                let output = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.builder
+                    .ins()
+                    .call(self.runtime_refs.toml_parse, &[input, output]);
+                let value = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.define(
+                    *result,
+                    MachineValue::Aggregate(value),
+                    Type::TomlDocumentResult,
+                )
+            }
+            Inst::TomlGetString {
+                result,
+                document,
+                path,
+            } => self.emit_toml_get(
+                *result,
+                Type::TomlStringResult,
+                *document,
+                *path,
+                scatto_abi::TOML_GET_STRING,
+            ),
+            Inst::TomlGetInt {
+                result,
+                document,
+                path,
+            } => self.emit_toml_get(
+                *result,
+                Type::TomlIntResult,
+                *document,
+                *path,
+                scatto_abi::TOML_GET_INT,
+            ),
+            Inst::TomlGetBool {
+                result,
+                document,
+                path,
+            } => self.emit_toml_get(
+                *result,
+                Type::TomlBoolResult,
+                *document,
+                *path,
+                scatto_abi::TOML_GET_BOOL,
+            ),
             Inst::RegexCompile { result, source } => self.emit_regex_result(
                 *result,
                 Type::RegexPatternResult,
@@ -7662,6 +7733,26 @@ impl FunctionEmitter<'_, '_> {
         self.define(result, MachineValue::Aggregate(value), ty)
     }
 
+    fn emit_toml_get(
+        &mut self,
+        result: ValueId,
+        result_type: Type,
+        document: ValueId,
+        path: ValueId,
+        kind: u64,
+    ) -> Result<(), CodegenError> {
+        let document = self.scalar(document)?;
+        let path = self.scalar(path)?;
+        let kind = self.builder.ins().iconst(types::I64, kind as i64);
+        let slot = self.text_result_slot(result_type)?;
+        let output = self.builder.ins().stack_addr(types::I64, slot, 0);
+        self.builder
+            .ins()
+            .call(self.runtime_refs.toml_get, &[document, path, kind, output]);
+        let value = self.builder.ins().stack_addr(types::I64, slot, 0);
+        self.define(result, MachineValue::Aggregate(value), result_type)
+    }
+
     fn text_result_slot(&mut self, ty: Type) -> Result<StackSlot, CodegenError> {
         let layout = self.layouts.layout(ty).ok_or_else(|| {
             CodegenError::Internal("text result type has no native layout".to_owned())
@@ -8345,6 +8436,20 @@ fn declare_runtime_imports(
             &[types::I64],
             Some(types::I8),
         )?,
+        toml_parse: import(
+            module,
+            scatto_abi::RUNTIME_TOML_PARSE_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64],
+            None,
+        )?,
+        toml_get: import(
+            module,
+            scatto_abi::RUNTIME_TOML_GET_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I64, types::I64],
+            None,
+        )?,
         regex_compile: import(
             module,
             scatto_abi::RUNTIME_REGEX_COMPILE_SYMBOL,
@@ -8850,6 +8955,7 @@ fn machine_type(program: &Program, ty: Type) -> Option<cranelift_codegen::ir::Ty
         | TypeKind::RandomError
         | TypeKind::JsonValue
         | TypeKind::JsonError
+        | TypeKind::TomlError
         | TypeKind::HtmlError
         | TypeKind::RegexError
         | TypeKind::PathError
@@ -8874,6 +8980,7 @@ fn is_aggregate_type(program: &Program, ty: Type) -> bool {
         | TypeKind::RandomError
         | TypeKind::JsonValue
         | TypeKind::JsonError
+        | TypeKind::TomlError
         | TypeKind::HtmlError
         | TypeKind::RegexError
         | TypeKind::PathError

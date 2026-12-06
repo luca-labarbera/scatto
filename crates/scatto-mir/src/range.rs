@@ -1160,6 +1160,10 @@ fn instruction_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::JsonAsBool { result, .. }
         | Inst::JsonAsFloat { result, .. }
         | Inst::JsonIsNull { result, .. }
+        | Inst::TomlParse { result, .. }
+        | Inst::TomlGetString { result, .. }
+        | Inst::TomlGetInt { result, .. }
+        | Inst::TomlGetBool { result, .. }
         | Inst::RegexCompile { result, .. }
         | Inst::RegexIsMatch { result, .. }
         | Inst::RegexFind { result, .. }

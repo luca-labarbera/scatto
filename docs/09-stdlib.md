@@ -353,6 +353,14 @@ matches with a literal String. The pure operations report `RegexError`
 for invalid syntax or when a limit is exceeded. A first match of length zero
 is present and distinct from a missing match. See ADR 0146 for limits.
 
+## TOML configuration
+
+`std.toml` parses a String into an immutable `TomlDocument`. The typed
+getters read String, Int and Bool values at exact table paths. Callers handle
+errors and choose their own defaults. This library reads no environment,
+files or secrets. See [the library API](17-library-api.md#toml-configuration-x317)
+and [ADR 0152](../adr/0152-bounded-toml-configuration.md).
+
 ## Networking design
 
 Standard HTTP uses mature Rust stack candidates (hyper/reqwest/rustls, select after prototype), default verified TLS, bounded body/decompression, deadline, redirect policy, cancellation, connection pooling with per-host limits; no implicit retries on non-idempotent operations, no disabling verification in normal API. HTTP/1.1 + HTTP/2 initially only once tests pass; HTTP/3 optional package. Server request body streaming, graceful shutdown, header/body/time limits, typed status/headers; no web framework baked into compiler. Advanced transport settings live in optional `net` package. Native adapters return typed error, never expose Rust ABI. Use local TLS fixtures in tests, no live websites necessary. Cryptography only audited libraries; library licenses and CVEs reviewed. Database adapters parameterize queries, explicit transaction, roll back on unfinished using; migrations separate tool, no automatic destructive operations.

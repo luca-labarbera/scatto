@@ -1004,3 +1004,13 @@ String layout and carries no native engine pointer. Slot sizes are 16, 8,
 24 and 16 bytes respectively. The 8-byte Boolean result has payload offset
 4; the other payloads start at 8. The Find success payload is
 `Option<String>` with its String pointer at outer slot offset 16.
+
+## Bounded TOML configuration (ABI 0.45.0, D190)
+
+`scatto_rt_toml_parse(String*, output)` parses and publishes a managed,
+immutable TOML snapshot. `scatto_rt_toml_get(TomlDocument*, String*, op, output)`
+reads String (1), Int (2) or Bool (3) at a checked path. Both return through
+a 24-byte Result slot with a u32 tag at byte 0 and payload at byte 8. The
+error payload has a u32 tag and an optional i64 Syntax offset at byte 16
+of the outer result. Generated callers root managed operands. Object kind
+8 has a pointer-free snapshot payload. The ABI does not expose its bytes.

@@ -18,8 +18,8 @@ pub use model::{
     ModuleTarget, NumericErrorVariant, Parameter, ParameterMode, ParsedModuleSource,
     PathErrorVariant, RandomErrorVariant, RefinementConstraint, RefinementOp, RefinementPredicate,
     RefinementSubject, RegexErrorVariant, ServerActionVariant, ServerErrorVariant,
-    ServerMethodVariant, TaskErrorVariant, TextErrorVariant, TypeDeclKind, TypeParameter, UnaryOp,
-    ValueRef, Visibility,
+    ServerMethodVariant, TaskErrorVariant, TextErrorVariant, TomlErrorVariant, TypeDeclKind,
+    TypeParameter, UnaryOp, ValueRef, Visibility,
 };
 pub use path::{ModulePath, ModulePathError};
 pub use scatto_diagnostics::{Diagnostic, DiagnosticCode, DiagnosticReport, Span};

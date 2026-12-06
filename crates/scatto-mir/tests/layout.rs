@@ -261,6 +261,50 @@ fn main() -> Unit {
 }
 
 #[test]
+fn toml_error_and_result_layouts_match_runtime_words() {
+    let program = program(
+        "\
+import std.toml
+
+fn inspect(error: TomlError) -> Int {
+    return match error {
+        TomlError.Syntax(offset) => offset,
+        TomlError.Limit => 1,
+        TomlError.InvalidPath => 2,
+        TomlError.Missing => 3,
+        TomlError.WrongType => 4,
+    }
+}
+
+fn parse(text: String) -> Result<TomlDocument, TomlError> {
+    return toml.parse(text)
+}
+
+fn main() -> Unit {
+}
+",
+    );
+    let layouts = Layouts::new(&program).expect("layouts");
+    let error = Type::TomlError;
+    assert_eq!(
+        layouts
+            .layout(error)
+            .map(|layout| (layout.size(), layout.align())),
+        Some((16, 8))
+    );
+    assert_eq!(layouts.payload_offset(error), Some(8));
+    assert_eq!(layouts.variant_field_offset(error, 0, 0), Some(8));
+    for tag in 1..=4 {
+        assert_eq!(layouts.variant_field_offset(error, tag, 0), None);
+    }
+
+    let result = layouts
+        .layout(Type::TomlDocumentResult)
+        .expect("document result layout");
+    assert_eq!((result.size(), result.align()), (24, 8));
+}
+
+#[test]
 fn async_frames_preserve_payload_offsets_and_reserve_the_hidden_header() {
     let program = program(
         "\

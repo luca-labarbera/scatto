@@ -288,6 +288,10 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
                 | Inst::JsonAsBool { result, .. }
                 | Inst::JsonAsFloat { result, .. }
                 | Inst::JsonIsNull { result, .. }
+                | Inst::TomlParse { result, .. }
+                | Inst::TomlGetString { result, .. }
+                | Inst::TomlGetInt { result, .. }
+                | Inst::TomlGetBool { result, .. }
                 | Inst::TestAssertEqInt { result, .. }
                 | Inst::TestAssertBool { result, .. }
                 | Inst::SqliteCall { result, .. } => ids.push(*result),
@@ -1010,6 +1014,70 @@ fn keys(value: Value) -> Result<Array<String>, JsonError> {
         instructions
             .iter()
             .any(|instruction| matches!(instruction, Inst::JsonAsInt { .. }))
+    );
+}
+
+#[test]
+fn toml_builtins_lower_to_typed_verified_mir_operations() {
+    let program = lower_source(
+        "\
+import std.toml
+
+fn parse(text: String) -> Result<TomlDocument, TomlError> {
+    return toml.parse(text)
+}
+
+fn read_string(document: TomlDocument, path: String) -> Result<String, TomlError> {
+    return toml.get_string(document, path)
+}
+
+fn read_int(document: TomlDocument, path: String) -> Result<Int, TomlError> {
+    return toml.get_int(document, path)
+}
+
+fn read_bool(document: TomlDocument, path: String) -> Result<Bool, TomlError> {
+    return toml.get_bool(document, path)
+}
+
+fn inspect(error: TomlError) -> Int {
+    return match error {
+        TomlError.Syntax(offset) => offset,
+        TomlError.Limit => 1,
+        TomlError.InvalidPath => 2,
+        TomlError.Missing => 3,
+        TomlError.WrongType => 4,
+    }
+}
+
+fn main() -> Unit {
+}
+",
+    );
+    let instructions = program
+        .functions
+        .iter()
+        .flat_map(|function| &function.blocks)
+        .flat_map(|block| &block.instructions)
+        .collect::<Vec<_>>();
+    assert!(
+        instructions
+            .iter()
+            .any(|instruction| matches!(instruction, Inst::TomlParse { .. }))
+    );
+    assert!(
+        instructions
+            .iter()
+            .any(|instruction| matches!(instruction, Inst::TomlGetString { .. }))
+    );
+    assert!(
+        instructions
+            .iter()
+            .any(|instruction| matches!(instruction, Inst::TomlGetInt { .. }))
+    );
+    assert!(
+        instructions
+            .iter()
+            .any(|instruction| matches!(instruction, Inst::TomlGetBool { .. }))
     );
 }
 

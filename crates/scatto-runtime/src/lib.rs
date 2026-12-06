@@ -31,6 +31,8 @@ pub mod reactor;
 mod regex_runtime;
 mod sqlite;
 mod sqlite_value;
+mod toml_core;
+mod toml_runtime;
 
 // These values are mirrored in `scatto-abi`; native trap fixtures verify the
 // stable symbol and code contract end to end.
@@ -736,6 +738,7 @@ const OBJECT_KIND_MAP: u16 = 4;
 const OBJECT_KIND_JSON: u16 = 5;
 const OBJECT_KIND_HTML_DOCUMENT: u16 = 6;
 const OBJECT_KIND_HTML_NODE: u16 = 7;
+const OBJECT_KIND_TOML: u16 = scatto_abi::OBJECT_KIND_TOML;
 
 const ROOT_KIND_SCALAR: u16 = 4;
 const ROOT_KIND_ARRAY: u16 = 5;
@@ -1344,6 +1347,7 @@ fn validate_object_descriptor(descriptor: usize) -> &'static ObjectDescriptor {
             | OBJECT_KIND_JSON
             | OBJECT_KIND_HTML_DOCUMENT
             | OBJECT_KIND_HTML_NODE
+            | OBJECT_KIND_TOML
     ) {
         runtime_failure("scatto runtime: invalid object kind\n");
     }
@@ -1892,7 +1896,7 @@ fn scan_object(header_address: usize, objects: &HashMap<usize, usize>, worklist:
             scan_array_object(payload, payload_size, descriptor, objects, worklist)
         }
         OBJECT_KIND_MAP => scan_map_object(payload, payload_size, descriptor, objects, worklist),
-        OBJECT_KIND_JSON | OBJECT_KIND_HTML_DOCUMENT => {}
+        OBJECT_KIND_JSON | OBJECT_KIND_HTML_DOCUMENT | OBJECT_KIND_TOML => {}
         OBJECT_KIND_HTML_NODE => {
             if payload_size != html::HTML_NODE_SIZE {
                 runtime_failure("scatto runtime: invalid HTML node handle size\n");

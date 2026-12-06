@@ -134,6 +134,12 @@ impl Type {
     pub const RegexBoolResult: Self = Self(120);
     pub const RegexFindResult: Self = Self(121);
     pub const RegexStringResult: Self = Self(122);
+    pub const TomlDocument: Self = Self(123);
+    pub const TomlError: Self = Self(124);
+    pub const TomlDocumentResult: Self = Self(125);
+    pub const TomlStringResult: Self = Self(126);
+    pub const TomlIntResult: Self = Self(127);
+    pub const TomlBoolResult: Self = Self(128);
 
     pub const Int: Self = Self::I64;
     pub const Float: Self = Self::F64;
@@ -243,6 +249,7 @@ pub enum TypeKind {
     RandomError,
     JsonValue,
     JsonError,
+    TomlError,
     HtmlDocument,
     HtmlNode,
     HtmlError,
@@ -301,6 +308,7 @@ pub enum OpaqueKind {
     DbError,
     SqlValue,
     SqlKind,
+    TomlDocument,
 }
 
 impl TypeKind {
@@ -718,6 +726,27 @@ impl Default for TypeTable {
                 Type::RegexStringResult,
                 TypeKind::Result(Type::String, Type::RegexError),
             ),
+            (
+                Type::TomlDocument,
+                TypeKind::Opaque(OpaqueKind::TomlDocument),
+            ),
+            (Type::TomlError, TypeKind::TomlError),
+            (
+                Type::TomlDocumentResult,
+                TypeKind::Result(Type::TomlDocument, Type::TomlError),
+            ),
+            (
+                Type::TomlStringResult,
+                TypeKind::Result(Type::String, Type::TomlError),
+            ),
+            (
+                Type::TomlIntResult,
+                TypeKind::Result(Type::Int, Type::TomlError),
+            ),
+            (
+                Type::TomlBoolResult,
+                TypeKind::Result(Type::Bool, Type::TomlError),
+            ),
         ] {
             table.insert_fixed(id, kind);
         }
@@ -808,6 +837,7 @@ impl TypeTable {
             | TypeKind::RandomError
             | TypeKind::JsonValue
             | TypeKind::JsonError
+            | TypeKind::TomlError
             | TypeKind::HtmlDocument
             | TypeKind::HtmlNode
             | TypeKind::HtmlError
@@ -894,6 +924,7 @@ impl TypeTable {
             | TypeKind::RandomError
             | TypeKind::JsonValue
             | TypeKind::JsonError
+            | TypeKind::TomlError
             | TypeKind::HtmlDocument
             | TypeKind::HtmlNode
             | TypeKind::HtmlError
@@ -960,6 +991,7 @@ impl TypeTable {
             | TypeKind::RandomError
             | TypeKind::JsonValue
             | TypeKind::JsonError
+            | TypeKind::TomlError
             | TypeKind::HtmlDocument
             | TypeKind::HtmlNode
             | TypeKind::HtmlError
@@ -1030,6 +1062,7 @@ impl TypeTable {
             | TypeKind::RandomError
             | TypeKind::JsonValue
             | TypeKind::JsonError
+            | TypeKind::TomlError
             | TypeKind::HtmlDocument
             | TypeKind::HtmlNode
             | TypeKind::HtmlError
@@ -1109,6 +1142,7 @@ impl TypeTable {
             TypeKind::RandomError => "RandomError".to_owned(),
             TypeKind::JsonValue => "Value".to_owned(),
             TypeKind::JsonError => "JsonError".to_owned(),
+            TypeKind::TomlError => "TomlError".to_owned(),
             TypeKind::HtmlDocument => "HtmlDocument".to_owned(),
             TypeKind::HtmlNode => "HtmlNode".to_owned(),
             TypeKind::HtmlError => "HtmlError".to_owned(),
@@ -1132,6 +1166,7 @@ impl TypeTable {
             TypeKind::Opaque(OpaqueKind::DbError) => "DbError".to_owned(),
             TypeKind::Opaque(OpaqueKind::SqlValue) => "SqlValue".to_owned(),
             TypeKind::Opaque(OpaqueKind::SqlKind) => "SqlKind".to_owned(),
+            TypeKind::Opaque(OpaqueKind::TomlDocument) => "TomlDocument".to_owned(),
             TypeKind::Array(element) => format!("Array<{}>", self.name(*element)),
             TypeKind::Task(payload) => format!("Task<{}>", self.name(*payload)),
             TypeKind::Map(key, value) => {

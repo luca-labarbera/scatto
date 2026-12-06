@@ -210,6 +210,7 @@ pub enum Constructor {
     EnvError(EnvErrorVariant),
     RandomError(RandomErrorVariant),
     JsonError(JsonErrorVariant),
+    TomlError(TomlErrorVariant),
     HtmlError(HtmlErrorVariant),
     RegexError(RegexErrorVariant),
     HttpError(HttpErrorVariant),
@@ -495,6 +496,46 @@ pub enum JsonErrorVariant {
     Range,
     Limit,
     DuplicateKey,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum TomlErrorVariant {
+    Syntax,
+    Limit,
+    InvalidPath,
+    Missing,
+    WrongType,
+}
+
+impl TomlErrorVariant {
+    pub const ALL: [Self; 5] = [
+        Self::Syntax,
+        Self::Limit,
+        Self::InvalidPath,
+        Self::Missing,
+        Self::WrongType,
+    ];
+
+    pub const fn index(self) -> u32 {
+        match self {
+            Self::Syntax => 0,
+            Self::Limit => 1,
+            Self::InvalidPath => 2,
+            Self::Missing => 3,
+            Self::WrongType => 4,
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "Syntax" => Some(Self::Syntax),
+            "Limit" => Some(Self::Limit),
+            "InvalidPath" => Some(Self::InvalidPath),
+            "Missing" => Some(Self::Missing),
+            "WrongType" => Some(Self::WrongType),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -868,6 +909,7 @@ pub enum BuiltinModule {
     StdTime,
     StdRandom,
     StdJson,
+    StdToml,
     StdHtml,
     StdRegex,
     StdTask,
@@ -892,6 +934,7 @@ impl BuiltinModule {
             Self::StdTime => "std.time",
             Self::StdRandom => "std.random",
             Self::StdJson => "std.json",
+            Self::StdToml => "std.toml",
             Self::StdHtml => "std.html",
             Self::StdRegex => "std.regex",
             Self::StdTask => "std.task",
@@ -916,6 +959,7 @@ impl BuiltinModule {
             "std.time" => Some(Self::StdTime),
             "std.random" => Some(Self::StdRandom),
             "std.json" => Some(Self::StdJson),
+            "std.toml" => Some(Self::StdToml),
             "std.html" => Some(Self::StdHtml),
             "std.regex" => Some(Self::StdRegex),
             "std.task" => Some(Self::StdTask),
@@ -960,6 +1004,10 @@ pub enum BuiltinFunction {
     JsonAsBool,
     JsonAsFloat,
     JsonIsNull,
+    TomlParse,
+    TomlGetString,
+    TomlGetInt,
+    TomlGetBool,
     HtmlParse,
     HtmlSelect,
     HtmlText,
@@ -1112,6 +1160,10 @@ impl BuiltinFunction {
         Self::JsonAsBool,
         Self::JsonAsFloat,
         Self::JsonIsNull,
+        Self::TomlParse,
+        Self::TomlGetString,
+        Self::TomlGetInt,
+        Self::TomlGetBool,
         Self::HtmlParse,
         Self::HtmlSelect,
         Self::HtmlText,
@@ -1260,6 +1312,10 @@ impl BuiltinFunction {
             Self::JsonAsBool => "as_bool",
             Self::JsonAsFloat => "as_float",
             Self::JsonIsNull => "is_null",
+            Self::TomlParse => "parse",
+            Self::TomlGetString => "get_string",
+            Self::TomlGetInt => "get_int",
+            Self::TomlGetBool => "get_bool",
             Self::HtmlParse => "parse",
             Self::HtmlSelect => "select",
             Self::HtmlText => "text",
@@ -1404,6 +1460,9 @@ impl BuiltinFunction {
             | Self::JsonAsString
             | Self::JsonAsInt => BuiltinModule::StdJson,
             Self::JsonAsBool | Self::JsonAsFloat | Self::JsonIsNull => BuiltinModule::StdJson,
+            Self::TomlParse | Self::TomlGetString | Self::TomlGetInt | Self::TomlGetBool => {
+                BuiltinModule::StdToml
+            }
             Self::HtmlParse | Self::HtmlSelect | Self::HtmlText | Self::HtmlAttribute => {
                 BuiltinModule::StdHtml
             }
@@ -1557,6 +1616,10 @@ impl BuiltinFunction {
             Self::TimeMonotonicMs | Self::TimeUnixMs => &[],
             Self::RandomSecureBytes => &[Type::Int],
             Self::JsonParse => &[Type::String],
+            Self::TomlParse => &[Type::String],
+            Self::TomlGetString | Self::TomlGetInt | Self::TomlGetBool => {
+                &[Type::TomlDocument, Type::String]
+            }
             Self::HtmlParse => &[Type::String],
             Self::HtmlSelect => &[Type::HtmlDocument, Type::String],
             Self::HtmlText => &[Type::HtmlNode],
@@ -1706,6 +1769,10 @@ impl BuiltinFunction {
             Self::TimeMonotonicMs | Self::TimeUnixMs => Type::Int,
             Self::RandomSecureBytes => Type::BytesRandomResult,
             Self::JsonParse | Self::JsonField | Self::JsonArrayGet => Type::JsonValueResult,
+            Self::TomlParse => Type::TomlDocumentResult,
+            Self::TomlGetString => Type::TomlStringResult,
+            Self::TomlGetInt => Type::TomlIntResult,
+            Self::TomlGetBool => Type::TomlBoolResult,
             Self::HtmlParse => Type::HtmlDocumentResult,
             Self::HtmlSelect => Type::HtmlNodeArrayResult,
             Self::HtmlText => Type::HtmlStringResult,
@@ -1880,6 +1947,10 @@ impl BuiltinFunction {
             | Self::JsonAsBool
             | Self::JsonAsFloat
             | Self::JsonIsNull
+            | Self::TomlParse
+            | Self::TomlGetString
+            | Self::TomlGetInt
+            | Self::TomlGetBool
             | Self::HtmlParse
             | Self::HtmlSelect
             | Self::HtmlText
@@ -2046,6 +2117,10 @@ impl BuiltinFunction {
             (BuiltinModule::StdJson, "as_bool") => Some(Self::JsonAsBool),
             (BuiltinModule::StdJson, "as_float") => Some(Self::JsonAsFloat),
             (BuiltinModule::StdJson, "is_null") => Some(Self::JsonIsNull),
+            (BuiltinModule::StdToml, "parse") => Some(Self::TomlParse),
+            (BuiltinModule::StdToml, "get_string") => Some(Self::TomlGetString),
+            (BuiltinModule::StdToml, "get_int") => Some(Self::TomlGetInt),
+            (BuiltinModule::StdToml, "get_bool") => Some(Self::TomlGetBool),
             (BuiltinModule::StdHtml, "parse") => Some(Self::HtmlParse),
             (BuiltinModule::StdHtml, "select") => Some(Self::HtmlSelect),
             (BuiltinModule::StdHtml, "text") => Some(Self::HtmlText),

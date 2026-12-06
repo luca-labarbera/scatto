@@ -340,6 +340,10 @@ pub(crate) fn instruction_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::JsonAsBool { result, .. }
         | Inst::JsonAsFloat { result, .. }
         | Inst::JsonIsNull { result, .. }
+        | Inst::TomlParse { result, .. }
+        | Inst::TomlGetString { result, .. }
+        | Inst::TomlGetInt { result, .. }
+        | Inst::TomlGetBool { result, .. }
         | Inst::RegexCompile { result, .. }
         | Inst::RegexIsMatch { result, .. }
         | Inst::RegexFind { result, .. }
@@ -482,6 +486,10 @@ pub(crate) fn instruction_uses(instruction: &Inst) -> Vec<ValueId> {
         Inst::PathJoin { base, child, .. } => vec![*base, *child],
         Inst::RandomSecureBytes { length, .. } => vec![*length],
         Inst::JsonParse { input, .. } => vec![*input],
+        Inst::TomlParse { input, .. } => vec![*input],
+        Inst::TomlGetString { document, path, .. }
+        | Inst::TomlGetInt { document, path, .. }
+        | Inst::TomlGetBool { document, path, .. } => vec![*document, *path],
         Inst::RegexCompile { source, .. } => vec![*source],
         Inst::RegexIsMatch { pattern, input, .. } => vec![*pattern, *input],
         Inst::RegexFind { pattern, input, .. } => vec![*pattern, *input],

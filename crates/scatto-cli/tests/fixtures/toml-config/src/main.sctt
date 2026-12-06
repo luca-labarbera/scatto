@@ -1,0 +1,115 @@
+import std.io
+import std.toml as toml
+
+fn main() -> Unit effects [Console] {
+    let _printed = match inspect() {
+        Ok(_) => io.print("toml-config-ok"),
+        Err(_) => io.print("toml-config-failed"),
+    }
+}
+
+fn string_error_code(result: Result<String, TomlError>) -> Int {
+    let code = match result {
+        Ok(_) => 0,
+        Err(TomlError.Syntax(_)) => 1,
+        Err(TomlError.Limit) => 2,
+        Err(TomlError.InvalidPath) => 3,
+        Err(TomlError.Missing) => 4,
+        Err(TomlError.WrongType) => 5,
+    }
+    return code
+}
+
+fn int_error_code(result: Result<Int, TomlError>) -> Int {
+    let code = match result {
+        Ok(_) => 0,
+        Err(TomlError.Syntax(_)) => 1,
+        Err(TomlError.Limit) => 2,
+        Err(TomlError.InvalidPath) => 3,
+        Err(TomlError.Missing) => 4,
+        Err(TomlError.WrongType) => 5,
+    }
+    return code
+}
+
+fn bool_error_code(result: Result<Bool, TomlError>) -> Int {
+    let code = match result {
+        Ok(_) => 0,
+        Err(TomlError.Syntax(_)) => 1,
+        Err(TomlError.Limit) => 2,
+        Err(TomlError.InvalidPath) => 3,
+        Err(TomlError.Missing) => 4,
+        Err(TomlError.WrongType) => 5,
+    }
+    return code
+}
+
+fn document_error_code(result: Result<TomlDocument, TomlError>) -> Int {
+    let code = match result {
+        Ok(_) => 0,
+        Err(TomlError.Syntax(_)) => 1,
+        Err(TomlError.Limit) => 2,
+        Err(TomlError.InvalidPath) => 3,
+        Err(TomlError.Missing) => 4,
+        Err(TomlError.WrongType) => 5,
+    }
+    return code
+}
+
+fn duplicate_key_offset() -> Int {
+    let result = toml.parse("name = \"first\"\nname = \"second\"\n")
+    let offset = match result {
+        Ok(_) => -1,
+        Err(TomlError.Syntax(value)) => value,
+        Err(_) => -2,
+    }
+    return offset
+}
+
+fn retained_string() -> Result<String, TomlError> {
+    let document = toml.parse("name = \"copied-after-doc-drop\"\n")?
+    return toml.get_string(document, "/name")
+}
+
+fn inspect() -> Result<Unit, TomlError> effects [Console] {
+    let document = toml.parse("title = \"Scatto\"\ncount = 7\nenabled = true\ndisabled = false\nempty = \"\"\n\"a/b~c\" = \"slash-and-tilde\"\n\"dot.key\" = \"literal-dot\"\n\"\" = \"empty-key\"\nfloating = 1.5\nitems = [1, 2]\ncreated = 1979-05-27\nscalar = \"leaf\"\n[server]\nport = 8080\n[literal]\ndot = \"nested-dot\"\n[server.tls]\nenabled = true\n")?
+
+    io.print(toml.get_string(document, "/title")?)
+    io.print_int(toml.get_int(document, "/count")?)
+    print_bool(toml.get_bool(document, "/enabled")?)
+    print_bool(toml.get_bool(document, "/disabled")?)
+    io.print(toml.get_string(document, "/dot.key")?)
+    io.print(toml.get_string(document, "/literal/dot")?)
+    io.print(toml.get_string(document, "/a~1b~0c")?)
+    io.print(toml.get_string(document, "/")?)
+    io.print(toml.get_string(document, "/empty")?)
+    io.print_int(toml.get_int(document, "/server/port")?)
+    print_bool(toml.get_bool(document, "/server/tls/enabled")?)
+
+    io.print_int(string_error_code(toml.get_string(document, "")))
+    io.print_int(string_error_code(toml.get_string(document, "/missing")))
+    io.print_int(string_error_code(toml.get_string(document, "/bad~2path")))
+    io.print_int(string_error_code(toml.get_string(document, "/count")))
+    io.print_int(int_error_code(toml.get_int(document, "/floating")))
+    io.print_int(bool_error_code(toml.get_bool(document, "/title")))
+    io.print_int(string_error_code(toml.get_string(document, "/scalar/child")))
+    io.print_int(string_error_code(toml.get_string(document, "/floating")))
+    io.print_int(string_error_code(toml.get_string(document, "/created")))
+    io.print_int(string_error_code(toml.get_string(document, "/items")))
+    io.print_int(document_error_code(toml.parse("name = [\n")))
+    io.print_int(duplicate_key_offset())
+
+    let copied = retained_string()?
+    let pressure_document = toml.parse("allocated = \"after original document was dropped\"\n")?
+    let _pressure = toml.get_string(pressure_document, "/allocated")?
+    io.print(copied)
+    return Ok(())
+}
+
+fn print_bool(value: Bool) -> Unit effects [Console] {
+    if value {
+        io.print_int(1)
+    } else {
+        io.print_int(0)
+    }
+}

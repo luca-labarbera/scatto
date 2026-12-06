@@ -2503,6 +2503,107 @@ fn verify_instruction(
                 seen_values,
             )
         }
+        Inst::TomlParse { result, input } => {
+            if value_type(function, block, *input, values)? != Type::String {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "toml.parse input must be String",
+                ));
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::TomlDocumentResult,
+                values,
+                seen_values,
+            )
+        }
+        Inst::TomlGetString {
+            result,
+            document,
+            path,
+        } => {
+            if value_type(function, block, *document, values)? != Type::TomlDocument {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "toml.get_string document must be TomlDocument",
+                ));
+            }
+            if value_type(function, block, *path, values)? != Type::String {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "toml.get_string path must be String",
+                ));
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::TomlStringResult,
+                values,
+                seen_values,
+            )
+        }
+        Inst::TomlGetInt {
+            result,
+            document,
+            path,
+        } => {
+            if value_type(function, block, *document, values)? != Type::TomlDocument {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "toml.get_int document must be TomlDocument",
+                ));
+            }
+            if value_type(function, block, *path, values)? != Type::String {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "toml.get_int path must be String",
+                ));
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::TomlIntResult,
+                values,
+                seen_values,
+            )
+        }
+        Inst::TomlGetBool {
+            result,
+            document,
+            path,
+        } => {
+            if value_type(function, block, *document, values)? != Type::TomlDocument {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "toml.get_bool document must be TomlDocument",
+                ));
+            }
+            if value_type(function, block, *path, values)? != Type::String {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "toml.get_bool path must be String",
+                ));
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::TomlBoolResult,
+                values,
+                seen_values,
+            )
+        }
         Inst::RegexCompile { result, source } => {
             for (argument, expected) in [(*source, Type::String)] {
                 if value_type(function, block, argument, values)? != expected {
@@ -3383,6 +3484,15 @@ fn aggregate_field_types(
                 "JsonError construction requires tag 0..=5",
             )),
         },
+        TypeKind::TomlError => match variant {
+            Some(0) => Ok(vec![Type::Int]),
+            Some(1..=4) => Ok(Vec::new()),
+            _ => Err(function_error(
+                function,
+                Some(block),
+                "TomlError construction requires tag 0..=4",
+            )),
+        },
         TypeKind::RegexError => match variant {
             Some(0..=5) => Ok(Vec::new()),
             _ => Err(function_error(
@@ -3596,6 +3706,15 @@ fn tag_payload_types(
                 format!("JsonError tag {tag} is outside the closed tag set"),
             )),
         },
+        TypeKind::TomlError => match tag {
+            0 => Ok(vec![Type::Int]),
+            1..=4 => Ok(Vec::new()),
+            _ => Err(function_error(
+                function,
+                Some(block),
+                format!("TomlError tag {tag} is outside the closed tag set"),
+            )),
+        },
         TypeKind::RegexError => match tag {
             0..=5 => Ok(Vec::new()),
             _ => Err(function_error(
@@ -3765,6 +3884,7 @@ fn is_equality_capable(program: &Program, layouts: &Layouts, ty: Type, depth: us
         | TypeKind::EnvError
         | TypeKind::RandomError
         | TypeKind::JsonError
+        | TypeKind::TomlError
         | TypeKind::HtmlError
         | TypeKind::RegexError
         | TypeKind::PathError

@@ -1610,3 +1610,96 @@ fn main() -> Unit {
     );
     assert!(BuiltinFunction::PathNormalize.effects().is_empty());
 }
+
+#[test]
+fn std_toml_resolves_to_the_documented_pure_signatures() {
+    let analysis = analyze_sources(&[(
+        "src/main.sctt",
+        "\
+import std.toml
+
+fn parse(source: String) -> Result<TomlDocument, TomlError> {
+    return toml.parse(source)
+}
+
+fn read_string(document: TomlDocument, path: String) -> Result<String, TomlError> {
+    return toml.get_string(document, path)
+}
+
+fn read_int(document: TomlDocument, path: String) -> Result<Int, TomlError> {
+    return toml.get_int(document, path)
+}
+
+fn read_bool(document: TomlDocument, path: String) -> Result<Bool, TomlError> {
+    return toml.get_bool(document, path)
+}
+",
+    )]);
+
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:?}",
+        analysis.diagnostics
+    );
+
+    let main_module = module(&analysis, "src/main.sctt");
+    assert_eq!(
+        main_module.imports[0].target,
+        Some(scatto_hir::ModuleTarget::Builtin(
+            scatto_hir::BuiltinModule::StdToml
+        ))
+    );
+    assert_eq!(
+        analysis.types.kind(Type::TomlDocument),
+        &scatto_hir::TypeKind::Opaque(scatto_hir::OpaqueKind::TomlDocument)
+    );
+    assert_eq!(
+        scatto_hir::TomlErrorVariant::ALL.map(scatto_hir::TomlErrorVariant::index),
+        [0, 1, 2, 3, 4]
+    );
+
+    let expected = [
+        (
+            BuiltinFunction::TomlParse,
+            &[Type::String][..],
+            Type::TomlDocumentResult,
+        ),
+        (
+            BuiltinFunction::TomlGetString,
+            &[Type::TomlDocument, Type::String][..],
+            Type::TomlStringResult,
+        ),
+        (
+            BuiltinFunction::TomlGetInt,
+            &[Type::TomlDocument, Type::String][..],
+            Type::TomlIntResult,
+        ),
+        (
+            BuiltinFunction::TomlGetBool,
+            &[Type::TomlDocument, Type::String][..],
+            Type::TomlBoolResult,
+        ),
+    ];
+    for (builtin, parameters, result) in expected {
+        assert_eq!(builtin.module(), scatto_hir::BuiltinModule::StdToml);
+        assert_eq!(builtin.parameter_types(), parameters);
+        assert_eq!(builtin.return_type(), result);
+        assert!(builtin.effects().is_empty());
+    }
+    assert_eq!(
+        calls(function(&analysis, "src/main.sctt", "parse")),
+        [CallTarget::Builtin(BuiltinFunction::TomlParse)]
+    );
+    assert_eq!(
+        calls(function(&analysis, "src/main.sctt", "read_string")),
+        [CallTarget::Builtin(BuiltinFunction::TomlGetString)]
+    );
+    assert_eq!(
+        calls(function(&analysis, "src/main.sctt", "read_int")),
+        [CallTarget::Builtin(BuiltinFunction::TomlGetInt)]
+    );
+    assert_eq!(
+        calls(function(&analysis, "src/main.sctt", "read_bool")),
+        [CallTarget::Builtin(BuiltinFunction::TomlGetBool)]
+    );
+}

@@ -454,3 +454,23 @@ is validated. Parameter count mismatch is an error. Transaction ownership,
 consuming commit/rollback and rollback-on-scope-exit remain future work. Remote
 database access additionally requires Network/Task. Additional packages in
 10 each receive ADR/API contract when their gate is reached.
+
+## TOML configuration (X3.17)
+
+```text
+std.toml.parse(source: String) -> Result<TomlDocument, TomlError>
+std.toml.get_string(document: TomlDocument, path: String) -> Result<String, TomlError>
+std.toml.get_int(document: TomlDocument, path: String) -> Result<Int, TomlError>
+std.toml.get_bool(document: TomlDocument, path: String) -> Result<Bool, TomlError>
+```
+
+All operations are pure. Paths use an empty string for the root table and
+slash-delimited exact key segments. Encode a tilde as `~0` and a slash as
+`~1`. For example, `/server/host` selects key `host` under table `server`,
+while `/server.host` selects one literal key. A getter returns `Missing`
+for a missing path and `WrongType` for a present value outside its exact
+type. A malformed path returns `InvalidPath`.
+
+`parse` uses the pinned TOML parser and reports `Syntax(offset)` with a
+zero-based UTF-8 byte offset. `Limit` covers the input, snapshot, path and
+structural limits listed in [ADR 0152](../adr/0152-bounded-toml-configuration.md).

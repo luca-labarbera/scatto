@@ -703,6 +703,25 @@ pub enum Inst {
         result: ValueId,
         value: ValueId,
     },
+    TomlParse {
+        result: ValueId,
+        input: ValueId,
+    },
+    TomlGetString {
+        result: ValueId,
+        document: ValueId,
+        path: ValueId,
+    },
+    TomlGetInt {
+        result: ValueId,
+        document: ValueId,
+        path: ValueId,
+    },
+    TomlGetBool {
+        result: ValueId,
+        document: ValueId,
+        path: ValueId,
+    },
     RegexCompile {
         result: ValueId,
         source: ValueId,

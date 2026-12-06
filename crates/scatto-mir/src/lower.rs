@@ -1590,6 +1590,61 @@ impl<'a> FunctionLowerer<'a> {
                             input: *input,
                         })
                     }
+                    CallTarget::Builtin(BuiltinFunction::TomlParse) => {
+                        let [input] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "toml.parse requires exactly one checked argument",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::TomlParse {
+                            result,
+                            input: *input,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::TomlGetString) => {
+                        let [document, path] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "toml.get_string requires a document and path",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::TomlGetString {
+                            result,
+                            document: *document,
+                            path: *path,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::TomlGetInt) => {
+                        let [document, path] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "toml.get_int requires a document and path",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::TomlGetInt {
+                            result,
+                            document: *document,
+                            path: *path,
+                        })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::TomlGetBool) => {
+                        let [document, path] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "toml.get_bool requires a document and path",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::TomlGetBool {
+                            result,
+                            document: *document,
+                            path: *path,
+                        })
+                    }
                     CallTarget::Builtin(BuiltinFunction::RegexCompile) => {
                         let [source] = values.as_slice() else {
                             return Err(self.invalid(
@@ -2927,6 +2982,11 @@ impl<'a> FunctionLowerer<'a> {
                 0..=5 => Ok(vec![Type::String]),
                 _ => Err(self.invalid("invalid JsonError tag during MIR lowering", None)),
             },
+            scatto_hir::TypeKind::TomlError => match tag {
+                0 => Ok(vec![Type::Int]),
+                1..=4 => Ok(Vec::new()),
+                _ => Err(self.invalid("invalid TomlError tag during MIR lowering", None)),
+            },
             scatto_hir::TypeKind::RegexError => match tag {
                 0..=5 => Ok(Vec::new()),
                 _ => Err(self.invalid("invalid RegexError tag during MIR lowering", None)),
@@ -3286,6 +3346,10 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::JsonAsBool { result, .. }
             | Inst::JsonAsFloat { result, .. }
             | Inst::JsonIsNull { result, .. }
+            | Inst::TomlParse { result, .. }
+            | Inst::TomlGetString { result, .. }
+            | Inst::TomlGetInt { result, .. }
+            | Inst::TomlGetBool { result, .. }
             | Inst::RegexCompile { result, .. }
             | Inst::RegexIsMatch { result, .. }
             | Inst::RegexFind { result, .. }
@@ -3416,6 +3480,7 @@ fn constructor_tag(constructor: Constructor) -> u32 {
         Constructor::EnvError(variant) => variant.index(),
         Constructor::RandomError(variant) => variant.index(),
         Constructor::JsonError(variant) => variant.index(),
+        Constructor::TomlError(variant) => variant.index(),
         Constructor::RegexError(variant) => variant.index(),
         Constructor::HtmlError(variant) => variant.index(),
         Constructor::HttpError(variant) => variant.index(),

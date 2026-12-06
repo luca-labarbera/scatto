@@ -738,6 +738,10 @@ fn infer_value_types(
             Inst::HtmlSelect { .. } => Some(Type::HtmlNodeArrayResult),
             Inst::HtmlText { .. } => Some(Type::HtmlStringResult),
             Inst::HtmlAttribute { .. } => Some(Type::OptionString),
+            Inst::TomlParse { .. } => Some(Type::TomlDocumentResult),
+            Inst::TomlGetString { .. } => Some(Type::TomlStringResult),
+            Inst::TomlGetInt { .. } => Some(Type::TomlIntResult),
+            Inst::TomlGetBool { .. } => Some(Type::TomlBoolResult),
             _ => None,
         };
         if let (Some(result), Some(ty)) = (inst_result(instruction), inferred) {
@@ -850,6 +854,10 @@ fn inst_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::JsonAsBool { result, .. }
         | Inst::JsonAsFloat { result, .. }
         | Inst::JsonIsNull { result, .. }
+        | Inst::TomlParse { result, .. }
+        | Inst::TomlGetString { result, .. }
+        | Inst::TomlGetInt { result, .. }
+        | Inst::TomlGetBool { result, .. }
         | Inst::RegexCompile { result, .. }
         | Inst::RegexIsMatch { result, .. }
         | Inst::RegexFind { result, .. }
@@ -998,6 +1006,10 @@ fn inst_uses(instruction: &Inst) -> Vec<ValueId> {
         Inst::EnvGet { name, .. } => vec![*name],
         Inst::RandomSecureBytes { length, .. } => vec![*length],
         Inst::JsonParse { input, .. } => vec![*input],
+        Inst::TomlParse { input, .. } => vec![*input],
+        Inst::TomlGetString { document, path, .. }
+        | Inst::TomlGetInt { document, path, .. }
+        | Inst::TomlGetBool { document, path, .. } => vec![*document, *path],
         Inst::RegexCompile { source, .. } => vec![*source],
         Inst::RegexIsMatch { pattern, input, .. } => vec![*pattern, *input],
         Inst::RegexFind { pattern, input, .. } => vec![*pattern, *input],
@@ -1252,6 +1264,13 @@ fn remap_instruction(mut instruction: Inst, remap: &BTreeMap<ValueId, ValueId>) 
         Inst::EnvGet { name, .. } => apply(name),
         Inst::RandomSecureBytes { length, .. } => apply(length),
         Inst::JsonParse { input, .. } => apply(input),
+        Inst::TomlParse { input, .. } => apply(input),
+        Inst::TomlGetString { document, path, .. }
+        | Inst::TomlGetInt { document, path, .. }
+        | Inst::TomlGetBool { document, path, .. } => {
+            apply(document);
+            apply(path);
+        }
         Inst::RegexCompile { source, .. } => {
             apply(source);
         }

@@ -15,7 +15,7 @@ use crate::{
     IndexErrorVariant, JsonErrorVariant, LocalBinding, LocalId, LocalKind, ModuleId, ModuleTarget,
     NumericErrorVariant, Parameter, PathErrorVariant, RandomErrorVariant, RegexErrorVariant,
     ServerActionVariant, ServerErrorVariant, ServerMethodVariant, TaskErrorVariant,
-    TextErrorVariant, Type, UnaryOp, ValueRef, Visibility,
+    TextErrorVariant, TomlErrorVariant, Type, UnaryOp, ValueRef, Visibility,
 };
 
 pub(crate) fn resolve_bodies(
@@ -946,6 +946,11 @@ impl<'a, 'd> Resolver<'a, 'd> {
                 && let Some(variant) = JsonErrorVariant::from_name(&parts.segments[1].text)
             {
                 return Some(Constructor::JsonError(variant));
+            }
+            if first == "TomlError"
+                && let Some(variant) = TomlErrorVariant::from_name(&parts.segments[1].text)
+            {
+                return Some(Constructor::TomlError(variant));
             }
             if first == "HtmlError"
                 && let Some(variant) = HtmlErrorVariant::from_name(&parts.segments[1].text)

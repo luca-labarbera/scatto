@@ -16,6 +16,7 @@ scatto-html = { path = "../scatto-html" }
 simdutf8 = "=0.1.5"
 regex-automata = { version = "=0.4.19", default-features = false, features = ["std", "meta", "hybrid", "dfa-onepass", "nfa-backtrack", "perf", "unicode"] }
 regex-syntax = "=0.8.12"
+toml.workspace = true
 
 [dev-dependencies]
 libc.workspace = true
