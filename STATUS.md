@@ -1,5 +1,52 @@
 # Implementation status
 
+## Datastampa login peak and packed suffix rules (D201 / ADR 0165)
+
+`5a2a19c` packs the same vendored public suffix list and IDNA aliases at
+build time. Runtime lookup follows the same exact, wildcard and exception
+rules without building an owned index. Cookie insertion and snapshot
+restore retain the scope checks. No request, response or cookie limit is
+changed.
+
+The two phase traces at the first response that initializes the old suffix
+list show 15,270 versus 2,175 live allocations, and 3,515 versus 1,433 KiB
+allocated. Resident malloc pages at that point fell from 6,064 to 3,344
+KiB. The RSS sampled at the end of the traced login fell from 22,544 to
+19,888 KiB. The final login context still includes an HTML parsing phase
+that increased RSS by approximately 1.1 MiB.
+
+Two Release runs on a Mac M4 Pro with macOS 27.3 used the same Scatto source,
+Rust executable, 240-second window and 15-second cadence. All 16 paired
+polls in each run returned the same articles for the two clients. The
+lifetime peak fell from 22.14 to 19.27 MiB, a reduction of 2.875 MiB. Rust
+peaked at 17.84 MiB in the later run. Median Scatto RSS was 16.12 and
+19.05 MiB in the separate live runs. The feed and resident page behavior
+varied between runs. The reproducible SSD benchmark
+`benchmark-rss-20261206` retains raw samples, executable hashes and phase
+traces. The benchmark run directories are `20261206-181617` and
+`20261206-183855`.
+
+The integration retains the buffered status accessor from D196 and uses
+runtime ABI 0.49.0 with client adapter ABI 6. The native HTTP and crawler
+suites passed 24 cases on macOS arm64, including cookie snapshot restore
+and streamed POST under GC stress. The transport and adapter tests passed
+69 cases on both macOS arm64 and local Linux x86_64 emulation in OrbStack.
+The pinned-list differential test ran on both hosts.
+
+The final integration, including the current main-line installer, passed
+1,383 workspace tests on macOS with 45 ignored and no failures. Workspace
+Clippy passed with warnings denied. The 10 installer checks and four
+release asset staging checks passed.
+
+```sh
+./scripts/cargo test --locked --offline --workspace --all-targets --no-fail-fast
+./scripts/cargo clippy --locked --offline --workspace --all-targets -- -D warnings
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+python3 scripts/test_install.py
+python3 scripts/test_prepare_release_assets.py
+```
+
 ## Shared public suffix list (D200 / ADR 0164)
 
 `d4170ee` keeps one immutable copy of the vendored suffix list. The session
