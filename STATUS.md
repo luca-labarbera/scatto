@@ -1,5 +1,72 @@
 # Implementation status
 
+## X3.13 typed JSON decoding (D203 / ADR 0167)
+
+`e8054f5` implements pure `std.json.decode<T>(String) -> Result<T, JsonError>`
+under runtime ABI 0.51.0. The compiler specializes each concrete target,
+including calls inside generic functions, and emits the layouts used by the
+runtime and GC. Numeric widths and refinements are checked. Public structs
+require all fields and reject unknown keys. Existing parser errors and typed
+decoding errors carry RFC 6901 paths. The decoder uses the existing JSON
+document bounds and a separate 64 MiB materialization cap.
+
+The `.sctt` integration test runs Scatto Debug and Release with GC stress.
+It covers public record and enum specializations, a result kept across
+`await`, exact integer bounds, binary32 and binary64 numbers, Base64 bytes,
+dynamic `Value` views, containers, refined values and escaped error paths.
+A separate local probe uses an array whose element layout is 16,392 bytes.
+One nullary element succeeds, 5,000 elements return `JsonError.Limit` at the
+root, and the next decode returns `42`. This probe passed with GC stress on
+both targets.
+
+Both targets use Rust 1.97.1 and SSD-backed source, Cargo cache and target
+output. macOS arm64 uses `scripts/cargo`. Linux uses the source archive of
+`e8054f5` in the local OrbStack image `scatto/m43c-linux:rust-1.97.1`, with
+`--platform linux/amd64 --network none`. Linux x86_64 is emulated on the Mac.
+The first Linux attempt stopped because the HTTP server archive path did not
+exist. The second built it before running any CLI fixture.
+
+```sh
+cargo build --locked --offline -p scatto-http-server-adapter
+cargo test --locked --offline -p scatto-cli --test json_decode --test json_builder --test json_has_field --test json_object_len
+cargo test --locked --offline -p scatto-types --test json_decode
+cargo test --locked --offline -p scatto-hir --test resolution json_decode
+cargo test --locked --offline -p scatto-syntax --test parser
+cargo test --locked --offline -p scatto-mir --test mir json_decode
+cargo test --locked --offline -p scatto-runtime --lib json
+cargo test --locked --offline -p scatto-runtime --test p_ticket_docs
+cargo test --locked --offline -p scatto-abi
+cargo clippy --locked --offline -p scatto-cli -p scatto-types -p scatto-mir -p scatto-runtime -p scatto-cranelift --all-targets -- -D warnings
+CARGO_TARGET_TMPDIR=/out/target/tmp cargo test --locked --offline -p scatto-conformance --all-targets --no-fail-fast
+```
+
+The focused Linux run passed five native JSON CLI tests, seven checker tests,
+one HIR test, 30 parser tests, three MIR tests, 22 JSON runtime tests, three
+inventory checks and nine ABI tests. One manual JSON benchmark was ignored.
+Linux Clippy passed. Conformance on the read-only source snapshot uses the
+explicit writable target temp directory and passed 58 tests with one manual
+test ignored.
+
+macOS workspace tests finished with 1,426 passed and 45 ignored. The sole
+failure compared the E2006 table label byte for byte with the diagnostic
+registry. Restoring the established label made all seven diagnostics tests
+pass on rerun. Workspace Clippy, Rust formatting, Scatto fixture formatting,
+Markdown links and the four release asset staging tests passed.
+
+```sh
+./scripts/cargo fmt --all -- --check
+./scripts/cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+./scripts/cargo test --workspace --all-targets --locked --offline --no-fail-fast
+./scripts/cargo test --locked --offline -p scatto-diagnostics --lib
+python3 scripts/check_markdown_links.py
+python3 scripts/test_prepare_release_assets.py
+```
+
+Generic encoding, the ServiceContract wire profile and the application
+request-building fixture remain separate work. See the [API guide](docs/17-library-api.md#typed-json-decoding)
+and [ADR 0167](adr/0167-json-typed-decoding.md). No hosted CI or release workflow
+was started.
+
 ## X3.13 typed JSON value construction (D202 / ADR 0166)
 
 `8933d63` adds pure scalar and empty-container constructors plus immutable
@@ -60,8 +127,8 @@ python3 scripts/check_markdown_links.py
 python3 scripts/test_prepare_release_assets.py
 ```
 
-Generic typed decoding remains open under X3.13. No hosted CI or release
-workflow was started.
+This verifies the value-construction slice. D203/ADR 0167 covers generic
+typed decoding. No hosted CI or release workflow was started.
 
 ## Datastampa login peak and packed suffix rules (D201 / ADR 0165)
 
@@ -2647,9 +2714,8 @@ Limitations:
 - `std.random.secure_bytes` copies the native fill buffer into managed `Bytes`;
   peak transient memory can approach twice the requested size, bounded by the
   64 MiB allocation limit.
-- JSON `Value` is opaque and cannot be constructed or pattern-matched at the
-  source boundary. Typed codecs, object iteration and generic `decode<T>`
-  remain deferred under ADR 0028.
+- At this milestone JSON `Value` was opaque at the source boundary. Later
+  X3.13 slices add object access, construction and generic typed decoding.
 - W4 currently measures nested managed roots and allocation stress, not
   reference-cycle construction, because the source language cannot create a
   cycle. GC-stress timing is not a normal throughput comparison.
@@ -7420,8 +7486,8 @@ Owner-approved ADR 0135/D173 and ADR 0137/D175 add pure access to arrays,
 Bool, finite Float and Null over the existing immutable JSON document. The
 array and scalar values remain shared/typed; wrong types, invalid indices and
 float overflow return path-aware `JsonError`s. Runtime ABIs 0.35.0 and 0.36.0
-add the corresponding native entries. JSON construction, typed record
-decoding and request-body generation remain open follow-ups.
+add the corresponding native entries. Later X3.13 slices add JSON
+construction and typed record decoding.
 
 Targeted verification on macOS arm64:
 

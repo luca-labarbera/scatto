@@ -204,7 +204,7 @@ not silently accepted.
 | E2003 | non-Bool condition | compare explicitly |
 | E2004 | invalid numeric literal/conversion | correct type/value |
 | E2005 | invalid field/variant | inspect declaration |
-| E2006 | wrong value or explicit type argument count | inspect signature |
+| E2006 | wrong argument count | inspect signature |
 | E2007 | illegal recursive layout | use supported indirection |
 | E2008 | immutable assignment | let mut or refactor |
 | E2010 | nonexhaustive match | add missing patterns |
