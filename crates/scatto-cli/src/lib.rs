@@ -131,6 +131,7 @@ const COMMAND_CONTRACT: &str = "contract";
 const COMMAND_ADAPTER: &str = "adapter";
 const COMMAND_VALIDATE: &str = "validate";
 const COMMAND_PIN: &str = "pin";
+const COMMAND_EXPORT_REGISTRY: &str = "export-registry";
 const COMMAND_UNPIN: &str = "unpin";
 const ARG_OLD_CONTRACT: &str = "old-contract";
 const ARG_NEW_CONTRACT: &str = "new-contract";
@@ -573,7 +574,7 @@ pub fn command() -> Command {
         )
         .subcommand(
             Command::new(COMMAND_ADAPTER)
-                .about("Validate a native adapter manifest or pin it to the project lock")
+                .about("Validate, pin and distribute native adapter packages")
                 .subcommand_required(true)
                 .arg_required_else_help(true)
                 .subcommand(
@@ -644,6 +645,17 @@ pub fn command() -> Command {
                                 .required(true)
                                 .value_name("SCOPE/NAME")
                                 .help("Direct package dependency with a native adapter pin"),
+                        ),
+                )
+                .subcommand(
+                    Command::new(COMMAND_EXPORT_REGISTRY)
+                        .about("Export the project's locked package set for offline fetch")
+                        .arg(
+                            Arg::new(ARG_OUTPUT)
+                                .long("out")
+                                .required(true)
+                                .value_name("NEW_DIR")
+                                .value_parser(clap::value_parser!(PathBuf)),
                         ),
                 ),
         )
@@ -1106,6 +1118,15 @@ where
                     stdout,
                     stderr,
                 )
+            }
+            Some((COMMAND_EXPORT_REGISTRY, matches)) => {
+                let Some(project) = open_project(stderr)? else {
+                    return Ok(EXIT_USAGE);
+                };
+                let Some(output) = matches.get_one::<PathBuf>(ARG_OUTPUT) else {
+                    return Ok(EXIT_USAGE);
+                };
+                adapter::export_registry(&project, output, stdout, stderr)
             }
             _ => {
                 command().write_help(stderr)?;

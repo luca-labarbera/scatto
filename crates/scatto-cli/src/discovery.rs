@@ -179,6 +179,22 @@ const CATALOG: &[CatalogEntry] = &[
         side_effects: &["writes_project"],
     },
     CatalogEntry {
+        path: &["adapter", "export-registry"],
+        keywords: &[
+            "native adapter",
+            "export",
+            "offline",
+            "registry",
+            "lock",
+            "package",
+        ],
+        aliases: &[
+            "export verified locked packages for offline fetch",
+            "esporta la cache portabile degli adapter e delle loro dipendenze",
+        ],
+        side_effects: &["writes_artifacts"],
+    },
+    CatalogEntry {
         path: &["contract", "hash"],
         keywords: &[
             "sha256",

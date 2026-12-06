@@ -435,6 +435,7 @@ pub(crate) fn copy_verified_archive(
         })?;
     let mut hasher = Sha256::new();
     let mut buffer = [0u8; COPY_BUFFER_BYTES];
+    let mut copied = 0u64;
     loop {
         let read = input
             .read(&mut buffer)
@@ -445,6 +446,13 @@ pub(crate) fn copy_verified_archive(
             })?;
         if read == 0 {
             break;
+        }
+        copied = copied.saturating_add(read as u64);
+        if copied > MAX_ARCHIVE_BYTES {
+            let _ = fs::remove_file(destination);
+            return Err(PackageError::UnsafeArchive(format!(
+                "compressed archive exceeds {MAX_ARCHIVE_BYTES} bytes"
+            )));
         }
         hasher.update(&buffer[..read]);
         output

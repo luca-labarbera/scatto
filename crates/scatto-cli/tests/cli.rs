@@ -1101,7 +1101,20 @@ fn package_add_fetch_check_and_native_run_are_offline_and_reproducible() {
     assert_eq!(before_fetch.status.code(), Some(3));
     assert!(String::from_utf8_lossy(&before_fetch.stderr).contains("scatto fetch"));
 
-    let fetch = project.command_with_env(&["fetch"], &[("SCATTO_REGISTRY", registry)]);
+    let export = project.command_with_env(
+        &["adapter", "export-registry", "--out", "offline-registry"],
+        &[("SCATTO_REGISTRY", registry)],
+    );
+    assert!(
+        export.status.success(),
+        "{}",
+        String::from_utf8_lossy(&export.stderr)
+    );
+    let exported_registry = project.root.join("offline-registry");
+    let fetch = project.command_with_env(
+        &["fetch"],
+        &[("SCATTO_REGISTRY", exported_registry.to_str().unwrap())],
+    );
     assert_eq!(
         fetch.status.code(),
         Some(0),

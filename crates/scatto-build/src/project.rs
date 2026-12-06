@@ -5,6 +5,7 @@ use std::io;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use scatto_cache::Cache;
@@ -22,11 +23,12 @@ use scatto_types::{
     CheckedBlock, CheckedExpr, CheckedExprKind, CheckedProgram, CheckedStmt, ElseBranch, TypedHole,
     check,
 };
+use sha2::Digest;
 
 use crate::error::ProjectError;
-use crate::packages::prepare_dependencies;
+use crate::packages::{PinnedNativeArchive, prepare_dependencies};
 use crate::permission::{entry_policy_diagnostics, restricted_execution_command};
-use crate::{BuildError, Manifest, RunPolicy};
+use crate::{BuildError, MAX_NATIVE_ADAPTER_ARTIFACT_BYTES, Manifest, RunPolicy};
 
 /// Whether the program calls a compiler-recognised `std.http` operation.
 ///
@@ -258,7 +260,7 @@ pub struct CheckOutput {
     analysis: Arc<Analysis>,
     sources: Vec<ModuleSource>,
     local_paths: Vec<String>,
-    native_adapter_archives: Vec<PathBuf>,
+    native_adapter_archives: Vec<PinnedNativeArchive>,
     checked: Option<CheckedProgram>,
     holes: Vec<TypedHole>,
     interfaces: Option<PackageInterface>,
@@ -348,7 +350,7 @@ pub(crate) struct LoadedAnalysis {
     pub(crate) analysis: Arc<Analysis>,
     pub(crate) sources: Vec<ModuleSource>,
     pub(crate) local_paths: Vec<String>,
-    pub(crate) native_adapter_archives: Vec<PathBuf>,
+    pub(crate) native_adapter_archives: Vec<PinnedNativeArchive>,
     pub(crate) revision: String,
 }
 
@@ -646,6 +648,8 @@ impl Project {
             .map_err(BuildError::Codegen)?;
         timings.codegen = Some(codegen_started.elapsed());
 
+        let staged_native_archives =
+            stage_pinned_native_archives(&native_adapter_archives, &temporary_dir)?;
         let object_write_started = Instant::now();
         let object_path = temporary_dir.join(format!("program-{}.o", std::process::id()));
         let _ = fs::remove_file(&object_path);
@@ -667,7 +671,7 @@ impl Project {
                 network: adapter_archive.as_deref(),
                 http_server: http_server_archive.as_deref(),
                 sqlite: sqlite_archive.as_deref(),
-                native: &native_adapter_archives,
+                native: &staged_native_archives.paths,
             },
             &artifact,
         );
@@ -795,7 +799,7 @@ fn build_cache_key(
     options: &BuildOptions,
     revision: &str,
     interfaces: &PackageInterface,
-    native_adapter_archives: &[PathBuf],
+    native_adapter_archives: &[PinnedNativeArchive],
 ) -> Result<String, BuildError> {
     let compiler = std::env::current_exe().map_err(|source| BuildError::Io {
         operation: "locate compiler for cache identity",
@@ -822,10 +826,6 @@ fn build_cache_key(
         .as_deref()
         .map(|path| hash_file(path, "hash SQLite adapter for cache identity"))
         .transpose()?;
-    let native_adapter_hashes = native_adapter_archives
-        .iter()
-        .map(|path| hash_file(path, "hash native adapter for cache identity"))
-        .collect::<Result<Vec<_>, _>>()?;
     let linker = linker_identity(&options.linker)?;
 
     let mut hasher = KeyHasher::new();
@@ -857,9 +857,9 @@ fn build_cache_key(
             .unwrap_or("missing")
             .as_bytes(),
     );
-    hasher.field(native_adapter_hashes.len().to_string().as_bytes());
-    for hash in &native_adapter_hashes {
-        hasher.field(hash.as_bytes());
+    hasher.field(native_adapter_archives.len().to_string().as_bytes());
+    for archive in native_adapter_archives {
+        hasher.field(archive.sha256.as_bytes());
     }
     hasher.field(linker.as_bytes());
     hasher.field(interfaces.public_surface_hash.as_bytes());
@@ -954,6 +954,153 @@ fn hash_file(path: &Path, operation: &'static str) -> Result<String, BuildError>
         hasher.update(&buffer[..read]);
     }
     Ok(hasher.finalize().to_hex().to_string())
+}
+
+struct StagedNativeArchives {
+    directory: Option<PathBuf>,
+    paths: Vec<PathBuf>,
+}
+
+impl Drop for StagedNativeArchives {
+    fn drop(&mut self) {
+        if let Some(directory) = &self.directory {
+            let _ = fs::remove_dir_all(directory);
+        }
+    }
+}
+
+fn stage_pinned_native_archives(
+    archives: &[PinnedNativeArchive],
+    temporary_dir: &Path,
+) -> Result<StagedNativeArchives, BuildError> {
+    if archives.is_empty() {
+        return Ok(StagedNativeArchives {
+            directory: None,
+            paths: Vec::new(),
+        });
+    }
+    static NEXT_STAGE: AtomicU64 = AtomicU64::new(0);
+    let directory = loop {
+        let nonce = NEXT_STAGE.fetch_add(1, Ordering::Relaxed);
+        let candidate =
+            temporary_dir.join(format!("native-adapters-{}-{nonce}", std::process::id()));
+        let create_result = create_private_directory(&candidate);
+        match create_result {
+            Ok(()) => break candidate,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(source) => {
+                return Err(BuildError::Io {
+                    operation: "create private native adapter staging directory",
+                    path: candidate,
+                    source,
+                });
+            }
+        }
+    };
+    let mut staged = StagedNativeArchives {
+        directory: Some(directory),
+        paths: Vec::with_capacity(archives.len()),
+    };
+    for (index, archive) in archives.iter().enumerate() {
+        let source_path = &archive.path;
+        let expected = &archive.sha256;
+        let staged_path = staged
+            .directory
+            .as_ref()
+            .expect("created above")
+            .join(format!("adapter-{index}.a"));
+        let mut source = open_pinned_source(source_path).map_err(|source| BuildError::Io {
+            operation: "open pinned native adapter for staging",
+            path: source_path.clone(),
+            source,
+        })?;
+        let mut destination = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&staged_path)
+            .map_err(|source| BuildError::Io {
+                operation: "create staged native adapter archive",
+                path: staged_path.clone(),
+                source,
+            })?;
+        let mut hasher = sha2::Sha256::new();
+        let mut copied = 0u64;
+        let mut buffer = [0u8; 64 * 1024];
+        loop {
+            let read = source.read(&mut buffer).map_err(|source| BuildError::Io {
+                operation: "read pinned native adapter for staging",
+                path: source_path.clone(),
+                source,
+            })?;
+            if read == 0 {
+                break;
+            }
+            copied = copied.saturating_add(read as u64);
+            if copied > MAX_NATIVE_ADAPTER_ARTIFACT_BYTES {
+                return Err(BuildError::Io {
+                    operation: "validate staged native adapter size",
+                    path: source_path.clone(),
+                    source: io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "native adapter exceeds size limit",
+                    ),
+                });
+            }
+            hasher.update(&buffer[..read]);
+            destination
+                .write_all(&buffer[..read])
+                .map_err(|source| BuildError::Io {
+                    operation: "write staged native adapter archive",
+                    path: staged_path.clone(),
+                    source,
+                })?;
+        }
+        let actual = format!("{:x}", hasher.finalize());
+        if actual != *expected {
+            return Err(BuildError::Io {
+                operation: "verify staged native adapter digest",
+                path: source_path.clone(),
+                source: io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("pinned SHA-256 mismatch: expected {expected}, got {actual}"),
+                ),
+            });
+        }
+        drop(destination);
+        staged.paths.push(staged_path);
+    }
+    Ok(staged)
+}
+
+fn open_pinned_source(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    if !file.metadata()?.file_type().is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "native adapter archive is not a regular file",
+        ));
+    }
+    Ok(file)
+}
+
+#[cfg(unix)]
+fn create_private_directory(path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    let mut builder = fs::DirBuilder::new();
+    builder.mode(0o700);
+    builder.create(path)
+}
+
+#[cfg(not(unix))]
+fn create_private_directory(path: &Path) -> io::Result<()> {
+    fs::create_dir(path)
 }
 
 fn linker_identity(linker: &Path) -> Result<String, BuildError> {
@@ -1189,6 +1336,31 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::*;
+
+    #[test]
+    fn staged_adapters_keep_verified_bytes_and_reject_a_changed_archive() {
+        let parent = TempParent::new();
+        let path = parent.0.join("original.a");
+        let original = b"validated archive bytes";
+        fs::write(&path, original).unwrap();
+        let archives = [PinnedNativeArchive {
+            path: path.clone(),
+            sha256: format!("{:x}", sha2::Sha256::digest(original)),
+        }];
+
+        let staged = stage_pinned_native_archives(&archives, &parent.0).unwrap();
+        let staged_path = staged.paths[0].clone();
+        fs::write(&path, b"changed").unwrap();
+        assert_eq!(fs::read(&staged_path).unwrap(), original);
+        drop(staged);
+        assert!(!staged_path.exists());
+
+        let error = stage_pinned_native_archives(&archives, &parent.0)
+            .err()
+            .expect("a changed archive must be rejected");
+        assert!(error.to_string().contains("pinned SHA-256 mismatch"));
+        assert_eq!(fs::read_dir(&parent.0).unwrap().count(), 1);
+    }
 
     #[test]
     fn adapter_archive_is_selected_only_when_network_is_required() {

@@ -19,8 +19,14 @@ const MAX_PACKAGE_SOURCES_BYTES: u64 = 64 * 1024 * 1024;
 #[derive(Debug)]
 pub(crate) struct PreparedPackages {
     pub sources: Vec<ModuleSource>,
-    pub native_adapter_archives: Vec<PathBuf>,
+    pub native_adapter_archives: Vec<PinnedNativeArchive>,
     pub fingerprint: String,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PinnedNativeArchive {
+    pub path: PathBuf,
+    pub sha256: String,
 }
 
 pub(crate) fn prepare_dependencies(
@@ -95,8 +101,13 @@ pub(crate) fn prepare_dependencies(
             })?;
             validate_adapter_lock_match(adapter, &adapter_manifest)?;
             if matches!(adapter.bridge, LockedNativeAdapterBridge::CAbi { .. }) {
-                native_adapter_archives_by_id
-                    .insert(adapter.id.clone(), adapter_manifest.artifact_path.clone());
+                native_adapter_archives_by_id.insert(
+                    adapter.id.clone(),
+                    (
+                        adapter_manifest.artifact_path.clone(),
+                        adapter_manifest.sha256.clone(),
+                    ),
+                );
             }
         }
         let manifest = Manifest::load(package.root())
@@ -141,9 +152,13 @@ pub(crate) fn prepare_dependencies(
             sources.push(ModuleSource::new(virtual_path, text));
         }
     }
-    let native_adapter_archives = adapter_link_order(&lock)?
+    let ordered_native_adapters: Vec<_> = adapter_link_order(&lock)?
         .into_iter()
         .filter_map(|adapter| native_adapter_archives_by_id.remove(&adapter.id))
+        .collect();
+    let native_adapter_archives = ordered_native_adapters
+        .into_iter()
+        .map(|(path, sha256)| PinnedNativeArchive { path, sha256 })
         .collect();
     Ok(PreparedPackages {
         sources,

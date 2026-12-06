@@ -97,6 +97,16 @@ artifact cache records access explicitly, defaults to a 512 MiB soft limit and
 prunes LRU entries while skipping active per-key locks. Downloaded package
 archives and installed packages are reported outside that eviction budget.
 
+To move a project's locked packages to an offline machine, run
+`scatto adapter export-registry --out ./offline-registry` in the project
+directory. The output must be a new directory. It contains a local registry
+index and the verified archives for every locked dependency, including
+packages that contain pinned native adapters. Transfer that directory along
+with the project and its `scatto.lock`. Set `SCATTO_REGISTRY` to the absolute
+path of the exported registry, run `scatto fetch`, then build with
+`scatto build --locked --offline`. Native pins still apply to the target
+recorded in the lock.
+
 X0.1 adds read-only `scatto doctor [--json] [--verbose]`. ADR 0025 defines
 schema version 1 and the initial stable checks `compiler.identity`,
 `toolchain.runtime`, `toolchain.linker`, `toolchain.sdk`, `state.cache` and

@@ -1,10 +1,34 @@
 use std::io::{self, Write};
 use std::path::Path;
 
-use scatto_build::{NativeAdapterBridge, validate_native_adapter_manifest};
-use scatto_package::PackageId;
+use scatto_build::{NativeAdapterBridge, Project, registry_root, validate_native_adapter_manifest};
+use scatto_package::{Lockfile, PackageId, Registry};
 
 use crate::{EXIT_DIAGNOSTIC, EXIT_USAGE};
+
+pub fn export_registry(
+    project: &Project,
+    destination: &Path,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> io::Result<u8> {
+    let result = (|| {
+        let lock = Lockfile::load(project.root())?;
+        lock.matches_manifest(project.manifest().dependencies())?;
+        Registry::open(registry_root())?.export_locked(&lock, destination)
+    })();
+    match result {
+        Ok(count) => {
+            writeln!(
+                stdout,
+                "exported {count} locked package(s) to {}",
+                destination.display()
+            )?;
+            Ok(0)
+        }
+        Err(error) => crate::write_package_error(&error, stderr),
+    }
+}
 
 pub fn validate(
     manifest_path: Option<&str>,
