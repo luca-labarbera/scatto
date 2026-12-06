@@ -138,13 +138,15 @@ grammar fixed by 16: conjunctions of `self` comparisons against integer
 literals and `self in literal..=literal` membership. `distinct` is not
 repeated in this form; `type Name = distinct Type where ...` is rejected.
 
-`Name.try_from(value)` is the only constructor: it takes the underlying type
+`Name.try_from(value)` is the explicit constructor. It takes the underlying type
 and returns `Result<Name, RefinementError>`, evaluating the same predicate at
 runtime. `Name(value)` is rejected with `E2031`, whose message names the
 checked constructor. `.value` exposes the underlying value, and there is no
 implicit conversion in either direction. Refined types are nominal, so
 function parameters, returns, aggregate fields and Map keys behave like the
 distinct types above and keep the underlying layout and key representation.
+`std.json.decode<T>` also validates the predicate before returning a refined
+value when the target type includes one. See [ADR 0167](../adr/0167-json-typed-decoding.md).
 
 An empty domain is rejected with `E2031` after normalising the interval bounds:
 `self > 10 && self < 5`, conflicting `self == a && self == b`, and a singleton
@@ -202,7 +204,7 @@ not silently accepted.
 | E2003 | non-Bool condition | compare explicitly |
 | E2004 | invalid numeric literal/conversion | correct type/value |
 | E2005 | invalid field/variant | inspect declaration |
-| E2006 | wrong argument count | inspect signature |
+| E2006 | wrong value or explicit type argument count | inspect signature |
 | E2007 | illegal recursive layout | use supported indirection |
 | E2008 | immutable assignment | let mut or refactor |
 | E2010 | nonexhaustive match | add missing patterns |

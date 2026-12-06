@@ -2427,6 +2427,7 @@ dependencies = [
 name = "scatto-runtime"
 version = "0.2.0"
 dependencies = [
+ "base64",
  "getrandom 0.4.3",
  "libc",
  "regex",

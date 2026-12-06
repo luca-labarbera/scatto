@@ -1633,6 +1633,30 @@ impl<'a> FunctionLowerer<'a> {
                             input: *input,
                         })
                     }
+                    CallTarget::Builtin(BuiltinFunction::JsonDecode) => {
+                        let [input] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "json.decode requires exactly one checked argument",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let scatto_hir::TypeKind::Result(target, Type::JsonError) =
+                            self.types.kind(expression.ty)
+                        else {
+                            return Err(self.invalid(
+                                "json.decode result must be Result<T, JsonError>",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let target = *target;
+                        let result = self.new_value();
+                        self.emit_value(Inst::JsonDecode {
+                            result,
+                            input: *input,
+                            target,
+                            result_type: expression.ty,
+                        })
+                    }
                     CallTarget::Builtin(BuiltinFunction::TomlParse) => {
                         let [input] = values.as_slice() else {
                             return Err(self.invalid(
@@ -3469,6 +3493,7 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::TimeUnixMs { result }
             | Inst::RandomSecureBytes { result, .. }
             | Inst::JsonParse { result, .. }
+            | Inst::JsonDecode { result, .. }
             | Inst::JsonStringify { result, .. }
             | Inst::JsonField { result, .. }
             | Inst::JsonHasField { result, .. }

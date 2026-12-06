@@ -10,6 +10,7 @@ publish = false
 crate-type = ["rlib", "staticlib"]
 
 [dependencies]
+base64 = "=0.23.1"
 getrandom.workspace = true
 scatto-abi.workspace = true
 scatto-html = { path = "../scatto-html" }

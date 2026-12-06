@@ -700,6 +700,375 @@ fn type_is_concrete(types: &TypeTable, ty: Type) -> bool {
     }
 }
 
+// The runtime JSON document nesting limit is 128. Keep the target schema
+// shallower because its ABI root descriptors and async result wrappers add
+// their own managed nodes around the decoded value.
+const JSON_CODEC_MAX_TYPE_DEPTH: usize = 124;
+const JSON_CODEC_MAX_DESCRIPTOR_BYTES: usize = 1024 * 1024;
+const JSON_CODEC_DESCRIPTOR_NODE_BYTES: usize = 40;
+const JSON_CODEC_DESCRIPTOR_EDGE_BYTES: usize = 16;
+// Account for Result<T, JsonError> and the six managed JsonError variants.
+const JSON_CODEC_RESULT_ROOT_BYTES: usize = 2 * JSON_CODEC_DESCRIPTOR_NODE_BYTES
+    + 4 * JSON_CODEC_DESCRIPTOR_EDGE_BYTES
+    + 6 * (JSON_CODEC_DESCRIPTOR_NODE_BYTES + 2 * JSON_CODEC_DESCRIPTOR_EDGE_BYTES);
+const JSON_CODEC_MAX_TYPE_NODES: usize =
+    JSON_CODEC_MAX_DESCRIPTOR_BYTES / JSON_CODEC_DESCRIPTOR_NODE_BYTES;
+const JSON_CODEC_MAX_RECORD_FIELDS: usize = 128;
+const JSON_CODEC_MAX_ENUM_VARIANTS: usize = 128;
+const JSON_CODEC_MAX_ENUM_PAYLOAD_FIELDS: usize = 128;
+
+#[derive(Default)]
+struct JsonCodecWork {
+    nodes: usize,
+    substitution_nodes: usize,
+    descriptor_bytes: usize,
+    active_nominals: BTreeSet<Type>,
+}
+
+fn preflight_json_codec_type(
+    types: &TypeTable,
+    ty: Type,
+    depth: usize,
+    nodes: &mut usize,
+) -> Result<bool, String> {
+    if depth >= JSON_CODEC_MAX_TYPE_DEPTH {
+        return Err(format!(
+            "type nesting exceeds the {JSON_CODEC_MAX_TYPE_DEPTH}-level limit"
+        ));
+    }
+    *nodes = (*nodes).saturating_add(1);
+    if *nodes > JSON_CODEC_MAX_TYPE_NODES {
+        return Err(format!(
+            "type argument exceeds the {JSON_CODEC_MAX_TYPE_NODES}-node limit"
+        ));
+    }
+    match types.kind(ty) {
+        TypeKind::Parameter(_) => Ok(true),
+        TypeKind::Tuple(elements) => {
+            let mut has_parameter = false;
+            for element in elements {
+                has_parameter |= preflight_json_codec_type(types, *element, depth + 1, nodes)?;
+            }
+            Ok(has_parameter)
+        }
+        TypeKind::Option(payload) | TypeKind::Array(payload) | TypeKind::Task(payload) => {
+            preflight_json_codec_type(types, *payload, depth + 1, nodes)
+        }
+        TypeKind::Result(ok, error) | TypeKind::Map(ok, error) => {
+            let has_parameter = preflight_json_codec_type(types, *ok, depth + 1, nodes)?;
+            Ok(preflight_json_codec_type(types, *error, depth + 1, nodes)? || has_parameter)
+        }
+        TypeKind::Nominal { arguments, .. } => {
+            let mut has_parameter = false;
+            for argument in arguments {
+                has_parameter |= preflight_json_codec_type(types, *argument, depth + 1, nodes)?;
+            }
+            Ok(has_parameter)
+        }
+        TypeKind::Error
+        | TypeKind::Unit
+        | TypeKind::Bool
+        | TypeKind::Integer { .. }
+        | TypeKind::Float { .. }
+        | TypeKind::NumericError
+        | TypeKind::String
+        | TypeKind::Bytes
+        | TypeKind::TextError
+        | TypeKind::CharsetError
+        | TypeKind::IndexError
+        | TypeKind::Resource(_)
+        | TypeKind::FsError
+        | TypeKind::EnvError
+        | TypeKind::RandomError
+        | TypeKind::JsonValue
+        | TypeKind::JsonError
+        | TypeKind::TomlError
+        | TypeKind::TomlSchemaError
+        | TypeKind::HtmlDocument
+        | TypeKind::HtmlNode
+        | TypeKind::HtmlError
+        | TypeKind::RegexPattern
+        | TypeKind::RegexError
+        | TypeKind::PathError
+        | TypeKind::TaskError
+        | TypeKind::Opaque(_) => Ok(false),
+    }
+}
+
+impl JsonCodecWork {
+    fn charge_bytes(&mut self, bytes: usize) -> Result<(), String> {
+        // Descriptor records are pointer-aligned. Round each metadata block
+        // independently so the budget includes padding instead of assuming
+        // densely packed field and variant names.
+        let aligned_bytes = bytes.saturating_add(7) & !7;
+        self.descriptor_bytes = self.descriptor_bytes.saturating_add(aligned_bytes);
+        self.check_budget()
+    }
+
+    fn charge_node(&mut self) -> Result<(), String> {
+        self.nodes = self.nodes.saturating_add(1);
+        self.descriptor_bytes = self
+            .descriptor_bytes
+            .saturating_add(JSON_CODEC_DESCRIPTOR_NODE_BYTES);
+        self.check_budget()
+    }
+
+    fn check_budget(&self) -> Result<(), String> {
+        if self.nodes > JSON_CODEC_MAX_TYPE_NODES {
+            return Err(format!(
+                "type descriptor exceeds the {JSON_CODEC_MAX_TYPE_NODES}-node limit"
+            ));
+        }
+        if self.descriptor_bytes > JSON_CODEC_MAX_DESCRIPTOR_BYTES {
+            return Err(format!(
+                "type descriptor exceeds the {JSON_CODEC_MAX_DESCRIPTOR_BYTES}-byte limit"
+            ));
+        }
+        Ok(())
+    }
+
+    fn guard_substitution_input(
+        &mut self,
+        types: &TypeTable,
+        ty: Type,
+        depth: usize,
+    ) -> Result<bool, String> {
+        preflight_json_codec_type(types, ty, depth, &mut self.substitution_nodes)
+    }
+}
+
+/// Validate the finite type tree that the native JSON codec must describe.
+/// The returned boolean says that this type's wire representation can itself
+/// be JSON null; Option uses it to reject ambiguous None/Some encodings.
+fn validate_json_codec_type(
+    types: &mut TypeTable,
+    analysis: &Analysis,
+    ty: Type,
+    depth: usize,
+    work: &mut JsonCodecWork,
+) -> Result<bool, String> {
+    if depth >= JSON_CODEC_MAX_TYPE_DEPTH {
+        return Err(format!(
+            "type nesting exceeds the {JSON_CODEC_MAX_TYPE_DEPTH}-level limit"
+        ));
+    }
+    work.charge_node()?;
+
+    match types.kind(ty).clone() {
+        TypeKind::Unit => Ok(true),
+        TypeKind::Bool | TypeKind::String | TypeKind::Bytes => Ok(false),
+        TypeKind::Integer {
+            bits: 8 | 16 | 32 | 64,
+            ..
+        }
+        | TypeKind::Float { bits: 32 | 64 } => Ok(false),
+        TypeKind::JsonValue => {
+            // Its inline native representation has a separate GC pointer node.
+            work.charge_bytes(JSON_CODEC_DESCRIPTOR_NODE_BYTES + JSON_CODEC_DESCRIPTOR_EDGE_BYTES)?;
+            Ok(true)
+        }
+        TypeKind::Array(element) => {
+            work.charge_bytes(JSON_CODEC_DESCRIPTOR_EDGE_BYTES)?;
+            validate_json_codec_type(types, analysis, element, depth + 1, work)?;
+            Ok(false)
+        }
+        TypeKind::Map(key, value) => {
+            if key != Type::String {
+                return Err("Map keys must be exactly String".to_owned());
+            }
+            work.charge_bytes(JSON_CODEC_DESCRIPTOR_EDGE_BYTES.saturating_mul(2))?;
+            validate_json_codec_type(types, analysis, key, depth + 1, work)?;
+            validate_json_codec_type(types, analysis, value, depth + 1, work)?;
+            Ok(false)
+        }
+        TypeKind::Tuple(elements) => {
+            for element in elements {
+                work.charge_bytes(JSON_CODEC_DESCRIPTOR_EDGE_BYTES)?;
+                validate_json_codec_type(types, analysis, element, depth + 1, work)?;
+            }
+            Ok(false)
+        }
+        TypeKind::Option(payload) => {
+            work.charge_bytes(JSON_CODEC_DESCRIPTOR_EDGE_BYTES)?;
+            if validate_json_codec_type(types, analysis, payload, depth + 1, work)? {
+                return Err(
+                    "Option payloads that can encode null are ambiguous on the JSON wire"
+                        .to_owned(),
+                );
+            }
+            Ok(true)
+        }
+        TypeKind::Result(ok, error) => {
+            // In the GC descriptor each variant takes one record and one
+            // payload edge. The decoder additionally stores the tag names.
+            work.charge_bytes(
+                JSON_CODEC_DESCRIPTOR_EDGE_BYTES
+                    .saturating_mul(4)
+                    .saturating_add("Ok".len())
+                    .saturating_add("Err".len()),
+            )?;
+            validate_json_codec_type(types, analysis, ok, depth + 1, work)?;
+            validate_json_codec_type(types, analysis, error, depth + 1, work)?;
+            Ok(false)
+        }
+        TypeKind::Nominal {
+            declaration,
+            arguments,
+        } => {
+            if !work.active_nominals.insert(ty) {
+                return Err("recursive nominal type graphs are not supported".to_owned());
+            }
+            let result = (|| {
+                let Some(info) = analysis.type_decl(declaration) else {
+                    return Err("nominal type declaration is unavailable".to_owned());
+                };
+                if info.visibility != Visibility::Public {
+                    return Err("nominal types must be public".to_owned());
+                }
+                work.charge_bytes(info.name.len())?;
+                if info.type_parameters.len() != arguments.len() {
+                    return Err("nominal type arguments are not fully resolved".to_owned());
+                }
+
+                let mut substitutions = BTreeMap::new();
+                for (parameter, argument) in
+                    info.type_parameters.iter().zip(arguments.iter().copied())
+                {
+                    substitutions.insert(parameter.id, argument);
+                }
+                for argument in &arguments {
+                    work.charge_bytes(JSON_CODEC_DESCRIPTOR_EDGE_BYTES)?;
+                    validate_json_codec_type(types, analysis, *argument, depth + 1, work)?;
+                }
+
+                match info.kind {
+                    scatto_hir::TypeDeclKind::Struct => {
+                        if info.fields.len() > JSON_CODEC_MAX_RECORD_FIELDS {
+                            return Err(format!(
+                                "record has more than {JSON_CODEC_MAX_RECORD_FIELDS} fields"
+                            ));
+                        }
+                        for field in &info.fields {
+                            if field.visibility != Visibility::Public {
+                                return Err(format!(
+                                    "record field `{}` must be public",
+                                    field.name
+                                ));
+                            }
+                            work.charge_bytes(
+                                JSON_CODEC_DESCRIPTOR_EDGE_BYTES.saturating_add(field.name.len()),
+                            )?;
+                            work.guard_substitution_input(types, field.ty, depth + 1)?;
+                            let field_type = types.substitute(field.ty, &substitutions);
+                            validate_json_codec_type(types, analysis, field_type, depth + 1, work)?;
+                        }
+                        Ok(false)
+                    }
+                    scatto_hir::TypeDeclKind::Enum => {
+                        if info.variants.is_empty() {
+                            return Err("uninhabited enums are not supported".to_owned());
+                        }
+                        if info.variants.len() > JSON_CODEC_MAX_ENUM_VARIANTS {
+                            return Err(format!(
+                                "enum has more than {JSON_CODEC_MAX_ENUM_VARIANTS} variants"
+                            ));
+                        }
+                        for variant in &info.variants {
+                            if variant.payload.len() > JSON_CODEC_MAX_ENUM_PAYLOAD_FIELDS {
+                                return Err(format!(
+                                    "enum variant `{}` has more than {JSON_CODEC_MAX_ENUM_PAYLOAD_FIELDS} payload fields",
+                                    variant.name
+                                ));
+                            }
+                            work.charge_bytes(
+                                JSON_CODEC_DESCRIPTOR_EDGE_BYTES.saturating_add(variant.name.len()),
+                            )?;
+                            for payload in &variant.payload {
+                                work.charge_bytes(JSON_CODEC_DESCRIPTOR_EDGE_BYTES)?;
+                                work.guard_substitution_input(types, *payload, depth + 1)?;
+                                let payload_type = types.substitute(*payload, &substitutions);
+                                validate_json_codec_type(
+                                    types,
+                                    analysis,
+                                    payload_type,
+                                    depth + 1,
+                                    work,
+                                )?;
+                            }
+                        }
+                        Ok(false)
+                    }
+                    scatto_hir::TypeDeclKind::Distinct => {
+                        let Some(underlying) = info.underlying_type else {
+                            return Err("distinct type has no underlying type".to_owned());
+                        };
+                        work.charge_bytes(JSON_CODEC_DESCRIPTOR_EDGE_BYTES)?;
+                        work.guard_substitution_input(types, underlying, depth + 1)?;
+                        let underlying = types.substitute(underlying, &substitutions);
+                        if let Some(refinement) = &info.refinement {
+                            if refinement.constraints.is_empty()
+                                || refinement.constraints.iter().any(|constraint| {
+                                    constraint.subject != scatto_hir::RefinementSubject::Value
+                                })
+                                || !matches!(
+                                    types.kind(underlying),
+                                    TypeKind::Integer {
+                                        bits: 8 | 16 | 32 | 64,
+                                        ..
+                                    }
+                                )
+                            {
+                                return Err(
+                                    "refinements must constrain a supported fixed-width integer value"
+                                        .to_owned(),
+                                );
+                            }
+                            for _ in &refinement.constraints {
+                                work.charge_bytes(40)?;
+                            }
+                        }
+                        validate_json_codec_type(types, analysis, underlying, depth + 1, work)
+                    }
+                    scatto_hir::TypeDeclKind::Alias => {
+                        Err("transparent aliases must resolve before codec checking".to_owned())
+                    }
+                }
+            })();
+            work.active_nominals.remove(&ty);
+            result
+        }
+        TypeKind::Error | TypeKind::Parameter(_) => {
+            Err("type argument is not fully concrete".to_owned())
+        }
+        TypeKind::Integer { .. } | TypeKind::Float { .. } => {
+            Err("numeric width is not supported".to_owned())
+        }
+        TypeKind::Resource(_) | TypeKind::Task(_) => {
+            Err("affine resources and tasks are not serializable".to_owned())
+        }
+        TypeKind::NumericError
+        | TypeKind::TextError
+        | TypeKind::CharsetError
+        | TypeKind::IndexError
+        | TypeKind::FsError
+        | TypeKind::EnvError
+        | TypeKind::RandomError
+        | TypeKind::JsonError
+        | TypeKind::TomlError
+        | TypeKind::TomlSchemaError
+        | TypeKind::HtmlDocument
+        | TypeKind::HtmlNode
+        | TypeKind::HtmlError
+        | TypeKind::RegexPattern
+        | TypeKind::RegexError
+        | TypeKind::PathError
+        | TypeKind::TaskError
+        | TypeKind::Opaque(_) => {
+            Err("opaque or adapter-owned types are not serializable".to_owned())
+        }
+    }
+}
+
 fn specialized_name(types: &TypeTable, name: &str, arguments: &[Type]) -> String {
     let arguments = arguments
         .iter()
@@ -917,6 +1286,7 @@ struct FunctionChecker<'a, 'd, 'i, 'h> {
     output_id: FunctionId,
     display_name: String,
     instance_stack: Vec<InstantiationFrame>,
+    substitutions: BTreeMap<TypeParamId, Type>,
     request_instances: bool,
     report_unused_effects: bool,
     is_async: bool,
@@ -1015,6 +1385,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             output_id: spec.output_id,
             display_name: spec.display_name,
             instance_stack: spec.stack,
+            substitutions: spec.substitutions.clone(),
             request_instances: spec.request_instances,
             report_unused_effects: spec.report_unused_effects,
             is_async: function.signature.is_async,
@@ -5447,6 +5818,9 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 }
             }
             CallTarget::Builtin(function) => {
+                if *function == BuiltinFunction::JsonDecode {
+                    return self.check_json_decode(type_arguments, arguments, reachable, span);
+                }
                 if function.is_generic_container() {
                     return self.check_container_builtin(
                         *function,
@@ -5478,6 +5852,117 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 )
             }
         }
+    }
+
+    fn check_json_decode(
+        &mut self,
+        type_arguments: &[Type],
+        arguments: &[HirExpr],
+        reachable: bool,
+        span: &Span,
+    ) -> ExprKindDraft {
+        if type_arguments.len() != 1 {
+            let mut diagnostic = Diagnostic::error(
+                DiagnosticCode::E2006,
+                format!(
+                    "built-in `decode` expects exactly one type argument, found {}",
+                    type_arguments.len()
+                ),
+                Some(span.clone()),
+            );
+            diagnostic.expected = Some("1".to_owned());
+            diagnostic.actual = Some(type_arguments.len().to_string());
+            self.diagnostics.push(diagnostic);
+            return ExprKindDraft::Invalid;
+        }
+
+        // TypeTable::substitute is the canonical specialization operation but
+        // is recursive without an internal limit. Preflight its input first,
+        // then inspect the substituted shape as well because a type parameter
+        // may expand to a deeply nested concrete type at an instantiation.
+        let mut work = JsonCodecWork {
+            descriptor_bytes: JSON_CODEC_RESULT_ROOT_BYTES,
+            ..JsonCodecWork::default()
+        };
+        if let Err(reason) = work.guard_substitution_input(self.types, type_arguments[0], 0) {
+            self.diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E2001,
+                format!("`std.json.decode<T>` cannot describe this target: {reason}"),
+                Some(span.clone()),
+            ));
+            return ExprKindDraft::Invalid;
+        }
+        let target = self
+            .types
+            .substitute(type_arguments[0], &self.substitutions);
+        if target == Type::Error {
+            return ExprKindDraft::Invalid;
+        }
+        let mut type_nodes = 0;
+        let has_open_parameter =
+            match preflight_json_codec_type(self.types, target, 0, &mut type_nodes) {
+                Ok(has_parameter) => has_parameter,
+                Err(reason) => {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E2001,
+                        format!("`std.json.decode<T>` cannot describe this target: {reason}"),
+                        Some(span.clone()),
+                    ));
+                    return ExprKindDraft::Invalid;
+                }
+            };
+        if has_open_parameter {
+            // Generic function templates are checked once before their call
+            // sites are known. Defer only open target types in that pass; an
+            // emitted specialization is checked again with concrete types.
+            if !self.request_instances {
+                return self.check_json_decode_call(target, arguments, reachable, span);
+            }
+            self.diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E2001,
+                "`std.json.decode<T>` requires a concrete target type",
+                Some(span.clone()),
+            ));
+            return ExprKindDraft::Invalid;
+        }
+
+        if let Err(reason) =
+            validate_json_codec_type(self.types, self.context.analysis, target, 0, &mut work)
+        {
+            let mut diagnostic = Diagnostic::error(
+                DiagnosticCode::E2001,
+                format!("`std.json.decode<T>` does not support this target: {reason}"),
+                Some(span.clone()),
+            );
+            diagnostic.expected = Some("a finite, public JSON-decodable type".to_owned());
+            diagnostic.actual = Some(reason);
+            self.diagnostics.push(diagnostic);
+            return ExprKindDraft::Invalid;
+        }
+
+        self.check_json_decode_call(target, arguments, reachable, span)
+    }
+
+    fn check_json_decode_call(
+        &mut self,
+        target_type: Type,
+        arguments: &[HirExpr],
+        reachable: bool,
+        span: &Span,
+    ) -> ExprKindDraft {
+        let result_type = self.types.result(target_type, Type::JsonError);
+        self.check_concrete_call(
+            CallTarget::Builtin(BuiltinFunction::JsonDecode),
+            &[Type::String],
+            result_type,
+            false,
+            BuiltinFunction::JsonDecode.effects(),
+            BuiltinFunction::JsonDecode.parameter_modes(),
+            None,
+            arguments,
+            reachable,
+            span,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]

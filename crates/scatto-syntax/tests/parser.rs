@@ -695,6 +695,31 @@ fn main() -> Unit {
 }
 
 #[test]
+fn explicit_type_arguments_include_tuple_types() {
+    let source = "fn main() -> Unit { let decoded = json.decode<Array<(Int, String)>>(text) }";
+    let parsed = parse(source);
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+    let call = first_descendant(&parsed, SyntaxKind::CALL_EXPR);
+    let arguments = call
+        .children()
+        .find(|node| node.kind() == SyntaxKind::TYPE_ARG_LIST)
+        .unwrap();
+    assert_eq!(arguments.text().to_string(), "<Array<(Int, String)>>");
+
+    for chained in [
+        "fn main() -> Unit { let bad = x < f(y) > (z) }",
+        "fn main() -> Unit { let bad = x < (y) > (z) }",
+    ] {
+        let parsed = parse(chained);
+        let operator = chained.rfind('>').unwrap();
+        let operator = ByteRange::new(operator, operator + 1).unwrap();
+        assert!(parsed.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == DiagnosticCode::E0003 && diagnostic.range == operator
+        }));
+    }
+}
+
+#[test]
 fn m2_2_explicit_type_argument_limit_reports_e0004() {
     let arguments = (0..65)
         .map(|index| format!("T{index}"))

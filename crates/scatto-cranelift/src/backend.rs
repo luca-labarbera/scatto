@@ -22,6 +22,8 @@ use scatto_mir::{
     Terminator, TrapCode, Type, TypeKind, UnaryOp, ValueId,
 };
 
+mod json_decode;
+
 use super::{CodegenError, is_supported_target};
 
 const OBJECT_NAME: &str = "scatto_program";
@@ -308,6 +310,7 @@ struct RuntimeIds {
     json_as_float: FuncId,
     json_is_null: FuncId,
     json_build: FuncId,
+    json_decode: FuncId,
     toml_parse: FuncId,
     toml_get: FuncId,
     toml_apply_schema: FuncId,
@@ -422,6 +425,7 @@ struct RuntimeRefs {
     json_as_float: FuncRef,
     json_is_null: FuncRef,
     json_build: FuncRef,
+    json_decode: FuncRef,
     toml_parse: FuncRef,
     toml_get: FuncRef,
     toml_apply_schema: FuncRef,
@@ -621,6 +625,26 @@ fn emit_program_object_with_profile_and_trusted_access(
     let string_data = declare_string_data(&mut module, program)?;
     let root_descriptors = declare_root_descriptors(&mut module, program, &layouts)?;
     let managed_descriptors = declare_managed_descriptors(&mut module, program, &layouts)?;
+    let json_decode_descriptors = JsonDecodeDescriptors {
+        ids: json_decode::declare_json_decode_descriptors(
+            &mut module,
+            program,
+            &layouts,
+            &root_descriptors,
+            &managed_descriptors,
+            program.functions.iter().flat_map(|function| {
+                function.blocks.iter().flat_map(|block| {
+                    block
+                        .instructions
+                        .iter()
+                        .filter_map(|instruction| match instruction {
+                            Inst::JsonDecode { target, .. } => Some(*target),
+                            _ => None,
+                        })
+                })
+            }),
+        )?,
+    };
     let export_target = if let Some(export) = export {
         let target = program
             .functions
@@ -651,6 +675,7 @@ fn emit_program_object_with_profile_and_trusted_access(
         string_data: &string_data,
         root_descriptors: &root_descriptors,
         managed_descriptors: &managed_descriptors,
+        json_decode_descriptors: &json_decode_descriptors,
         declared: &declared,
         async_polls: &async_polls,
         array_updates: &array_updates,
@@ -722,6 +747,7 @@ fn define_async_poll(
         string_data,
         root_descriptors,
         managed_descriptors,
+        json_decode_descriptors,
         declared,
         async_polls,
         array_updates,
@@ -860,6 +886,7 @@ fn define_async_poll(
             json_as_float: module.declare_func_in_func(runtime_ids.json_as_float, builder.func),
             json_is_null: module.declare_func_in_func(runtime_ids.json_is_null, builder.func),
             json_build: module.declare_func_in_func(runtime_ids.json_build, builder.func),
+            json_decode: module.declare_func_in_func(runtime_ids.json_decode, builder.func),
             toml_parse: module.declare_func_in_func(runtime_ids.toml_parse, builder.func),
             toml_get: module.declare_func_in_func(runtime_ids.toml_get, builder.func),
             toml_apply_schema: module
@@ -947,6 +974,11 @@ fn define_async_poll(
             .iter()
             .map(|(ty, data)| (*ty, module.declare_data_in_func(*data, builder.func)))
             .collect::<BTreeMap<_, _>>();
+        let json_decode_globals = json_decode_descriptors
+            .ids
+            .iter()
+            .map(|(ty, data)| (*ty, module.declare_data_in_func(*data, builder.func)))
+            .collect::<BTreeMap<_, _>>();
         let frame_globals = root_descriptors
             .frames
             .iter()
@@ -1014,6 +1046,7 @@ fn define_async_poll(
             runtime_refs: &runtime_refs,
             string_globals: &string_globals,
             managed_globals: &managed_globals,
+            json_decode_globals: &json_decode_globals,
             frame_globals: &frame_globals,
             frame_zero_globals: &frame_zero_globals,
             roots: &roots,
@@ -1097,6 +1130,10 @@ struct RootDescriptors {
 }
 
 struct ManagedDescriptors {
+    ids: BTreeMap<Type, DataId>,
+}
+
+struct JsonDecodeDescriptors {
     ids: BTreeMap<Type, DataId>,
 }
 
@@ -1235,41 +1272,30 @@ fn declare_managed_descriptors(
 ) -> Result<ManagedDescriptors, CodegenError> {
     let mut all_types = std::collections::BTreeSet::new();
     for function in &program.functions {
-        collect_container_types(
-            program,
-            layouts,
-            function.signature.return_type,
-            &mut all_types,
-            0,
-        )?;
+        collect_container_types(layouts, function.signature.return_type, &mut all_types, 0)?;
         for parameter in &function.signature.parameters {
-            collect_container_types(program, layouts, *parameter, &mut all_types, 0)?;
+            collect_container_types(layouts, *parameter, &mut all_types, 0)?;
         }
         for local in &function.locals {
-            collect_container_types(program, layouts, local.ty, &mut all_types, 0)?;
+            collect_container_types(layouts, local.ty, &mut all_types, 0)?;
         }
         for ty in managed_value_types(program, layouts, function)?.into_values() {
-            collect_container_types(program, layouts, ty, &mut all_types, 0)?;
+            collect_container_types(layouts, ty, &mut all_types, 0)?;
         }
     }
 
     let mut ids = BTreeMap::new();
     for (index, ty) in all_types
         .into_iter()
-        .filter(|ty| {
-            matches!(
-                program.types.kind(*ty),
-                TypeKind::Array(_) | TypeKind::Map(_, _)
-            )
-        })
+        .filter(|ty| matches!(layouts.kind(*ty), TypeKind::Array(_) | TypeKind::Map(_, _)))
         .enumerate()
     {
-        let (kind, child, key_kind) = match program.types.kind(ty) {
-            TypeKind::Array(element) => (scatto_abi::OBJECT_KIND_ARRAY, *element, None),
+        let (kind, child, key_kind) = match layouts.kind(ty).clone() {
+            TypeKind::Array(element) => (scatto_abi::OBJECT_KIND_ARRAY, element, None),
             TypeKind::Map(key, value) => (
                 scatto_abi::OBJECT_KIND_MAP,
-                *value,
-                Some(map_key_kind(program, *key)?),
+                value,
+                Some(map_key_kind(program, key)?),
             ),
             _ => {
                 return Err(CodegenError::Internal(
@@ -1280,7 +1306,7 @@ fn declare_managed_descriptors(
         let layout = layouts.layout(child).ok_or_else(|| {
             CodegenError::Internal(format!(
                 "container child `{}` has no native layout",
-                program.types.name(child)
+                layouts.name(child)
             ))
         })?;
         let child_node = layout_descriptor_node(program, layouts, child, 0)?;
@@ -1346,7 +1372,6 @@ fn declare_managed_descriptors(
 }
 
 fn collect_container_types(
-    program: &Program,
     layouts: &Layouts,
     ty: Type,
     types: &mut std::collections::BTreeSet<Type>,
@@ -1355,34 +1380,34 @@ fn collect_container_types(
     if depth >= 128 || !types.insert(ty) {
         return Ok(());
     }
-    match program.types.kind(ty) {
+    match layouts.kind(ty).clone() {
         TypeKind::Array(element) => {
-            collect_container_types(program, layouts, *element, types, depth + 1)?;
+            collect_container_types(layouts, element, types, depth + 1)?;
         }
         TypeKind::Map(key, value) => {
-            collect_container_types(program, layouts, *key, types, depth + 1)?;
-            collect_container_types(program, layouts, *value, types, depth + 1)?;
+            collect_container_types(layouts, key, types, depth + 1)?;
+            collect_container_types(layouts, value, types, depth + 1)?;
         }
         TypeKind::Tuple(fields) => {
             for field in fields {
-                collect_container_types(program, layouts, *field, types, depth + 1)?;
+                collect_container_types(layouts, field, types, depth + 1)?;
             }
         }
         TypeKind::Option(payload) => {
-            collect_container_types(program, layouts, *payload, types, depth + 1)?;
+            collect_container_types(layouts, payload, types, depth + 1)?;
         }
         TypeKind::Result(ok, error) => {
-            collect_container_types(program, layouts, *ok, types, depth + 1)?;
-            collect_container_types(program, layouts, *error, types, depth + 1)?;
+            collect_container_types(layouts, ok, types, depth + 1)?;
+            collect_container_types(layouts, error, types, depth + 1)?;
         }
         TypeKind::Nominal { .. } => {
             if let Some(fields) = layouts.fields(ty) {
                 for field in fields {
-                    collect_container_types(program, layouts, field, types, depth + 1)?;
+                    collect_container_types(layouts, field, types, depth + 1)?;
                 }
             } else if let Some(variants) = layouts.variants(ty) {
                 for field in variants.into_iter().flatten() {
-                    collect_container_types(program, layouts, field, types, depth + 1)?;
+                    collect_container_types(layouts, field, types, depth + 1)?;
                 }
             }
         }
@@ -2115,6 +2140,11 @@ fn instruction_result_type(
         Inst::JsonParse { result, .. }
         | Inst::JsonField { result, .. }
         | Inst::JsonArrayGet { result, .. } => (*result, Type::JsonValueResult),
+        Inst::JsonDecode {
+            result,
+            result_type,
+            ..
+        } => (*result, *result_type),
         Inst::JsonBuild { result, .. } => (*result, Type::JsonValueResult),
         Inst::JsonHasField { result, .. } => (*result, Type::BoolJsonResult),
         Inst::JsonStringify { result, .. } | Inst::JsonAsString { result, .. } => {
@@ -2227,7 +2257,7 @@ fn instruction_result_type(
 }
 
 fn contains_managed(program: &Program, layouts: &Layouts, ty: Type) -> Result<bool, CodegenError> {
-    match program.types.kind(ty) {
+    match layouts.kind(ty).clone() {
         TypeKind::String
         | TypeKind::Bytes
         | TypeKind::HtmlDocument
@@ -2251,13 +2281,17 @@ fn contains_managed(program: &Program, layouts: &Layouts, ty: Type) -> Result<bo
         )
         | TypeKind::JsonError
         | TypeKind::TomlSchemaError => Ok(true),
-        TypeKind::Nominal { .. } if is_distinct_type(program, ty) => contains_managed(
-            program,
-            layouts,
-            distinct_underlying(program, ty).ok_or_else(|| {
-                CodegenError::Internal("distinct underlying type is missing".to_owned())
-            })?,
-        ),
+        TypeKind::Nominal { .. }
+            if distinct_underlying_for_layout(program, layouts, ty).is_some() =>
+        {
+            contains_managed(
+                program,
+                layouts,
+                distinct_underlying_for_layout(program, layouts, ty).ok_or_else(|| {
+                    CodegenError::Internal("distinct underlying type is missing".to_owned())
+                })?,
+            )
+        }
         TypeKind::Tuple(_) | TypeKind::Nominal { .. } => {
             if let Some(fields) = layouts.fields(ty) {
                 for field in fields {
@@ -2276,10 +2310,10 @@ fn contains_managed(program: &Program, layouts: &Layouts, ty: Type) -> Result<bo
             }
             Ok(false)
         }
-        TypeKind::Option(payload) => contains_managed(program, layouts, *payload),
+        TypeKind::Option(payload) => contains_managed(program, layouts, payload),
         TypeKind::Result(ok, error) => {
-            Ok(contains_managed(program, layouts, *ok)?
-                || contains_managed(program, layouts, *error)?)
+            Ok(contains_managed(program, layouts, ok)?
+                || contains_managed(program, layouts, error)?)
         }
         TypeKind::Error
         | TypeKind::Unit
@@ -2327,18 +2361,22 @@ fn root_descriptor_node(
     let layout = layouts.layout(ty).ok_or_else(|| {
         CodegenError::Internal(format!(
             "managed type `{}` has no native layout",
-            program.types.name(ty)
+            layouts.name(ty)
         ))
     })?;
-    match program.types.kind(ty) {
-        TypeKind::Nominal { .. } if is_distinct_type(program, ty) => root_descriptor_node(
-            program,
-            layouts,
-            distinct_underlying(program, ty).ok_or_else(|| {
-                CodegenError::Internal("distinct underlying type is missing".to_owned())
-            })?,
-            depth + 1,
-        ),
+    match layouts.kind(ty).clone() {
+        TypeKind::Nominal { .. }
+            if distinct_underlying_for_layout(program, layouts, ty).is_some() =>
+        {
+            root_descriptor_node(
+                program,
+                layouts,
+                distinct_underlying_for_layout(program, layouts, ty).ok_or_else(|| {
+                    CodegenError::Internal("distinct underlying type is missing".to_owned())
+                })?,
+                depth + 1,
+            )
+        }
         TypeKind::String
         | TypeKind::Bytes
         | TypeKind::HtmlDocument
@@ -2549,18 +2587,22 @@ fn layout_descriptor_node(
     let layout = layouts.layout(ty).ok_or_else(|| {
         CodegenError::Internal(format!(
             "container type `{}` has no native layout",
-            program.types.name(ty)
+            layouts.name(ty)
         ))
     })?;
-    match program.types.kind(ty) {
-        TypeKind::Nominal { .. } if is_distinct_type(program, ty) => layout_descriptor_node(
-            program,
-            layouts,
-            distinct_underlying(program, ty).ok_or_else(|| {
-                CodegenError::Internal("distinct underlying type is missing".to_owned())
-            })?,
-            depth + 1,
-        ),
+    match layouts.kind(ty).clone() {
+        TypeKind::Nominal { .. }
+            if distinct_underlying_for_layout(program, layouts, ty).is_some() =>
+        {
+            layout_descriptor_node(
+                program,
+                layouts,
+                distinct_underlying_for_layout(program, layouts, ty).ok_or_else(|| {
+                    CodegenError::Internal("distinct underlying type is missing".to_owned())
+                })?,
+                depth + 1,
+            )
+        }
         TypeKind::String
         | TypeKind::Bytes
         | TypeKind::HtmlDocument
@@ -2820,6 +2862,7 @@ struct MirFunctionInputs<'a> {
     string_data: &'a StringData,
     root_descriptors: &'a RootDescriptors,
     managed_descriptors: &'a ManagedDescriptors,
+    json_decode_descriptors: &'a JsonDecodeDescriptors,
     declared: &'a [DeclaredFunction],
     async_polls: &'a AsyncPolls,
     array_updates: &'a scatto_mir::ArrayUpdatePlan,
@@ -2845,6 +2888,7 @@ fn define_mir_function(
         string_data,
         root_descriptors,
         managed_descriptors,
+        json_decode_descriptors,
         declared,
         async_polls,
         array_updates,
@@ -2973,6 +3017,7 @@ fn define_mir_function(
             json_as_float: module.declare_func_in_func(runtime_ids.json_as_float, builder.func),
             json_is_null: module.declare_func_in_func(runtime_ids.json_is_null, builder.func),
             json_build: module.declare_func_in_func(runtime_ids.json_build, builder.func),
+            json_decode: module.declare_func_in_func(runtime_ids.json_decode, builder.func),
             toml_parse: module.declare_func_in_func(runtime_ids.toml_parse, builder.func),
             toml_get: module.declare_func_in_func(runtime_ids.toml_get, builder.func),
             toml_apply_schema: module
@@ -3056,6 +3101,11 @@ fn define_mir_function(
             .map(|((_, value), data)| (*value, module.declare_data_in_func(*data, builder.func)))
             .collect::<BTreeMap<_, _>>();
         let managed_globals = managed_descriptors
+            .ids
+            .iter()
+            .map(|(ty, data)| (*ty, module.declare_data_in_func(*data, builder.func)))
+            .collect::<BTreeMap<_, _>>();
+        let json_decode_globals = json_decode_descriptors
             .ids
             .iter()
             .map(|(ty, data)| (*ty, module.declare_data_in_func(*data, builder.func)))
@@ -3173,6 +3223,7 @@ fn define_mir_function(
             runtime_refs: &runtime_refs,
             string_globals: &string_globals,
             managed_globals: &managed_globals,
+            json_decode_globals: &json_decode_globals,
             frame_globals: &frame_globals,
             frame_zero_globals: &frame_zero_globals,
             roots: &roots,
@@ -3361,6 +3412,7 @@ struct FunctionEmitter<'a, 'b> {
     runtime_refs: &'a RuntimeRefs,
     string_globals: &'a BTreeMap<ValueId, GlobalValue>,
     managed_globals: &'a BTreeMap<Type, GlobalValue>,
+    json_decode_globals: &'a BTreeMap<Type, GlobalValue>,
     frame_globals: &'a BTreeMap<FunctionId, GlobalValue>,
     frame_zero_globals: &'a BTreeMap<FunctionId, GlobalValue>,
     roots: &'a FunctionRoots,
@@ -5538,6 +5590,51 @@ impl FunctionEmitter<'_, '_> {
                     MachineValue::Aggregate(value),
                     Type::JsonValueResult,
                 )
+            }
+            Inst::JsonDecode {
+                result,
+                input,
+                target,
+                result_type,
+            } => {
+                if self.value_type(*input)? != Type::String {
+                    return Err(CodegenError::Internal(
+                        "json.decode input changed from String after MIR verification".to_owned(),
+                    ));
+                }
+                let expected_result_type = self
+                    .program
+                    .types
+                    .result_type(*target, Type::JsonError)
+                    .ok_or_else(|| {
+                        CodegenError::Internal(
+                            "json.decode target has no Result<T, JsonError> type".to_owned(),
+                        )
+                    })?;
+                if expected_result_type != *result_type {
+                    return Err(CodegenError::Internal(
+                        "json.decode result type changed after MIR verification".to_owned(),
+                    ));
+                }
+                let input = self.scalar(*input)?;
+                let descriptor =
+                    self.json_decode_globals
+                        .get(target)
+                        .copied()
+                        .ok_or_else(|| {
+                            CodegenError::Internal(format!(
+                                "JSON decode target `{}` has no descriptor",
+                                self.program.types.name(*target)
+                            ))
+                        })?;
+                let descriptor = self.builder.ins().symbol_value(types::I64, descriptor);
+                let slot = self.text_result_slot(*result_type)?;
+                let output = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.builder
+                    .ins()
+                    .call(self.runtime_refs.json_decode, &[input, descriptor, output]);
+                let value = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.define(*result, MachineValue::Aggregate(value), *result_type)
             }
             Inst::JsonBuild {
                 result,
@@ -8601,6 +8698,13 @@ fn declare_runtime_imports(
             &[types::I32, types::I64, types::I64, types::I64, types::I64],
             None,
         )?,
+        json_decode: import(
+            module,
+            scatto_abi::RUNTIME_JSON_DECODE_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I64],
+            None,
+        )?,
         toml_parse: import(
             module,
             scatto_abi::RUNTIME_TOML_PARSE_SYMBOL,
@@ -9151,6 +9255,14 @@ fn declaration_underlying(program: &Program, declaration: NominalTypeId) -> Opti
         .iter()
         .find(|candidate| candidate.id == declaration)
         .and_then(|candidate| candidate.underlying_type)
+}
+
+fn distinct_underlying_for_layout(program: &Program, layouts: &Layouts, ty: Type) -> Option<Type> {
+    let TypeKind::Nominal { declaration, .. } = layouts.kind(ty) else {
+        return None;
+    };
+    declaration_underlying(program, *declaration)
+        .filter(|underlying| underlying.is_distinct_underlying())
 }
 
 fn is_integer_type(program: &Program, ty: Type) -> bool {

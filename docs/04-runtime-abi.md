@@ -1081,3 +1081,24 @@ address, a rooted managed key String pointer and the replacement aggregate
 address. Unused words are zero. Successful results own a fresh flat document
 and use the existing `Value` root layout. The input values remain rooted
 until the call returns.
+
+## Typed JSON decoding (ABI 0.51.0, D203)
+
+```text
+scatto_rt_json_decode(input: *const u8, descriptor: *const u8, output: *mut u8)
+```
+
+The input is a rooted managed `String`. The code generator supplies one
+read-only little-endian decoder graph per concrete target and a new writable
+`Result<T, JsonError>` slot matching its native size and alignment. The
+versioned header links the result's GC descriptor and contains both variant
+payload offsets. Container nodes link the existing managed `Array` and `Map`
+descriptors. Node and record sizes and tag assignments are defined in
+`scatto_abi::json_decode`.
+
+GC scans the zero-initialized result and freshly allocated container slots
+through the existing root machinery. The active sum tag is written before
+recursive child allocation. On error the native result is cleared before a
+path allocation, and the only published result is `Err(JsonError)`. The
+decoder descriptor and managed payload have separate bounds. This entry is
+part of the base runtime. See [ADR 0167](../adr/0167-json-typed-decoding.md).

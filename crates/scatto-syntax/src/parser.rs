@@ -1806,6 +1806,8 @@ impl Parser<'_, '_> {
             return None;
         }
         let mut depth = 0usize;
+        let mut tuples = Vec::new();
+        let mut previous = SyntaxKind::LT;
         let mut end = None;
         let mut inspected = 0usize;
         for (offset, token) in self.tokens[start..].iter().enumerate() {
@@ -1821,23 +1823,41 @@ impl Parser<'_, '_> {
                 SyntaxKind::GT => {
                     depth = depth.saturating_sub(1);
                     if depth == 0 {
+                        if !tuples.is_empty() {
+                            return None;
+                        }
                         end = Some(start + offset);
                         break;
                     }
                 }
                 SyntaxKind::L_PAREN
-                | SyntaxKind::L_BRACE
-                | SyntaxKind::R_BRACE
-                | SyntaxKind::SEMICOLON => return None,
+                    if matches!(
+                        previous,
+                        SyntaxKind::LT | SyntaxKind::COMMA | SyntaxKind::L_PAREN
+                    ) =>
+                {
+                    tuples.push((depth, false));
+                }
+                SyntaxKind::R_PAREN => {
+                    if tuples.pop() != Some((depth, true)) {
+                        return None;
+                    }
+                }
+                SyntaxKind::COMMA => {
+                    if let Some((tuple_depth, comma)) = tuples.last_mut()
+                        && *tuple_depth == depth
+                    {
+                        *comma = true;
+                    }
+                }
                 SyntaxKind::IDENT
                 | SyntaxKind::DOT
-                | SyntaxKind::COMMA
                 | SyntaxKind::QUESTION
-                | SyntaxKind::R_PAREN
                 | SyntaxKind::L_BRACKET
                 | SyntaxKind::R_BRACKET => {}
                 _ => return None,
             }
+            previous = token.kind;
         }
         let end = end?;
         let next = self.tokens[end + 1..]

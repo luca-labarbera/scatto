@@ -130,6 +130,7 @@ std.time.unix_ms() -> Int effects [Clock]
 await std.time.sleep(delay_ms: Int) -> Result<Unit, TaskError> effects [Clock, Task]
 std.random.secure_bytes(n: Int) -> Result<Bytes, RandomError> effects [Random]
 std.json.parse(input: String) -> Result<Value, JsonError>
+std.json.decode<T>(text: String) -> Result<T, JsonError>
 std.json.null_value() -> Result<Value, JsonError>
 std.json.bool_value(value: Bool) -> Result<Value, JsonError>
 std.json.int_value(value: Int) -> Result<Value, JsonError>
@@ -195,8 +196,7 @@ immutable String array and reports the same `WrongType` for non-objects.
 base-10 integer tokens; `stringify` emits
 compact insertion-order JSON and preserves number tokens. Input and document
 size are capped at 64 MiB, nesting at 128 containers and document size at
-1,000,000 nodes. Typed codec descriptors and generic `decode<T>` remain
-deferred until a separate contract is approved.
+1,000,000 nodes.
 The owner-approved ADR 0135/D173 array accessors inspect only JSON array
 nodes. A wrong node type returns `WrongType` at the node path; negative and
 out-of-range indices return `MissingField` at the attempted child path. `array_get`
@@ -221,6 +221,35 @@ allocation, while `Unavailable` reports a complete source failure. The
 operation requires `Random` but no manifest capability because the closed
 permission table has no random key. Zero length returns empty managed `Bytes`.
 No fallback PRNG, truncated buffer or partially filled success is exposed.
+
+### Typed JSON decoding
+
+Give `decode` one explicit target type. It parses a complete document and
+returns a `Result` with the concrete Scatto value or a `JsonError`.
+
+```scatto
+import std.json as json
+
+pub struct User {
+    pub id: U64,
+    pub name: String,
+    pub nickname: Option<String>,
+}
+
+fn read_user() -> Result<User, JsonError> {
+    return json.decode<User>("{\"id\":42,\"name\":\"Ada\",\"nickname\":null}")
+}
+```
+
+Records require every declared field and reject unknown keys. `null` represents
+`None` for `Option` and a JSON null for `Unit` or `Value`. Option payloads that
+can already represent null are unsupported. Arrays and tuples use JSON arrays,
+with exact arity for tuples. `Map<String, T>` uses a JSON object and preserves
+insertion order. Enums use case-sensitive tags and positional value arrays.
+`Result` uses an `Ok` or `Err` tag with one direct payload. Fixed-width integers
+are checked exactly, refinements enforce their predicates, and `Bytes` uses
+standard Base64 with required padding. See [ADR 0167](../adr/0167-json-typed-decoding.md)
+for the exact representations, type limits and error paths.
 
 ## Crawler packages (X3.19)
 

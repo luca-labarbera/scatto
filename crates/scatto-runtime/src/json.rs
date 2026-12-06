@@ -13,6 +13,7 @@ use crate::{
 };
 
 mod build;
+mod decode;
 
 const JSON_MAX_DEPTH: usize = 128;
 const JSON_MAX_NODES: usize = 1_000_000;
@@ -1007,23 +1008,25 @@ pub unsafe extern "C" fn scatto_rt_json_parse(input: *const u8, output: *mut u8)
     if output.is_null() {
         runtime_failure("scatto runtime: null JSON result storage\n");
     }
+    match parse_document(input) {
+        Ok(document) => write_json_value_result(output, document, 0),
+        Err(failure) => write_error_result(output, failure),
+    }
+}
+
+fn parse_document(input: *const u8) -> Result<usize, JsonFailure> {
     if input.is_null() {
         runtime_failure("scatto runtime: null JSON input\n");
     }
     let input = validate_text_object(input as usize, OBJECT_KIND_STRING);
     if input.len() > GC_MAX_ALLOCATION {
-        write_error_result(output, JsonFailure::new(ErrorKind::Limit, ""));
-        return;
+        return Err(JsonFailure::new(ErrorKind::Limit, ""));
     }
     let text = str::from_utf8(input)
         .unwrap_or_else(|_| runtime_failure("scatto runtime: JSON input is not valid UTF-8\n"));
-    match Parser::new_validated(text)
+    Parser::new_validated(text)
         .parse()
         .and_then(DocumentBuilder::finish)
-    {
-        Ok(document) => write_json_value_result(output, document, 0),
-        Err(failure) => write_error_result(output, failure),
-    }
 }
 
 /// Serializes a managed JSON `Value` into compact managed `String`.

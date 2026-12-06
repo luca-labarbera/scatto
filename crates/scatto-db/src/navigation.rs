@@ -573,6 +573,9 @@ fn local_markdown(analysis: &Analysis, name: &str, ty: Option<Type>, mutable: bo
 }
 
 fn builtin_markdown(analysis: &Analysis, builtin: BuiltinFunction) -> String {
+    if builtin == BuiltinFunction::JsonDecode {
+        return "```scatto\nfn decode<T>(text: String) -> Result<T, JsonError>\n```".to_owned();
+    }
     let parameters = builtin
         .parameter_types()
         .iter()
@@ -796,6 +799,20 @@ fn main() -> Unit {
             .expect("definition");
         assert_eq!(definition.source_path, "src/util.sctt");
         assert_eq!(&util[definition.start_byte..definition.end_byte], "answer");
+    }
+
+    #[test]
+    fn hover_shows_the_generic_json_decoder_signature() {
+        let source = "import std.json as json\nfn main() -> Unit { let _value = json.decode<Int>(\"42\") }\n";
+        let analysis = analyze([scatto_hir::ModuleSource::new("src/main.sctt", source)]);
+        let checked = check(&analysis);
+        assert!(checked.program.is_some(), "{:?}", checked.diagnostics);
+        let offset = source.find("decode").unwrap() + 2;
+        let info = hover(&analysis, Some(&checked), "src/main.sctt", source, offset).unwrap();
+        assert!(
+            info.markdown
+                .contains("fn decode<T>(text: String) -> Result<T, JsonError>")
+        );
     }
 
     #[test]

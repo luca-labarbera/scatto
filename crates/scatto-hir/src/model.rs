@@ -1039,6 +1039,7 @@ pub enum BuiltinFunction {
     TimeSleep,
     RandomSecureBytes,
     JsonParse,
+    JsonDecode,
     JsonStringify,
     JsonField,
     JsonHasField,
@@ -1219,6 +1220,7 @@ impl BuiltinFunction {
         Self::TimeSleep,
         Self::RandomSecureBytes,
         Self::JsonParse,
+        Self::JsonDecode,
         Self::JsonStringify,
         Self::JsonField,
         Self::JsonHasField,
@@ -1395,6 +1397,7 @@ impl BuiltinFunction {
             Self::TimeSleep => "sleep",
             Self::RandomSecureBytes => "secure_bytes",
             Self::JsonParse => "parse",
+            Self::JsonDecode => "decode",
             Self::JsonStringify => "stringify",
             Self::JsonField => "field",
             Self::JsonHasField => "has_field",
@@ -1568,6 +1571,7 @@ impl BuiltinFunction {
             Self::TimeMonotonicMs | Self::TimeUnixMs | Self::TimeSleep => BuiltinModule::StdTime,
             Self::RandomSecureBytes => BuiltinModule::StdRandom,
             Self::JsonParse
+            | Self::JsonDecode
             | Self::JsonStringify
             | Self::JsonField
             | Self::JsonHasField
@@ -1760,7 +1764,7 @@ impl BuiltinFunction {
             Self::TimeMonotonicMs | Self::TimeUnixMs => &[],
             Self::TimeSleep => &[Type::Int],
             Self::RandomSecureBytes => &[Type::Int],
-            Self::JsonParse => &[Type::String],
+            Self::JsonParse | Self::JsonDecode => &[Type::String],
             Self::JsonNull | Self::JsonArray | Self::JsonObject => &[],
             Self::JsonBoolValue => &[Type::Bool],
             Self::JsonIntValue => &[Type::Int],
@@ -1996,6 +2000,7 @@ impl BuiltinFunction {
             | Self::MapContainsKey
             | Self::MapInsert
             | Self::MapRemove => Type::Error,
+            Self::JsonDecode => Type::Error,
             Self::FsOpen => Type::ReadFileResult,
             Self::FsRead => Type::BytesFsResult,
             Self::FsReadChunk => Type::BytesFsResult,
@@ -2146,6 +2151,7 @@ impl BuiltinFunction {
             Self::TimeSleep => &[Effect::Clock, Effect::Task],
             Self::RandomSecureBytes => &[Effect::Random],
             Self::JsonParse
+            | Self::JsonDecode
             | Self::JsonStringify
             | Self::JsonField
             | Self::JsonHasField
@@ -2352,6 +2358,7 @@ impl BuiltinFunction {
             (BuiltinModule::StdTime, "sleep") => Some(Self::TimeSleep),
             (BuiltinModule::StdRandom, "secure_bytes") => Some(Self::RandomSecureBytes),
             (BuiltinModule::StdJson, "parse") => Some(Self::JsonParse),
+            (BuiltinModule::StdJson, "decode") => Some(Self::JsonDecode),
             (BuiltinModule::StdJson, "stringify") => Some(Self::JsonStringify),
             (BuiltinModule::StdJson, "field") => Some(Self::JsonField),
             (BuiltinModule::StdJson, "has_field") => Some(Self::JsonHasField),

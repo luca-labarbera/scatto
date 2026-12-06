@@ -735,6 +735,38 @@ fn main() -> Result<Value, JsonError> {
 }
 
 #[test]
+fn std_json_decode_resolves_to_a_pure_generic_builtin() {
+    let analysis = analyze_sources(&[(
+        "src/main.sctt",
+        r#"import std.json
+
+fn main(text: String) -> Result<Int, JsonError> {
+    return json.decode<Int>(text)
+}
+"#,
+    )]);
+
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:?}",
+        analysis.diagnostics
+    );
+    let main = function(&analysis, "src/main.sctt", "main");
+    assert_eq!(
+        calls(main),
+        [CallTarget::Builtin(BuiltinFunction::JsonDecode)]
+    );
+    assert_eq!(BuiltinFunction::JsonDecode.module(), BuiltinModule::StdJson);
+    assert_eq!(BuiltinFunction::JsonDecode.name(), "decode");
+    assert_eq!(
+        BuiltinFunction::JsonDecode.parameter_types(),
+        &[Type::String]
+    );
+    assert_eq!(BuiltinFunction::JsonDecode.return_type(), Type::Error);
+    assert_eq!(BuiltinFunction::JsonDecode.effects(), &[]);
+}
+
+#[test]
 fn std_json_constructors_resolve_to_pure_json_value_results() {
     let analysis = analyze_sources(&[(
         "src/main.sctt",

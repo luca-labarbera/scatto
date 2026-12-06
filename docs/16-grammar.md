@@ -54,6 +54,9 @@ access after a call is unambiguously staged.
 
 The EBNF describes staged constructs including effects, generics and holes; frontend must issue E0003 when a stage is unavailable. `using` is enabled for the M3.4 direct-resource subset and still requires HIR/type validation. Module-level const/type aliases require SEP unless EOF; block-ending declarations may be adjacent with SEP preferred. `cond_expr` disables unparenthesized record literals in the top-level condition/scrutinee to disambiguate `{`; parenthesize a record if required. Tuple with one element not supported; `()` Unit; parentheses otherwise grouping. Plain capitalized variant path resolved by checker; lowercase unqualified identifier is binding, capitalized identifier is constructor (prelude variants), qualified path is constructor. Negative integer patterns permitted as a single signed literal syntactic form. Generic call `<...>` recognized by bounded speculative parse immediately after identifier/qualified reference when complete type list is followed immediately by `(`; otherwise `<` comparison. Ambiguous source like `a < b > (c)` must parenthesize comparison; chained comparisons rejected. No expression statement assignment nested. No array literal in M1; use array API M3. No array indexing or arbitrary record update in grammar. `fn` types and lambdas deferred; when introduced via ADR, update EBNF before implementing.
 
+An explicit type argument may contain a tuple type, as in
+`json.decode<Array<(Int, String)>>(text)`.
+
 M5.1 enables `pub type Name = distinct Type` and `pub type Name = Type`
 transparent aliases (the `pub` modifier is optional), plus refined
 declarations `pub type Name = Type where predicate` for integer `Type`

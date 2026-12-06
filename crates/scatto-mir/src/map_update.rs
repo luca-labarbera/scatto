@@ -329,6 +329,7 @@ pub(crate) fn instruction_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::TimeUnixMs { result }
         | Inst::RandomSecureBytes { result, .. }
         | Inst::JsonParse { result, .. }
+        | Inst::JsonDecode { result, .. }
         | Inst::JsonStringify { result, .. }
         | Inst::JsonField { result, .. }
         | Inst::JsonHasField { result, .. }
@@ -493,6 +494,7 @@ pub(crate) fn instruction_uses(instruction: &Inst) -> Vec<ValueId> {
         Inst::PathJoin { base, child, .. } => vec![*base, *child],
         Inst::RandomSecureBytes { length, .. } => vec![*length],
         Inst::JsonParse { input, .. } => vec![*input],
+        Inst::JsonDecode { input, .. } => vec![*input],
         Inst::JsonBuild { arguments, .. } => arguments.clone(),
         Inst::TomlParse { input, .. } => vec![*input],
         Inst::TomlGetString { document, path, .. }

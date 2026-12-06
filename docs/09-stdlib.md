@@ -330,11 +330,11 @@ plus immutable `array_append` and `object_set`. Both return a fresh bounded
 `Value`. Key replacement uses the exact decoded name and preserves its slot.
 The [library signatures](17-library-api.md) include all nine operations.
 
-Typed codec descriptors and generic `json.decode<T>` remain deferred. Object
-keys can be iterated with `object_keys` and looked up with `field`. A dedicated
-entry iterator remains outside this API. No
-`Any`, raw native-memory exposure or logging of the complete input document is
-introduced.
+D203/ADR 0167 adds pure `json.decode<T>(String) -> Result<T, JsonError>`.
+It uses a compiler-generated descriptor for the explicit concrete target.
+The [library guide](17-library-api.md#typed-json-decoding) specifies the wire
+shapes, public field rules and path-aware errors. Use `object_keys` and `field`
+when inspecting an object dynamically. Generic encoding remains staged.
 
 ## HTML
 

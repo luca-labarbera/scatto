@@ -2,7 +2,10 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::error::Error;
 use std::fmt;
 
-use scatto_hir::{HirTypeDecl, NominalTypeId, OpaqueKind, Type, TypeDeclKind, TypeKind};
+use scatto_abi::json_decode::MAX_TARGET_DEPTH;
+use scatto_hir::{
+    HirTypeDecl, NominalTypeId, OpaqueKind, Type, TypeDeclKind, TypeKind, Visibility,
+};
 
 use crate::layout::Layouts;
 use crate::model::{
@@ -2503,6 +2506,32 @@ fn verify_instruction(
                 seen_values,
             )
         }
+        Inst::JsonDecode {
+            result,
+            input,
+            target,
+            result_type,
+        } => {
+            if value_type(function, block, *input, values)? != Type::String {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "json.decode input must be String",
+                ));
+            }
+            if !matches!(
+                layouts.kind(*result_type),
+                TypeKind::Result(ok, error) if ok == target && *error == Type::JsonError
+            ) {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "json.decode result type must be Result<target, JsonError>",
+                ));
+            }
+            verify_json_decode_target(program, layouts, function, block, *target)?;
+            define_value(function, block, *result, *result_type, values, seen_values)
+        }
         Inst::JsonBuild {
             result,
             operation,
@@ -3478,7 +3507,7 @@ fn aggregate_field_types(
     function: &Function,
     block: BlockId,
 ) -> Result<Vec<Type>, VerifyError> {
-    match program.types.kind(ty) {
+    match layouts.kind(ty) {
         TypeKind::Tuple(elements) => {
             if variant.is_some() {
                 return Err(function_error(
@@ -4042,6 +4071,310 @@ fn is_equality_capable(program: &Program, layouts: &Layouts, ty: Type, depth: us
             }
         }
     }
+}
+
+fn verify_json_decode_target(
+    program: &Program,
+    layouts: &Layouts,
+    function: &Function,
+    block: BlockId,
+    target: Type,
+) -> Result<(), VerifyError> {
+    verify_json_decode_type(
+        program,
+        layouts,
+        (function, block),
+        target,
+        0,
+        &mut BTreeSet::new(),
+        &mut BTreeMap::new(),
+    )?;
+    Ok(())
+}
+
+fn verify_json_decode_type(
+    program: &Program,
+    layouts: &Layouts,
+    location: (&Function, BlockId),
+    ty: Type,
+    depth: usize,
+    visiting: &mut BTreeSet<Type>,
+    verified: &mut BTreeMap<Type, usize>,
+) -> Result<usize, VerifyError> {
+    let (function, block) = location;
+    if let Some(height) = verified.get(&ty).copied() {
+        if depth.saturating_add(height) >= MAX_TARGET_DEPTH {
+            return Err(json_decode_type_error(
+                layouts,
+                function,
+                block,
+                ty,
+                "exceeds the descriptor depth limit",
+            ));
+        }
+        return Ok(height);
+    }
+    if depth >= MAX_TARGET_DEPTH {
+        return Err(json_decode_type_error(
+            layouts,
+            function,
+            block,
+            ty,
+            "exceeds the descriptor depth limit",
+        ));
+    }
+    if !visiting.insert(ty) {
+        return Err(json_decode_type_error(
+            layouts,
+            function,
+            block,
+            ty,
+            "contains a recursive type graph",
+        ));
+    }
+
+    let mut children = Vec::new();
+    match layouts.kind(ty) {
+        TypeKind::Unit
+        | TypeKind::Bool
+        | TypeKind::String
+        | TypeKind::Bytes
+        | TypeKind::JsonValue
+        | TypeKind::Integer {
+            bits: 8 | 16 | 32 | 64,
+            ..
+        }
+        | TypeKind::Float { bits: 32 | 64 } => {}
+        TypeKind::Array(element) => children.push(*element),
+        TypeKind::Map(key, value) => {
+            if *key != Type::String {
+                return Err(json_decode_type_error(
+                    layouts,
+                    function,
+                    block,
+                    ty,
+                    "requires Map keys to be String",
+                ));
+            }
+            children.push(*value);
+        }
+        TypeKind::Tuple(elements) => children.extend(elements.iter().copied()),
+        TypeKind::Option(payload) => {
+            let wire_payload = json_decode_transparent_type(program, layouts, *payload);
+            if matches!(
+                layouts.kind(wire_payload),
+                TypeKind::Unit | TypeKind::JsonValue | TypeKind::Option(_)
+            ) {
+                return Err(json_decode_type_error(
+                    layouts,
+                    function,
+                    block,
+                    ty,
+                    "has a wire-ambiguous Option payload",
+                ));
+            }
+            children.push(*payload);
+        }
+        TypeKind::Result(ok, error) => children.extend([*ok, *error]),
+        TypeKind::Nominal { declaration, .. } => {
+            let source = program
+                .type_declarations
+                .iter()
+                .find(|candidate| candidate.id == *declaration)
+                .ok_or_else(|| {
+                    json_decode_type_error(
+                        layouts,
+                        function,
+                        block,
+                        ty,
+                        "references a missing nominal declaration",
+                    )
+                })?;
+            if source.visibility != Visibility::Public {
+                return Err(json_decode_type_error(
+                    layouts,
+                    function,
+                    block,
+                    ty,
+                    "must be a public nominal type",
+                ));
+            }
+            match source.kind {
+                TypeDeclKind::Struct => {
+                    if source
+                        .fields
+                        .iter()
+                        .any(|field| field.visibility != Visibility::Public)
+                    {
+                        return Err(json_decode_type_error(
+                            layouts,
+                            function,
+                            block,
+                            ty,
+                            "must have only public fields",
+                        ));
+                    }
+                    children.extend(layouts.fields(ty).ok_or_else(|| {
+                        json_decode_type_error(
+                            layouts,
+                            function,
+                            block,
+                            ty,
+                            "has no concrete struct field layout",
+                        )
+                    })?);
+                }
+                TypeDeclKind::Enum => {
+                    let variants = layouts.variants(ty).ok_or_else(|| {
+                        json_decode_type_error(
+                            layouts,
+                            function,
+                            block,
+                            ty,
+                            "has no concrete enum variant layout",
+                        )
+                    })?;
+                    if variants.is_empty() {
+                        return Err(json_decode_type_error(
+                            layouts,
+                            function,
+                            block,
+                            ty,
+                            "must have at least one variant",
+                        ));
+                    }
+                    children.extend(variants.into_iter().flatten());
+                }
+                TypeDeclKind::Distinct => {
+                    let underlying = source.underlying_type.ok_or_else(|| {
+                        json_decode_type_error(
+                            layouts,
+                            function,
+                            block,
+                            ty,
+                            "has no distinct underlying type",
+                        )
+                    })?;
+                    if let Some(refinement) = &source.refinement {
+                        if !matches!(layouts.kind(underlying), TypeKind::Integer { .. }) {
+                            return Err(json_decode_type_error(
+                                layouts,
+                                function,
+                                block,
+                                ty,
+                                "has a refinement over a non-integer type",
+                            ));
+                        }
+                        if refinement.constraints.is_empty()
+                            || refinement.constraints.iter().any(|constraint| {
+                                constraint.subject != scatto_hir::RefinementSubject::Value
+                            })
+                        {
+                            return Err(json_decode_type_error(
+                                layouts,
+                                function,
+                                block,
+                                ty,
+                                "has unsupported refinement constraints",
+                            ));
+                        }
+                    }
+                    children.push(underlying);
+                }
+                TypeDeclKind::Alias => {
+                    return Err(json_decode_type_error(
+                        layouts,
+                        function,
+                        block,
+                        ty,
+                        "must be resolved before MIR lowering",
+                    ));
+                }
+            }
+        }
+        _ => {
+            return Err(json_decode_type_error(
+                layouts,
+                function,
+                block,
+                ty,
+                "uses a type that has no supported JSON representation",
+            ));
+        }
+    }
+
+    let mut height = 0;
+    for child in children {
+        let child_height = verify_json_decode_type(
+            program,
+            layouts,
+            location,
+            child,
+            depth + 1,
+            visiting,
+            verified,
+        )?;
+        height = height.max(child_height.saturating_add(1));
+    }
+    if depth.saturating_add(height) >= MAX_TARGET_DEPTH {
+        return Err(json_decode_type_error(
+            layouts,
+            function,
+            block,
+            ty,
+            "exceeds the descriptor depth limit",
+        ));
+    }
+    visiting.remove(&ty);
+    verified.insert(ty, height);
+    Ok(height)
+}
+
+fn json_decode_transparent_type(program: &Program, layouts: &Layouts, mut ty: Type) -> Type {
+    let mut visited = BTreeSet::new();
+    loop {
+        if !visited.insert(ty) {
+            return ty;
+        }
+        let TypeKind::Nominal {
+            declaration,
+            arguments,
+        } = layouts.kind(ty)
+        else {
+            return ty;
+        };
+        if !arguments.is_empty() {
+            return ty;
+        }
+        let Some(source) = program
+            .type_declarations
+            .iter()
+            .find(|candidate| candidate.id == *declaration)
+        else {
+            return ty;
+        };
+        if !matches!(source.kind, TypeDeclKind::Alias | TypeDeclKind::Distinct) {
+            return ty;
+        }
+        let Some(underlying) = source.underlying_type else {
+            return ty;
+        };
+        ty = underlying;
+    }
+}
+
+fn json_decode_type_error(
+    layouts: &Layouts,
+    function: &Function,
+    block: BlockId,
+    ty: Type,
+    reason: &str,
+) -> VerifyError {
+    function_error(
+        function,
+        Some(block),
+        format!("json.decode target `{}` {reason}", layouts.name(ty)),
+    )
 }
 
 fn require_local(function: &Function, block: BlockId, id: LocalId) -> Result<(), VerifyError> {

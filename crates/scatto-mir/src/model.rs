@@ -697,6 +697,12 @@ pub enum Inst {
         result: ValueId,
         input: ValueId,
     },
+    JsonDecode {
+        result: ValueId,
+        input: ValueId,
+        target: Type,
+        result_type: Type,
+    },
     JsonStringify {
         result: ValueId,
         value: ValueId,

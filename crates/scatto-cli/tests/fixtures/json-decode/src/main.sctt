@@ -1,0 +1,288 @@
+import std.array as array
+import std.io
+import std.json as json
+import std.map as map
+import std.text as text
+import std.time as time
+
+pub type AccountId = distinct U64
+pub type Port = Int where self in 1..=65535
+
+pub struct Profile {
+    pub city: String,
+    pub zip: U16,
+}
+
+pub enum Decision {
+    Empty,
+    Accepted(U64, String),
+}
+
+pub struct Account {
+    pub id: AccountId,
+    pub port: Port,
+    pub active: Bool,
+    pub score: I32,
+    pub ratio: F32,
+    pub labels: Array < String >,
+    pub counts: Map < String, U16 >,
+    pub pair: (String, U16),
+    pub profile: Profile,
+    pub decision: Decision,
+    pub outcome: Result < Int, String >,
+    pub nickname: Option < String >,
+    pub raw: Value,
+}
+
+pub struct OptionalRecord {
+    pub name: String,
+    pub note: Option < String >,
+}
+
+pub struct NestedRecord {
+    pub profile: Profile,
+}
+
+pub enum Branch < T > {
+    Empty,
+    Items(Array < T >),
+}
+
+pub struct Envelope < T > {
+    pub branch: Branch < T >,
+    pub problem: Result < Unit, T >,
+}
+
+type City = String
+
+fn decode_envelope < T > (input: String) -> Result < Envelope < T >, JsonError > {
+    return json.decode < Envelope < T > > (input)
+}
+
+fn print_error(code: Int, path: String) -> Unit effects [Console] {
+    io.print_int(code)
+    io.print(path)
+}
+
+fn report < T > (result: Result < T, JsonError >) -> Unit effects [Console] {
+    let _reported = match result {
+        Ok(_) => print_error(0, ""),
+        Err(JsonError.Syntax(path)) => print_error(1, path),
+        Err(JsonError.MissingField(path)) => print_error(2, path),
+        Err(JsonError.WrongType(path)) => print_error(3, path),
+        Err(JsonError.Range(path)) => print_error(4, path),
+        Err(JsonError.Limit(path)) => print_error(5, path),
+        Err(JsonError.DuplicateKey(path)) => print_error(6, path),
+    }
+}
+
+async fn main() -> Unit effects [Clock, Console, Task] {
+    let decoded = json.decode < City > ("\"Prague\"")
+    let envelope = decode_envelope < String > ("{\"branch\":{\"tag\":\"Items\",\"value\":[[\"Oslo\",\"Lyon\"]]},\"problem\":{\"tag\":\"Err\",\"value\":\"details\"}}")
+    let _elapsed = await time.sleep(1)
+    let status = match decoded {
+        Ok(city) => city,
+        Err(_) => "bad-city",
+    }
+    io.print(status)
+    let _ready = match envelope {
+        Ok(value) => inspect_envelope(value),
+        Err(_) => io.print("bad-envelope"),
+    }
+    let _reported = match inspect() {
+        Ok(_) => io.print("json-decode-ok"),
+        Err(JsonError.Syntax(path)) => print_error(1, path),
+        Err(JsonError.MissingField(path)) => print_error(2, path),
+        Err(JsonError.WrongType(path)) => print_error(3, path),
+        Err(JsonError.Range(path)) => print_error(4, path),
+        Err(JsonError.Limit(path)) => print_error(5, path),
+        Err(JsonError.DuplicateKey(path)) => print_error(6, path),
+    }
+}
+
+fn inspect_envelope(value: Envelope < String >) -> Unit effects [Console] {
+    let items = match value.branch {
+        Branch.Empty => "bad-branch",
+        Branch.Items(items) => first_string(items),
+    }
+    io.print(items)
+    let detail = match value.problem {
+        Ok(_) => "bad-problem",
+        Err(message) => message,
+    }
+    io.print(detail)
+}
+
+fn first_string(items: Array < String >) -> String {
+    return match array.get(items, 0) {
+        Some(item) => item,
+        None => "missing-first-item",
+    }
+}
+
+fn inspect() -> Result < Unit, JsonError > effects [Console] {
+    let _unit: Unit = json.decode < Unit > ("null")?
+    let enabled: Bool = json.decode < Bool > ("true")?
+    let signed: I64 = json.decode < I64 > ("-42")?
+    let default_int: Int = json.decode < Int > ("42")?
+    let signed_min: I64 = json.decode < I64 > ("-9223372036854775808")?
+    let signed_max: I64 = json.decode < I64 > ("9223372036854775807")?
+    let unsigned: U64 = json.decode < U64 > ("42")?
+    let unsigned_max: U64 = json.decode < U64 > ("18446744073709551615")?
+    let narrow: U8 = json.decode < U8 > ("255")?
+    let single: F32 = json.decode < F32 > ("1.25")?
+    let exponent: F32 = json.decode < F32 > ("125e-2")?
+    let double: F64 = json.decode < F64 > ("1.5")?
+    let default_float: Float = json.decode < Float > ("2.25")?
+    let name: String = json.decode < String > ("\"Ada\"")?
+    if enabled && signed == -42 && default_int == 42 && signed_min < signed && signed_max > signed && unsigned == 42 && unsigned_max > unsigned && narrow == 255 && single == exponent && exponent == 1.25 && double == 1.5 && default_float == 2.25 {
+        io.print("unit-ok")
+        io.print("scalar-ok")
+    } else {
+        return Err(JsonError.WrongType(""))
+    }
+    io.print(name)
+    let optional_name: Option < String > = json.decode < Option < String > > ("\"Ada\"")?
+    let decoded_name = match optional_name {
+        Some(value) => value,
+        None => "missing",
+    }
+    if decoded_name == "Ada" {
+        io.print("option-some-ok")
+    } else {
+        io.print("option-some-bad")
+    }
+
+    let bytes: Bytes = json.decode < Bytes > ("\"aGk=\"")?
+    let decoded_text = match text.from_utf8(bytes) {
+        Ok(value) => value,
+        Err(_) => "invalid-bytes",
+    }
+    io.print(decoded_text)
+
+    let labels: Array < String > = json.decode < Array < String > > ("[\"red\",\"blue\"]")?
+    io.print(first_string(labels))
+    let counts: Map < String, U16 > = json.decode < Map < String, U16 > > ("{\"blue\":42,\"green\":2}")?
+    let blue = match map.get(counts, "blue") {
+        Some(value) => value,
+        None => 0,
+    }
+    if blue == 42 {
+        io.print("map-ok")
+    } else {
+        io.print("map-bad")
+    }
+
+    let pair: (String, U16) = json.decode < (String, U16) > ("[\"Rome\",44]")?
+    io.print(pair.0)
+    if pair.1 == 44 {
+        io.print("tuple-ok")
+    } else {
+        io.print("tuple-bad")
+    }
+
+    let result: Result < Int, String > = json.decode < Result < Int, String > > ("{\"tag\":\"Ok\",\"value\":7}")?
+    let result_value = match result {
+        Ok(value) => value,
+        Err(_) => -1,
+    }
+    if result_value == 7 {
+        io.print("ok")
+    } else {
+        io.print("wrong-result")
+    }
+    let result_error: Result < Int, String > = json.decode < Result < Int, String > > ("{\"tag\":\"Err\",\"value\":\"missing\"}")?
+    let error_text = match result_error {
+        Ok(_) => "wrong-result-error",
+        Err(message) => message,
+    }
+    io.print(error_text)
+
+    let raw: Value = json.decode < Value > ("{\"raw\":[true,1]}")?
+    let raw_json = json.stringify(raw)?
+    if raw_json == "{\"raw\":[true,1]}" {
+        io.print("raw-view-ok")
+    } else {
+        io.print("raw-view-bad")
+    }
+
+    let account_json = "{\"id\":42,\"port\":8080,\"active\":true,\"score\":-2,\"ratio\":1.5,\"labels\":[\"red\",\"blue\"],\"counts\":{\"blue\":42},\"pair\":[\"Rome\",44],\"profile\":{\"city\":\"Rome\",\"zip\":1000},\"decision\":{\"tag\":\"Accepted\",\"value\":[9,\"memo\"]},\"outcome\":{\"tag\":\"Ok\",\"value\":7},\"nickname\":null,\"raw\":{\"enabled\":true}}"
+    let account: Account = json.decode < Account > (account_json)?
+    if account.id.value == 42 && account.port.value == 8080 && account.active && account.score == -2 && account.ratio == 1.5 {
+        io.print_int(1)
+    } else {
+        io.print_int(0)
+    }
+    io.print(account.profile.city)
+    let account_blue = match map.get(account.counts, "blue") {
+        Some(value) => value,
+        None => 0,
+    }
+    if account_blue == 42 {
+        io.print_int(42)
+    } else {
+        io.print_int(-1)
+    }
+
+    let nickname = match account.nickname {
+        Some(value) => value,
+        None => "missing",
+    }
+    if nickname == "missing" {
+        io.print("optional-null-ok")
+    } else {
+        io.print("optional-null-bad")
+    }
+
+    let accepted = match account.decision {
+        Decision.Accepted(id, message) => id == 9 && message == "memo",
+        Decision.Empty => false,
+    }
+    if accepted {
+        io.print("accepted")
+    } else {
+        io.print("bad-enum")
+    }
+    let empty: Decision = json.decode < Decision > ("{\"tag\":\"Empty\"}")?
+    let empty_text = match empty {
+        Decision.Empty => "empty",
+        Decision.Accepted(_, _) => "bad-empty",
+    }
+    io.print(empty_text)
+    let short: Decision = json.decode < Decision > ("\"Empty\"")?
+    let short_text = match short {
+        Decision.Empty => "short-empty",
+        Decision.Accepted(_, _) => "bad-short-empty",
+    }
+    io.print(short_text)
+
+    let success: Result < Int, String > = account.outcome
+    let outcome = match success {
+        Ok(value) => value,
+        Err(_) => -1,
+    }
+    io.print_int(outcome)
+
+    let _syntax = report(json.decode < I64 > ("["))
+    let _duplicate = report(json.decode < Map < String, Int > > ("{\"a/b~c\":1,\"a\\u002fb~c\":2}"))
+    let _missing_optional = report(json.decode < OptionalRecord > ("{\"name\":\"Ada\"}"))
+    let _unknown_escaped = report(json.decode < OptionalRecord > ("{\"name\":\"Ada\",\"note\":null,\"a/b~c\":1}"))
+    let _nested_wrong = report(json.decode < NestedRecord > ("{\"profile\":{\"city\":7,\"zip\":1}}"))
+    let _nested_missing = report(json.decode < NestedRecord > ("{\"profile\":{\"city\":\"Rome\"}}"))
+    let _nested_range = report(json.decode < NestedRecord > ("{\"profile\":{\"city\":\"Rome\",\"zip\":70000}}"))
+    let _array_nested_wrong = report(json.decode < Array < Profile > > ("[{\"city\":\"Rome\",\"zip\":1},{\"city\":7,\"zip\":2}]"))
+    let _tuple_missing = report(json.decode < (String, U16) > ("[\"Rome\"]"))
+    let _tuple_extra = report(json.decode < (String, U16) > ("[\"Rome\",44,55]"))
+    let _unpadded_bytes = report(json.decode < Bytes > ("\"aGk\""))
+    let _noncanonical_bytes = report(json.decode < Map < String, Bytes > > ("{\"a/b~c\":\"Zh==\"}"))
+    let _unsigned_negative = report(json.decode < U16 > ("-1"))
+    let _unsigned_overflow = report(json.decode < U64 > ("18446744073709551616"))
+    let _signed_overflow = report(json.decode < I64 > ("9223372036854775808"))
+    let _fractional_integer = report(json.decode < I64 > ("1.0"))
+    let _exponent_integer = report(json.decode < I64 > ("1e0"))
+    let _float_overflow = report(json.decode < F64 > ("1e9999"))
+    let _f32_overflow = report(json.decode < F32 > ("1e99"))
+    let _refinement = report(json.decode < Port > ("70000"))
+    let _distinct_unsigned = report(json.decode < AccountId > ("-1"))
+    return Ok(())
+}

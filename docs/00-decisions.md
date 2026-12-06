@@ -200,6 +200,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D200 | IMPLEMENTED | ADR 0164 shares one immutable public suffix list across cookie stores. Response updates stage only active cookies and commit within the existing limits. Suffix scoping and snapshot validation use the same vendored rules. The HTTP API and ABI are unchanged. |
 | D201 | IMPLEMENTED | ADR 0165 packs the vendored HTTP cookie suffix rules at build time and uses a read-only lookup at runtime. Exact, wildcard, exception, private and IDNA rules retain parity with the pinned list. Cookie scoping, snapshot validation and the HTTP API are unchanged. |
 | D202 | IMPLEMENTED | ADR 0166 adds typed JSON scalar and empty-container constructors plus immutable `array_append` and `object_set` under the existing document bounds. Runtime ABI 0.50.0 adds one entry. |
+| D203 | IMPLEMENTED | [ADR 0167](../adr/0167-json-typed-decoding.md) adds pure `std.json.decode<T>(String) -> Result<T, JsonError>` for supported finite concrete types using compiler-generated native descriptors. Runtime ABI 0.51.0 adds one entry. |
 
 D064 implementation note: the first slice now also rejects live `using`
 resources across `await`, rejects resource-bearing async payloads, validates

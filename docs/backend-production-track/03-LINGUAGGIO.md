@@ -62,7 +62,10 @@ Gate: EBNF/formatter, type coverage/privacy/ownership, native stdout/stderr/exit
 
 ## BE-08 — Codec tipizzati, schema e refinement
 
-Collegare M5.1 e M5.5 ai dati applicativi. Preservare il subset dinamico std.json via opaque Value. Aggiungere codec verificati dal compiler, no reflection dinamica né macro.
+Collegare M5.1 e M5.5 ai dati applicativi. Il tipo opaco `Value` conserva
+l'accesso dinamico. [ADR 0167](../../adr/0167-json-typed-decoding.md) implementa
+`std.json.decode<T>` per tipi concreti Scatto. Restano aperti `encode<T>` e il
+profilo wire ServiceContract.
 
 - json.encode<T>(value: T) -> Result<String, JsonError>, json.decode<T>(text: String) -> Result<T, JsonError> con descriptor derivati dal tipo concreto; primitive, String, Bytes, Array/Map<String,V>, tuple, struct/enum pubblici nominali, Option/Result, distinct/refinement ammessi, composizioni finite e concretamente istanziate. Risorse, Task, funzioni, builder e tipi aperti non serializzabili.
 - Aggiungere profilo wire esplicito ServiceContract di BE-01 senza cambiare semantica dei cinque builtin dinamici. Niente perdita precisione numerica. UTF-8, duplicate keys, RFC 6901 error path, max depth/nodes/bytes, refined validation. Nessun accesso a campi private fuori contesto; schema DTO rispetta visibilità.

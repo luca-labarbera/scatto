@@ -248,6 +248,14 @@ impl Layouts {
                         crate::Inst::JsonObjectKeys { .. } => {
                             roots.insert(Type::StringArrayJsonResult);
                         }
+                        crate::Inst::JsonDecode {
+                            target,
+                            result_type,
+                            ..
+                        } => {
+                            roots.insert(*target);
+                            roots.insert(*result_type);
+                        }
                         crate::Inst::HttpDefaults { .. } => {
                             roots.insert(crate::Type::RequestOptions);
                         }
@@ -331,6 +339,14 @@ impl Layouts {
 
     pub fn layout(&self, ty: Type) -> Option<Layout> {
         self.layouts.get(&ty).copied()
+    }
+
+    pub fn kind(&self, ty: Type) -> &TypeKind {
+        self.types.kind(ty)
+    }
+
+    pub fn name(&self, ty: Type) -> String {
+        self.types.name(ty)
     }
 
     pub fn fields(&self, ty: Type) -> Option<Vec<Type>> {

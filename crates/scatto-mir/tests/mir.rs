@@ -6,7 +6,7 @@ use scatto_mir::{
     LocalId, LocalKind, NumericOp, Program, Signature, TaskCombinator, Terminator, TrapCode,
     ValueId, lower, lower_owned, verify,
 };
-use scatto_types::check;
+use scatto_types::{CheckedExpr, CheckedExprKind, CheckedStmt, check};
 
 fn lower_source(source: &str) -> Program {
     let analysis = analyze([ModuleSource::new("src/main.sctt", source)]);
@@ -398,6 +398,7 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
                 | Inst::TimeUnixMs { result }
                 | Inst::RandomSecureBytes { result, .. }
                 | Inst::JsonParse { result, .. }
+                | Inst::JsonDecode { result, .. }
                 | Inst::JsonBuild { result, .. }
                 | Inst::JsonStringify { result, .. }
                 | Inst::JsonField { result, .. }
@@ -1138,6 +1139,372 @@ fn keys(value: Value) -> Result<Array<String>, JsonError> {
         instructions
             .iter()
             .any(|instruction| matches!(instruction, Inst::JsonAsInt { .. }))
+    );
+}
+
+#[test]
+fn json_decode_lowers_concrete_result_and_roots_nested_target_layouts() {
+    let program = lower_source(
+        "\
+import std.json
+
+pub struct Box<T> {
+    pub values: Array<T>,
+}
+
+fn decode_int(text: String) -> Result<Int, JsonError> {
+    return json.decode<Int>(text)
+}
+
+fn decode_box(text: String) -> Result<Box<Int>, JsonError> {
+    return json.decode<Box<Int>>(text)
+}
+",
+    );
+    let decode_int = function(&program, "decode_int");
+    let decode = decode_int
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .find_map(|instruction| match instruction {
+            Inst::JsonDecode {
+                target,
+                result_type,
+                ..
+            } => Some((*target, *result_type)),
+            _ => None,
+        })
+        .expect("json.decode lowered to a typed MIR instruction");
+    assert_eq!(decode, (Type::Int, Type::IntJsonResult));
+    let decode_box = function(&program, "decode_box");
+    let target = match program.types.kind(decode_box.signature.return_type) {
+        scatto_hir::TypeKind::Result(target, Type::JsonError) => *target,
+        other => panic!("expected Result<Box<Int>, JsonError>, got {other:?}"),
+    };
+    assert!(decode_box.blocks.iter().any(|block| {
+        block.instructions.iter().any(|instruction| {
+            matches!(
+                instruction,
+                Inst::JsonDecode {
+                    target: actual_target,
+                    result_type,
+                    ..
+                } if *actual_target == target && *result_type == decode_box.signature.return_type
+            )
+        })
+    }));
+
+    let mut nested = single_function(
+        Signature {
+            parameters: Vec::new(),
+            return_type: Type::Unit,
+        },
+        Vec::new(),
+        vec![Inst::StringLiteral {
+            result: ValueId::new(0),
+            value: "{}".to_owned(),
+        }],
+        Terminator::Return(None),
+    );
+    let array = nested.types.array(Type::Int);
+    let target = nested.types.map(Type::String, array);
+    let result_type = nested.types.result(target, Type::JsonError);
+    nested.functions[0].blocks[0]
+        .instructions
+        .push(Inst::JsonDecode {
+            result: ValueId::new(1),
+            input: ValueId::new(0),
+            target,
+            result_type,
+        });
+    verify(&nested).expect("nested container target and result layouts are collected");
+}
+
+#[test]
+fn verifier_rejects_malformed_json_decode_operands_and_wire_types() {
+    let missing_input = single_function(
+        Signature {
+            parameters: Vec::new(),
+            return_type: Type::Unit,
+        },
+        Vec::new(),
+        vec![Inst::JsonDecode {
+            result: ValueId::new(0),
+            input: ValueId::new(99),
+            target: Type::Int,
+            result_type: Type::IntJsonResult,
+        }],
+        Terminator::Return(None),
+    );
+    assert!(
+        verify(&missing_input)
+            .unwrap_err()
+            .to_string()
+            .contains("used before definition in this block")
+    );
+
+    let wrong_input = single_function(
+        Signature {
+            parameters: Vec::new(),
+            return_type: Type::Unit,
+        },
+        Vec::new(),
+        vec![
+            Inst::Const {
+                result: ValueId::new(0),
+                value: Constant::Integer {
+                    value: 1,
+                    ty: Type::Int,
+                },
+            },
+            Inst::JsonDecode {
+                result: ValueId::new(1),
+                input: ValueId::new(0),
+                target: Type::Int,
+                result_type: Type::IntJsonResult,
+            },
+        ],
+        Terminator::Return(None),
+    );
+    assert!(
+        verify(&wrong_input)
+            .unwrap_err()
+            .to_string()
+            .contains("json.decode input must be String")
+    );
+
+    let wrong_result = single_function(
+        Signature {
+            parameters: Vec::new(),
+            return_type: Type::Unit,
+        },
+        Vec::new(),
+        vec![
+            Inst::StringLiteral {
+                result: ValueId::new(0),
+                value: "1".to_owned(),
+            },
+            Inst::JsonDecode {
+                result: ValueId::new(1),
+                input: ValueId::new(0),
+                target: Type::Int,
+                result_type: Type::StringJsonResult,
+            },
+        ],
+        Terminator::Return(None),
+    );
+    assert!(
+        verify(&wrong_result)
+            .unwrap_err()
+            .to_string()
+            .contains("json.decode result type must be Result<target, JsonError>")
+    );
+
+    let mut wrong_map_key = single_function(
+        Signature {
+            parameters: Vec::new(),
+            return_type: Type::Unit,
+        },
+        Vec::new(),
+        vec![Inst::StringLiteral {
+            result: ValueId::new(0),
+            value: "{}".to_owned(),
+        }],
+        Terminator::Return(None),
+    );
+    let target = wrong_map_key.types.map(Type::Int, Type::Int);
+    let result_type = wrong_map_key.types.result(target, Type::JsonError);
+    wrong_map_key.functions[0].blocks[0]
+        .instructions
+        .push(Inst::JsonDecode {
+            result: ValueId::new(1),
+            input: ValueId::new(0),
+            target,
+            result_type,
+        });
+    assert!(
+        verify(&wrong_map_key)
+            .unwrap_err()
+            .to_string()
+            .contains("requires Map keys to be String")
+    );
+
+    for unsupported in [Type::HttpSession, Type::RequestOptions] {
+        let mut program = single_function(
+            Signature {
+                parameters: Vec::new(),
+                return_type: Type::Unit,
+            },
+            Vec::new(),
+            vec![Inst::StringLiteral {
+                result: ValueId::new(0),
+                value: "null".to_owned(),
+            }],
+            Terminator::Return(None),
+        );
+        let result_type = program.types.result(unsupported, Type::JsonError);
+        program.functions[0].blocks[0]
+            .instructions
+            .push(Inst::JsonDecode {
+                result: ValueId::new(1),
+                input: ValueId::new(0),
+                target: unsupported,
+                result_type,
+            });
+        let error = verify(&program).unwrap_err().to_string();
+        assert!(
+            error.contains("no supported JSON representation"),
+            "{error}"
+        );
+    }
+
+    for ambiguous_index in 0..3 {
+        let mut program = single_function(
+            Signature {
+                parameters: Vec::new(),
+                return_type: Type::Unit,
+            },
+            Vec::new(),
+            vec![Inst::StringLiteral {
+                result: ValueId::new(0),
+                value: "null".to_owned(),
+            }],
+            Terminator::Return(None),
+        );
+        let payload = match ambiguous_index {
+            0 => Type::Unit,
+            1 => Type::JsonValue,
+            _ => program.types.option(Type::Int),
+        };
+        let target = program.types.option(payload);
+        let result_type = program.types.result(target, Type::JsonError);
+        program.functions[0].blocks[0]
+            .instructions
+            .push(Inst::JsonDecode {
+                result: ValueId::new(1),
+                input: ValueId::new(0),
+                target,
+                result_type,
+            });
+        let error = verify(&program).unwrap_err().to_string();
+        assert!(error.contains("wire-ambiguous Option"), "{error}");
+    }
+
+    let mut recursive = lower_source(
+        "\
+pub struct Recursive {
+    pub next: Array<Recursive>,
+}
+
+fn main() -> Unit {}
+",
+    );
+    let declaration = recursive
+        .type_declarations
+        .iter()
+        .find(|declaration| declaration.name == "Recursive")
+        .expect("recursive public declaration");
+    let target = recursive
+        .types
+        .nominal_type(declaration.id)
+        .expect("registered recursive nominal type");
+    let result_type = recursive.types.result(target, Type::JsonError);
+    let main = recursive
+        .functions
+        .iter_mut()
+        .find(|function| function.name == "main")
+        .expect("main function");
+    main.blocks[0].instructions.extend([
+        Inst::StringLiteral {
+            result: ValueId::new(0),
+            value: "{}".to_owned(),
+        },
+        Inst::JsonDecode {
+            result: ValueId::new(1),
+            input: ValueId::new(0),
+            target,
+            result_type,
+        },
+    ]);
+    let error = verify(&recursive).unwrap_err().to_string();
+    assert!(error.contains("recursive type graph"), "{error}");
+
+    for (source, declaration_name, expected) in [
+        (
+            "struct PrivateType { pub value: Int, }\nfn main() -> Unit {}\n",
+            "PrivateType",
+            "must be a public nominal type",
+        ),
+        (
+            "pub struct PrivateField { value: Int, }\nfn main() -> Unit {}\n",
+            "PrivateField",
+            "must have only public fields",
+        ),
+    ] {
+        let mut program = lower_source(source);
+        let declaration = program
+            .type_declarations
+            .iter()
+            .find(|declaration| declaration.name == declaration_name)
+            .expect("nominal declaration");
+        let target = program
+            .types
+            .nominal_type(declaration.id)
+            .expect("registered nominal type");
+        let result_type = program.types.result(target, Type::JsonError);
+        let main = program
+            .functions
+            .iter_mut()
+            .find(|function| function.name == "main")
+            .expect("main function");
+        main.blocks[0].instructions.extend([
+            Inst::StringLiteral {
+                result: ValueId::new(0),
+                value: "{}".to_owned(),
+            },
+            Inst::JsonDecode {
+                result: ValueId::new(1),
+                input: ValueId::new(0),
+                target,
+                result_type,
+            },
+        ]);
+        let error = verify(&program).unwrap_err().to_string();
+        assert!(error.contains(expected), "{error}");
+    }
+}
+
+#[test]
+fn lowering_rejects_non_unary_checked_json_decode_call() {
+    let analysis = analyze([ModuleSource::new(
+        "src/main.sctt",
+        "import std.json\nfn main(text: String) -> Unit { let _value = json.decode<Int>(text) }\n",
+    )]);
+    let mut checked = check(&analysis)
+        .program
+        .expect("valid checked JSON decode call");
+    let statement = &mut checked.modules[0].functions[0].body.statements[0];
+    let CheckedStmt::Let { value, .. } = statement else {
+        panic!("expected a local initialized by json.decode");
+    };
+    let span = value.span.clone();
+    let CheckedExprKind::Call { target, arguments } = &mut value.kind else {
+        panic!("expected a checked builtin call");
+    };
+    assert_eq!(
+        *target,
+        scatto_hir::CallTarget::Builtin(scatto_hir::BuiltinFunction::JsonDecode)
+    );
+    arguments.push(CheckedExpr {
+        kind: CheckedExprKind::String("extra".to_owned()),
+        ty: Type::String,
+        span,
+    });
+
+    let error = lower(&checked).unwrap_err().to_string();
+    assert!(
+        error.contains("json.decode requires exactly one checked argument"),
+        "{error}"
     );
 }
 
