@@ -39,3 +39,37 @@ samples per workload:
 Every process produced the expected output and accumulated score.
 [Raw samples](../raw/regex-cross-language-2026-12-06.json) include
 whole-process time and input hashes.
+
+## UTF-8 validation A/B on 2026-12-06
+
+The same optimized Scatto compiler linked the baseline runtime from
+`6c94788` and the candidate. The runner rotated both Scatto variants with Rust
+and Python, using nine timed samples per workload. Every sample matched the
+same expected preview and score.
+
+| Loop ms per 24,000 iterations | Scatto before | Scatto after | Rust | Python |
+|---|---:|---:|---:|---:|
+| Redact 128 session IDs | 220 | 201 | 170.5 | 332.1 |
+| Scan logs without a match | 52 | 35 | 22.7 | 182.8 |
+
+This campaign used a Mac M4 Pro, macOS 27.3 arm64, Rust 1.97.1 and Python
+3.14.7. The no-match loop was 33% shorter and the redaction loop was 9%
+shorter. [Raw interleaved samples](../raw/regex-utf8-ab-2026-12-06.json)
+include both runtime hashes, input hashes and whole-process timings.
+
+Add `--baseline-runtime /path/to/baseline-runtime.a` to the command above to
+repeat the comparison with an ABI-compatible baseline built in Release at
+`6c94788`.
+
+The separate sampling run used the same no-match fixture, with the loop
+extended to 4,800,000 iterations to give macOS `sample` time to attach.
+Each capture lasted three seconds with a one-millisecond sampling interval.
+The benchmark runs above kept their original 24,000 iterations.
+
+| Leaf stack samples on the main thread | Baseline | Candidate |
+|---|---:|---:|
+| Total | 2,507 | 2,512 |
+| UTF-8 validator frames (Rust std and SIMD) | 1,011 | 323 |
+
+The candidate's ASCII check is in the character-count frame. These counts
+show where the sampler landed, and the wall timings above measure the gain.

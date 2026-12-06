@@ -41,6 +41,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('scatto', 'runtime', 'rust', 'out', 'scratch'):
         parser.add_argument(f'--{name}', type=Path, required=True)
+    parser.add_argument('--baseline-runtime', type=Path,
+                        help='ABI-compatible runtime for interleaved Scatto A/B samples')
     parser.add_argument('--samples', type=int, default=9)
     args = parser.parse_args()
     if args.samples < 3:
@@ -60,12 +62,21 @@ def main():
             SCATTO_FS_READ_ROOT_COUNT='1',
             SCATTO_FS_READ_ROOT_0=str(data),
         )
-        subprocess.run([compiler, 'build', '--release', '--locked', '--offline'], cwd=project, env=env, check=True)
+        build = [compiler, 'build', '--release', '--locked', '--offline']
+        artifact = project / 'dist/program'
+        if args.baseline_runtime:
+            baseline_env = env | {'SCATTO_RUNTIME_ARCHIVE': str(args.baseline_runtime.resolve())}
+            subprocess.run(build, cwd=project, env=baseline_env, check=True)
+            baseline = project / 'dist/program-baseline'
+            shutil.copy2(artifact, baseline)
+        subprocess.run(build, cwd=project, env=env, check=True)
         commands = {
-            'scatto': [project / 'dist/program'],
+            'scatto': [artifact],
             'rust': [args.rust.resolve()],
             'python': [sys.executable, HERE / 'python.py'],
         }
+        if args.baseline_runtime:
+            commands['scatto_baseline'] = [baseline]
         results = {}
         for workload, is_match in [('redact', True), ('no_match', False)]:
             input_bytes = fixture(is_match)
@@ -106,6 +117,10 @@ def main():
             'rounds_per_sample': ROUNDS,
             'workloads': results,
         }
+        if args.baseline_runtime:
+            for name, archive in [('scatto', args.runtime), ('scatto_baseline', args.baseline_runtime)]:
+                with archive.open('rb') as binary:
+                    report.setdefault('runtime_sha256', {})[name] = hashlib.file_digest(binary, 'sha256').hexdigest()
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(report, indent=2) + '\n')
     for name, result in results.items():

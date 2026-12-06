@@ -1698,12 +1698,21 @@ fn map_layout(descriptor: &ObjectDescriptor) -> MapLayout {
     )
 }
 
-fn validate_text_object(payload: usize, expected_kind: u16) -> &'static [u8] {
+fn managed_text_bytes(payload: usize, expected_kind: u16) -> &'static [u8] {
     let view = object_view(payload);
     if view.descriptor.kind != expected_kind {
         runtime_failure("scatto runtime: managed text kind mismatch\n");
     }
-    let bytes = text_bytes_slice(payload, view.payload_size, expected_kind);
+    text_bytes_slice(payload, view.payload_size, expected_kind)
+}
+
+fn checked_utf8(bytes: &[u8]) -> &str {
+    simdutf8::compat::from_utf8(bytes)
+        .unwrap_or_else(|_| runtime_failure("scatto runtime: corrupted managed String\n"))
+}
+
+fn validate_text_object(payload: usize, expected_kind: u16) -> &'static [u8] {
+    let bytes = managed_text_bytes(payload, expected_kind);
     if expected_kind == OBJECT_KIND_STRING && str::from_utf8(bytes).is_err() {
         runtime_failure("scatto runtime: corrupted managed String\n");
     }
@@ -2653,10 +2662,14 @@ pub unsafe extern "C" fn scatto_rt_text_equal(left: *const u8, right: *const u8)
 ///
 /// `value` must be a live managed String pointer.
 pub unsafe extern "C" fn scatto_rt_text_char_count(value: *const u8) -> i64 {
-    let bytes = validate_text_object(value as usize, OBJECT_KIND_STRING);
-    let text = str::from_utf8(bytes)
-        .unwrap_or_else(|_| runtime_failure("scatto runtime: corrupted managed String\n"));
-    i64::try_from(text.chars().count())
+    let bytes = managed_text_bytes(value as usize, OBJECT_KIND_STRING);
+    // ASCII is valid UTF-8 and every byte is one scalar value.
+    let count = if bytes.is_ascii() {
+        bytes.len()
+    } else {
+        checked_utf8(bytes).chars().count()
+    };
+    i64::try_from(count)
         .unwrap_or_else(|_| runtime_failure("scatto runtime: character count overflow\n"))
 }
 
@@ -6215,6 +6228,63 @@ mod tests {
         assert_eq!(payload as usize % 16, 0);
         scatto_rt_gc_collect();
         assert_eq!(scatto_rt_gc_live_bytes(), 0);
+    }
+
+    #[test]
+    fn checked_text_count_preserves_ascii_and_unicode_scalars() {
+        let _guard = test_lock();
+        let ascii = "a".repeat(256);
+        let unicode = format!("{ascii}é界🦀");
+        for (text, expected) in [(ascii.as_str(), 256), (unicode.as_str(), 259)] {
+            let value = managed_string(text.as_bytes());
+            // SAFETY: this new managed String remains live until a safepoint;
+            // char_count takes a checked view before doing any work.
+            assert_eq!(unsafe { scatto_rt_text_char_count(value) }, expected);
+        }
+    }
+
+    #[test]
+    fn regex_utf8_checks_reject_corrupted_input_and_a_mutated_cached_pattern() {
+        for child in [
+            "tests::regex_invalid_haystack_child",
+            "tests::regex_mutated_pattern_child",
+        ] {
+            let output = run_fatal_child(child);
+            assert_eq!(output.status.code(), Some(RUNTIME_FAILURE_EXIT_CODE));
+            assert!(String::from_utf8_lossy(&output.stderr).contains("corrupted managed String"));
+        }
+    }
+
+    #[test]
+    #[ignore = "spawned by the regex UTF-8 regression"]
+    fn regex_invalid_haystack_child() {
+        let _guard = test_lock();
+        let pattern = managed_string(b"a+");
+        let input = managed_string(&[b'a'; 128]);
+        let mut output = [0u64; 3];
+        // SAFETY: offset 96 is inside the input's byte range. The deliberate
+        // mutation simulates an invalid String arriving through raw FFI.
+        unsafe {
+            input.cast_mut().add(size_of::<usize>() + 96).write(0xff);
+            regex_runtime::scatto_rt_regex_find(pattern, input, output.as_mut_ptr().cast());
+        }
+    }
+
+    #[test]
+    #[ignore = "spawned by the regex UTF-8 regression"]
+    fn regex_mutated_pattern_child() {
+        let _guard = test_lock();
+        let pattern = managed_string(&[b'a'; 128]);
+        let mut output = [0u64; 2];
+        // SAFETY: the managed String stays live through the native-only
+        // compile calls and the result slot has the ABI's 16 writable bytes.
+        unsafe {
+            regex_runtime::scatto_rt_regex_compile(pattern, output.as_mut_ptr().cast());
+            assert_eq!(output[0], 1);
+            // Corrupt a UTF-8 byte in place without changing the address.
+            pattern.cast_mut().add(size_of::<usize>() + 96).write(0xff);
+            regex_runtime::scatto_rt_regex_compile(pattern, output.as_mut_ptr().cast());
+        }
     }
 
     #[test]

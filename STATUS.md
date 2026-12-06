@@ -1,5 +1,18 @@
 # Implementation status
 
+## Checked regex UTF-8 views (D185 / ADR 0147)
+
+The current regex ABI retains the original object and input checks. The
+runtime validates text with checked SIMD, uses exact equality with owned
+cache keys, and avoids the duplicate UTF-8 check in character counting.
+In an interleaved macOS Release comparison, the no-match loop fell from 52
+to 35 ms and redaction from 220 to 201 ms per 24,000 iterations. Corrupt
+haystacks and mutated cached patterns still fail with the runtime diagnostic.
+The seven regex runtime tests and the ASCII/Unicode count test also pass
+on local OrbStack Linux x86_64 emulation (`rust:1.97.1-bookworm`). The
+[regex benchmark record](benches/regex/README.md) contains the profile
+summary and links to the raw comparison.
+
 ## X3.16 bounded `std.regex` (D184 / ADR 0146)
 
 ABI 0.44.0 exposes compile, match, find and literal replacement with typed

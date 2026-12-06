@@ -2,11 +2,10 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::ptr;
 use std::rc::Rc;
-use std::str;
 
 use regex::{Regex, RegexBuilder};
 
-use crate::{OBJECT_KIND_STRING, alloc_text, object_view, runtime_failure, text_bytes_slice};
+use crate::{OBJECT_KIND_STRING, alloc_text, checked_utf8, managed_text_bytes, runtime_failure};
 
 const MAX_PATTERN_BYTES: usize = 4_096;
 const MAX_TEXT_BYTES: usize = 1_048_576;
@@ -37,16 +36,22 @@ thread_local! {
     static REGEX_CACHE: RefCell<VecDeque<(String, Rc<Regex>)>> = const { RefCell::new(VecDeque::new()) };
 }
 
-fn compile(pattern: &str) -> Result<Rc<Regex>, RegexError> {
+fn compile(pattern: &[u8]) -> Result<Rc<Regex>, RegexError> {
     REGEX_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
-        if let Some(index) = cache.iter().position(|(key, _)| key == pattern) {
+        if let Some(index) = cache.iter().position(|(key, _)| key.as_bytes() == pattern) {
             let entry = cache.remove(index).expect("located regex cache entry");
             let compiled = Rc::clone(&entry.1);
             cache.push_front(entry);
             return Ok(compiled);
         }
 
+        // Equality to an owned, previously validated key already establishes
+        // UTF-8 on a hit. Misses always check the current managed bytes.
+        let pattern = checked_utf8(pattern);
+        if pattern.len() > MAX_PATTERN_BYTES {
+            return Err(RegexError::PatternLimit);
+        }
         let mut builder = RegexBuilder::new(pattern);
         builder
             .size_limit(MAX_COMPILED_BYTES)
@@ -72,18 +77,11 @@ fn compile(pattern: &str) -> Result<Rc<Regex>, RegexError> {
     })
 }
 
-unsafe fn managed_string<'a>(value: *const u8) -> &'a str {
+unsafe fn managed_regex_bytes<'a>(value: *const u8) -> &'a [u8] {
     if value.is_null() {
         runtime_failure("scatto runtime: null regex string\n");
     }
-    let payload = value as usize;
-    let view = object_view(payload);
-    if view.descriptor.kind != OBJECT_KIND_STRING {
-        runtime_failure("scatto runtime: managed text kind mismatch\n");
-    }
-    let bytes = text_bytes_slice(payload, view.payload_size, OBJECT_KIND_STRING);
-    str::from_utf8(bytes)
-        .unwrap_or_else(|_| runtime_failure("scatto runtime: corrupted regex string\n"))
+    managed_text_bytes(value as usize, OBJECT_KIND_STRING)
 }
 
 unsafe fn write_pointer_result(output: *mut u8, result: Result<usize, RegexError>) {
@@ -228,13 +226,6 @@ fn bounded_replace_all(
     Ok(Some(output))
 }
 
-fn regex_or_error(pattern: &str) -> Result<Rc<Regex>, RegexError> {
-    if pattern.len() > MAX_PATTERN_BYTES {
-        return Err(RegexError::PatternLimit);
-    }
-    compile(pattern)
-}
-
 /// Validates a regex and returns the original managed pattern String.
 ///
 /// # Safety
@@ -243,8 +234,8 @@ fn regex_or_error(pattern: &str) -> Result<Rc<Regex>, RegexError> {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn scatto_rt_regex_compile(source: *const u8, output: *mut u8) {
     // SAFETY: the generated caller roots the immutable source for this call.
-    let pattern = unsafe { managed_string(source) };
-    let result = regex_or_error(pattern).map(|_| source as usize);
+    let pattern = unsafe { managed_regex_bytes(source) };
+    let result = compile(pattern).map(|_| source as usize);
     // SAFETY: the ABI guarantees the output layout.
     unsafe { write_pointer_result(output, result) };
 }
@@ -261,9 +252,13 @@ pub unsafe extern "C" fn scatto_rt_regex_is_match(
     output: *mut u8,
 ) {
     // SAFETY: both immutable operands are rooted by the caller.
-    let (pattern_text, input_text) = unsafe { (managed_string(pattern), managed_string(input)) };
-    let result =
-        regex_or_error(pattern_text).and_then(|regex| bounded_is_match(&regex, input_text));
+    let (pattern_bytes, input_text) = unsafe {
+        (
+            managed_regex_bytes(pattern),
+            checked_utf8(managed_regex_bytes(input)),
+        )
+    };
+    let result = compile(pattern_bytes).and_then(|regex| bounded_is_match(&regex, input_text));
     if output.is_null() {
         runtime_failure("scatto runtime: null regex result storage\n");
     }
@@ -298,8 +293,13 @@ pub unsafe extern "C" fn scatto_rt_regex_find(
 ) {
     // SAFETY: both operands, including the source of the matched substring,
     // remain rooted across the result allocation.
-    let (pattern_text, input_text) = unsafe { (managed_string(pattern), managed_string(input)) };
-    let result = regex_or_error(pattern_text).and_then(|regex| bounded_find(&regex, input_text));
+    let (pattern_bytes, input_text) = unsafe {
+        (
+            managed_regex_bytes(pattern),
+            checked_utf8(managed_regex_bytes(input)),
+        )
+    };
+    let result = compile(pattern_bytes).and_then(|regex| bounded_find(&regex, input_text));
     if output.is_null() {
         runtime_failure("scatto runtime: null regex result storage\n");
     }
@@ -340,14 +340,14 @@ pub unsafe extern "C" fn scatto_rt_regex_replace_all(
     output: *mut u8,
 ) {
     // SAFETY: these immutable operands remain rooted for the call.
-    let (pattern_text, input_text, replacement_text) = unsafe {
+    let (pattern_bytes, input_text, replacement_text) = unsafe {
         (
-            managed_string(pattern),
-            managed_string(input),
-            managed_string(replacement),
+            managed_regex_bytes(pattern),
+            checked_utf8(managed_regex_bytes(input)),
+            checked_utf8(managed_regex_bytes(replacement)),
         )
     };
-    let result = regex_or_error(pattern_text)
+    let result = compile(pattern_bytes)
         .and_then(|regex| bounded_replace_all(&regex, input_text, replacement_text))
         .map(|value| {
             value
@@ -365,18 +365,18 @@ mod tests {
 
     #[test]
     fn compile_cache_is_bounded_and_reuses_entries() {
-        assert!(compile("a+").unwrap().is_match("aaa"));
+        assert!(compile(b"a+").unwrap().is_match("aaa"));
         for index in 0..MAX_CACHE_ENTRIES + 2 {
-            compile(&format!("x{index}")).unwrap();
+            compile(format!("x{index}").as_bytes()).unwrap();
         }
         REGEX_CACHE.with(|cache| assert_eq!(cache.borrow().len(), MAX_CACHE_ENTRIES));
-        assert!(compile("a+").unwrap().is_match("aaaa"));
+        assert!(compile(b"a+").unwrap().is_match("aaaa"));
     }
 
     #[test]
     fn empty_and_unicode_replacements_match_standard_iterator() {
         for (pattern, input) in [("", "éx"), ("a|(?:)", "a"), ("é", "héé")] {
-            let regex = compile(pattern).unwrap();
+            let regex = compile(pattern.as_bytes()).unwrap();
             let expected = regex.replace_all(input, "_").into_owned();
             assert_eq!(
                 bounded_replace_all(&regex, input, "_").unwrap(),
@@ -388,12 +388,12 @@ mod tests {
 
     #[test]
     fn replacement_is_literal_and_limits_output() {
-        let regex = compile("(a)").unwrap();
+        let regex = compile(b"(a)").unwrap();
         assert_eq!(
             bounded_replace_all(&regex, "a", "$1\\x").unwrap(),
             Some("$1\\x".to_owned())
         );
-        let regex = compile("a").unwrap();
+        let regex = compile(b"a").unwrap();
         assert_eq!(
             bounded_replace_all(&regex, "a", &"x".repeat(MAX_TEXT_BYTES + 1)),
             Err(RegexError::InputLimit)
@@ -403,9 +403,9 @@ mod tests {
 
     #[test]
     fn rejects_invalid_and_oversized_patterns() {
-        assert_eq!(regex_or_error("[").unwrap_err(), RegexError::InvalidPattern);
+        assert_eq!(compile(b"[").unwrap_err(), RegexError::InvalidPattern);
         assert_eq!(
-            regex_or_error(&"a".repeat(MAX_PATTERN_BYTES + 1)).unwrap_err(),
+            compile("a".repeat(MAX_PATTERN_BYTES + 1).as_bytes()).unwrap_err(),
             RegexError::PatternLimit
         );
     }
@@ -418,14 +418,14 @@ mod tests {
             ")".repeat(MAX_NESTING as usize + 1)
         );
         assert_eq!(
-            regex_or_error(&nested).unwrap_err(),
+            compile(nested.as_bytes()).unwrap_err(),
             RegexError::ComplexityLimit
         );
     }
 
     #[test]
     fn caps_pathological_replacement_work() {
-        let regex = compile("a").unwrap();
+        let regex = compile(b"a").unwrap();
         let input = "a".repeat(MAX_TEXT_BYTES);
         assert_eq!(
             bounded_replace_all(&regex, &input, "x").unwrap_err(),
