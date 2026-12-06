@@ -1,4 +1,4 @@
-# ADR 0161: Bounded HTTP client requests
+# ADR 0163: Bounded HTTP client requests
 
 Status: accepted by the owner on 2026-12-06. Extends ADR 0067, ADR 0090 and
 ADR 0102 with application methods, request bodies and session snapshots.
@@ -56,7 +56,7 @@ methods. A method string would move validation of ordinary methods from
 source checking to runtime. The closed method and shared submission retain
 the current affine resource model and give the adapter one ABI to validate.
 
-Runtime ABI 0.48.0 and adapter ABI 6 require a rebuilt runtime and adapter.
+Runtime ABI 0.49.0 and adapter ABI 6 require a rebuilt runtime and adapter.
 The adapter exposes one request submission with separately bounded URL,
 header and body buffers. Completion copies metadata before the body or stream
 handle becomes ready. Programs that use only form or URL helpers can link the

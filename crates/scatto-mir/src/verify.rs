@@ -1527,6 +1527,16 @@ fn verify_instruction(
                 seen_values,
             )
         }
+        Inst::HttpResponseStatus { result, response } => {
+            if value_type(function, block, *response, values)? != Type::Response {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "http.response_status argument must be Response",
+                ));
+            }
+            define_value(function, block, *result, Type::Int, values, seen_values)
+        }
         Inst::HttpSessionCreate { result, options } => {
             if value_type(function, block, *options, values)? != Type::SessionOptions {
                 return Err(function_error(

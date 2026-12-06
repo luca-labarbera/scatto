@@ -1,0 +1,167 @@
+import std.array
+import std.env
+import std.io
+import std.text
+import std.time
+import scatto_crawler_store.lib as store
+
+fn saved_bytes_match(stream: String, key: String, expected: String) -> Bool effects [Database, FileRead, FileWrite] {
+    let result = store.read_write("./data/crawler.sqlite", stream, key)
+    return match result {
+        Ok(Some(bytes)) => match text.from_utf8(bytes) {
+            Ok(value) => value == expected,
+            Err(_) => false,
+        },
+        _ => false,
+    }
+}
+
+fn apply_first_write() -> Unit effects [Console, Database, FileRead, FileWrite] {
+    let result = store.put_once(
+        "./data/crawler.sqlite",
+        "feed-a",
+        "page-1",
+        text.to_utf8("record-v1")
+    )
+    let applied = match result {
+        Ok(store.WriteOutcome.Applied) => true,
+        _ => false,
+    }
+    if applied && saved_bytes_match("feed-a", "page-1", "record-v1") {
+        io.print("applied-and-readable")
+    } else {
+        io.print("apply-failed")
+    }
+}
+
+fn replay_first_write() -> Unit effects [Console, Database, FileRead, FileWrite] {
+    let result = store.put_once(
+        "./data/crawler.sqlite",
+        "feed-a",
+        "page-1",
+        text.to_utf8("record-v1")
+    )
+    let already_applied = match result {
+        Ok(store.WriteOutcome.AlreadyApplied) => true,
+        _ => false,
+    }
+    if already_applied && saved_bytes_match("feed-a", "page-1", "record-v1") {
+        io.print("replayed-without-overwrite")
+    } else {
+        io.print("replay-failed")
+    }
+}
+
+fn reject_conflicting_payload() -> Unit effects [Console, Database, FileRead, FileWrite] {
+    let result = store.put_once(
+        "./data/crawler.sqlite",
+        "feed-a",
+        "page-1",
+        text.to_utf8("record-v2")
+    )
+    let conflict = match result {
+        Err(store.WriteError.Conflict) => true,
+        _ => false,
+    }
+    if conflict && saved_bytes_match("feed-a", "page-1", "record-v1") {
+        io.print("conflict-preserved-original")
+    } else {
+        io.print("conflict-failed")
+    }
+}
+
+fn allow_same_key_in_another_stream() -> Unit effects [Console, Database, FileRead, FileWrite] {
+    let result = store.put_once(
+        "./data/crawler.sqlite",
+        "feed-b",
+        "page-1",
+        text.to_utf8("record-v2")
+    )
+    let applied = match result {
+        Ok(store.WriteOutcome.Applied) => true,
+        _ => false,
+    }
+    let first_stream_unchanged = saved_bytes_match("feed-a", "page-1", "record-v1")
+    let second_stream_saved = saved_bytes_match("feed-b", "page-1", "record-v2")
+    if applied && first_stream_unchanged && second_stream_saved {
+        io.print("same-key-is-stream-scoped")
+    } else {
+        io.print("stream-scope-failed")
+    }
+}
+
+fn reject_invalid_keys() -> Unit effects [Console, Database, FileRead, FileWrite] {
+    let invalid_stream = store.put_once(
+        "./data/crawler.sqlite",
+        "",
+        "page-2",
+        text.to_utf8("must-not-be-written")
+    )
+    let invalid_key = store.put_once(
+        "./data/crawler.sqlite",
+        "feed-a",
+        "",
+        text.to_utf8("must-not-be-written")
+    )
+    let stream_rejected = match invalid_stream {
+        Err(store.WriteError.InvalidKey) => true,
+        _ => false,
+    }
+    let key_rejected = match invalid_key {
+        Err(store.WriteError.InvalidKey) => true,
+        _ => false,
+    }
+    let original_unchanged = saved_bytes_match("feed-a", "page-1", "record-v1")
+    if stream_rejected && key_rejected && original_unchanged {
+        io.print("invalid-key-rejected")
+    } else {
+        io.print("invalid-key-failed")
+    }
+}
+
+async fn concurrent_idempotent_write() -> Unit effects [Clock, Console, Database, FileRead, FileWrite, Task] {
+    let delay = await time.sleep(150)
+    let ready = match delay {
+        Ok(_) => true,
+        Err(_) => false,
+    }
+    if !ready {
+        io.print("concurrent-delay-failed")
+    } else {
+        let result = store.put_once(
+            "./data/crawler.sqlite",
+            "feed-a",
+            "race-1",
+            text.to_utf8("race-record")
+        )
+        let _reported = match result {
+            Ok(store.WriteOutcome.Applied) => io.print("concurrent-applied"),
+            Ok(store.WriteOutcome.AlreadyApplied) => io.print("concurrent-already-applied"),
+            _ => io.print("concurrent-error"),
+        }
+    }
+}
+
+async fn main() -> Unit effects [Clock, Console, Database, Env, FileRead, FileWrite, Task] {
+    let arguments = env.args()
+    let mode = match array.get(arguments, 0) {
+        Some(value) => value,
+        None => "",
+    }
+
+    if mode == "apply" {
+        apply_first_write()
+    } else if mode == "replay" {
+        replay_first_write()
+    } else if mode == "conflict" {
+        reject_conflicting_payload()
+    } else if mode == "other-stream" {
+        allow_same_key_in_another_stream()
+    } else if mode == "invalid" {
+        reject_invalid_keys()
+    } else if mode == "concurrent" {
+        let _done = await concurrent_idempotent_write()
+    } else {
+        io.print("invalid-mode")
+    }
+}

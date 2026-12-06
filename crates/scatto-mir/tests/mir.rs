@@ -341,6 +341,7 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
                 | Inst::HttpBody { result, .. }
                 | Inst::HttpClose { result, .. }
                 | Inst::HttpResponseHeaderValues { result, .. }
+                | Inst::HttpResponseStatus { result, .. }
                 | Inst::HttpSessionCreate { result, .. }
                 | Inst::HttpStreamNext { result, .. }
                 | Inst::HttpStreamStatus { result, .. }

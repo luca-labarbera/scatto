@@ -1,6 +1,6 @@
 # Implementation status
 
-## Shared public suffix list (D200 / ADR 0162)
+## Shared public suffix list (D200 / ADR 0164)
 
 `d4170ee` keeps one immutable copy of the vendored suffix list. The session
 cookie store stages a copy of the active cookies and publishes the update
@@ -44,13 +44,13 @@ python3 scripts/check_markdown_links.py
 
 Workspace Clippy, formatting and Markdown checks passed.
 
-## M4.3d application HTTP client (D199 / ADR 0161)
+## M4.3d application HTTP client (D199 / ADR 0163)
 
 `std.http` now sends GET, HEAD, POST, PUT, PATCH, DELETE and OPTIONS through
 one lazy native request path. It supports binary uploads, session cookies
 and snapshots, response status and final URLs, form and query encoding,
-gzip decoding and pull streaming. Runtime ABI is `0.48.0` and client-adapter
-ABI is `6`. See [ADR 0161](adr/0161-http-client-requests.md) for limits and
+gzip decoding and pull streaming. The integrated runtime ABI is `0.49.0` and client-adapter
+ABI is `6`. See [ADR 0163](adr/0163-http-client-requests.md) for limits and
 redirect rules.
 
 On 2026-12-06, a probe using the existing Rust Datastampa client observed a
@@ -103,6 +103,135 @@ python3 scripts/test_prepare_release_assets.py
 
 Clippy, formatting and Markdown checks passed. Release asset staging
 passed four tests.
+
+## X3.19 durable pagination and keyed local writes (D197/D198)
+
+`eaf38c9` adds the opt-in [`scatto_crawler_store` package](packages/scatto-crawler-store/README.md).
+The first-party test linker unifies HTTP and SQLite archive selection with
+`scatto build` in `46166c0`. `c3c485b` compares equivalent HTTPS request
+targets in the loop guard. The GET-only package still links only the HTTP
+adapter. None of these changes updates the runtime ABI (0.48.0) or
+the SQLite adapter ABI.
+
+Each accepted same-origin HTTPS page commits its raw JSON body, zero-based
+index and next cursor in one SQLite transaction. The update compares the
+previous page count and cursor. The defaults are 16 pages per invocation and
+100 per job, with a hard cap of 256 per job and 1 MiB per body. A completed
+job performs no further requests. `put_once` stores immutable local records
+with an application-supplied `(stream, key)`. Identical bytes can replay and
+conflicting bytes leave the original record intact. External delivery does
+not participate in this transaction.
+
+The native loopback test launches independent processes against the same
+SQLite file. It checks pause/resume, the total page limit, preservation of
+both cursor and stored body after a 503, a missing `next` and a repeated
+link. It then completes and reruns the finished job. The Release profile
+cross-origin case confirms that a link to a different port is never fetched.
+The request-target regression verifies that a link from an omitted path to
+`/` reports a loop without another GET.
+The CLI write fixture checks replay across processes, conflicting bytes,
+separate streams, invalid identifiers and two concurrent writers. Both
+fixtures run under GC stress. A local registry smoke also installed the
+store's two-package lock, checked the documented example and built it offline
+in Release on macOS.
+
+The macOS arm64 (`scripts/cargo`) and OrbStack Linux x86_64 (`cargo`) focused
+commands used Rust 1.97.1 and SSD-backed source, Cargo cache and artifacts.
+The Linux image `scatto/m43c-linux:rust-1.97.1` ran with `--network none`.
+The native TLS and CLI tests were supplied both matching optional archives.
+
+```sh
+cargo build --locked --offline -p scatto-net-adapter --features test-support
+cargo build --locked --offline --manifest-path crates/scatto-sqlite-adapter/Cargo.toml
+export SCATTO_NET_ADAPTER_ARCHIVE="$CARGO_TARGET_DIR/debug/libscatto_net_adapter.a"
+export SCATTO_NET_ADAPTER_TEST_SUPPORT=1
+export SCATTO_SQLITE_ADAPTER_ARCHIVE="$CARGO_TARGET_DIR/debug/libscatto_sqlite_adapter.a"
+cargo test --locked --offline -p scatto-conformance --test native_crawler -- --nocapture
+cargo test --locked --offline -p scatto-cli --test crawler_persistence -- --nocapture
+cargo test --locked --offline -p scatto-cli --test cli crawler_package_installs_offline_and_runs_its_policy_fixtures -- --exact
+```
+
+The full macOS workspace run on `eaf38c9` passed 1,386 tests, with 45
+ignored. The implementation and runner also passed all 58 `scatto-build`
+tests and targeted Clippy on Linux. On the final source commit `c3c485b`,
+five native crawler tests and the persistence CLI test passed on both hosts.
+The final source also passed targeted conformance Clippy on both platforms.
+No hosted CI or release workflow was started.
+
+```sh
+./scripts/cargo test --workspace --all-targets --locked --offline --no-fail-fast
+./scripts/cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+./scripts/cargo fmt --all -- --check
+cargo test --locked --offline -p scatto-build --all-targets
+cargo clippy --locked --offline -p scatto-build -p scatto-cli -p scatto-conformance --all-targets -- -D warnings
+cargo clippy --locked --offline -p scatto-conformance --test native_crawler -- -D warnings
+python3 scripts/check_markdown_links.py
+```
+
+## X3.19 timed HTTPS retries and per-host rate limiting (D196 / ADR 0158)
+
+`422380a` adds the [`scatto_crawler` source package](packages/scatto-crawler/README.md).
+Each GET attempt records a monotonic start under its canonical host across
+ports. Retry backoff and the remaining same-host interval share one
+`std.time.sleep` before dispatch. The caller threads the returned rate state
+and receives a typed final outcome. The package keeps at most 128 host keys
+and allows at most six attempts. ABI `0.48.0` adds the borrowed buffered
+`std.http.response_status` symbol. `a497fb6` also aligns `scatto test` with
+`scatto build` on optional HTTP-client archive selection so pure tests can
+link a library that contains unused HTTP functions under ELF.
+
+macOS arm64 and OrbStack Linux x86_64 emulation used Rust 1.97.1 and SSD-backed
+source, build targets and Cargo cache. The TLS fixtures passed in Scatto
+Debug and Release with GC stress on both hosts. They cover numeric,
+date and duplicate `Retry-After`, local backoff, per-host pacing across
+ports, terminal 404, exhausted retries, and a redirect that is never followed.
+The CLI test installs the source from a local registry, checks the network
+grant, runs nine pure policy tests with GC stress and runs the installed
+package in Release with an invalid URL that fails before dispatch.
+
+The local test-adapter and focused commands were:
+
+```sh
+cargo build --locked --offline -p scatto-net-adapter --features test-support
+export SCATTO_NET_ADAPTER_ARCHIVE="$CARGO_TARGET_DIR/debug/libscatto_net_adapter.a"
+export SCATTO_NET_ADAPTER_TEST_SUPPORT=1
+cargo test --locked --offline -p scatto-cli --test cli crawler_package_installs_offline_and_runs_its_policy_fixtures -- --exact
+cargo test --locked --offline -p scatto-conformance --test native_crawler -- --nocapture
+cargo test --locked --offline -p scatto-types --test x3_19
+cargo test --locked --offline -p scatto-mir --test m4_3c
+cargo test --locked --offline -p scatto-runtime --lib response_status
+cargo test --locked --offline -p scatto-runtime --test p_ticket_docs
+cargo test --locked --offline -p scatto-abi
+```
+
+The OrbStack `linux/amd64` container used the local image
+`scatto/m43c-linux:rust-1.97.1` with `--network none`. The final focused run
+passed 35 Rust tests and the nine Scatto policy tests invoked by the CLI.
+Clippy passed on the build, CLI and conformance crates:
+
+```sh
+cargo clippy --locked --offline -p scatto-build -p scatto-cli -p scatto-conformance --all-targets -- -D warnings
+```
+
+The macOS workspace run on `422380a` passed 1,383 tests with 45 ignored.
+After the link-runner fix, the crawler CLI test and all 58 `scatto-build`
+tests also passed on `a497fb6`. The macOS commands used the pinned toolchain
+through `scripts/cargo`:
+
+```sh
+./scripts/cargo build --locked --offline -p scatto-http-server-adapter
+export SCATTO_HTTP_SERVER_ADAPTER_ARCHIVE="$CARGO_TARGET_DIR/debug/libscatto_http_server_adapter.a"
+./scripts/cargo test --workspace --all-targets --locked --offline --no-fail-fast
+./scripts/cargo test --locked --offline -p scatto-build --all-targets
+./scripts/cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+python3 scripts/test_prepare_release_assets.py
+git diff --check
+```
+
+At this checkpoint the store work was still pending. D197 and D198 are
+recorded above. No hosted CI or release workflow was started.
 
 ## TOML scalar schemas and defaults (D193 / ADR 0155)
 

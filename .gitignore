@@ -11,6 +11,7 @@
 /target-*/
 /crates/scatto-cli/tests/fixtures/*/.scatto/
 /crates/scatto-cli/tests/fixtures/*/dist/
+/packages/*/.scatto/
 
 # Python test and utility caches
 __pycache__/

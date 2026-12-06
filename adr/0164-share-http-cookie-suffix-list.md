@@ -1,4 +1,4 @@
-# ADR 0162: Share the HTTP cookie public suffix list
+# ADR 0164: Share the HTTP cookie public suffix list
 
 Status: implemented on 2026-12-06.
 

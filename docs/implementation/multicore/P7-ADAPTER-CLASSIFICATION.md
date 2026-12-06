@@ -1,7 +1,7 @@
 # P7 adapter classification
 
-Status: proposed P7 classification for runtime ABI `0.48.0`. It classifies all
-119 `scatto_rt_*` entry points currently listed in
+Status: proposed P7 classification for runtime ABI `0.49.0`. It classifies all
+120 `scatto_rt_*` entry points currently listed in
 [`docs/22-native-adapter-inventory.md`](../../22-native-adapter-inventory.md).
 It does not enable any adapter under N > 1.
 
@@ -37,6 +37,7 @@ P7 decision packet:
 | bounded-managed | `scatto_rt_regex_compile`, `scatto_rt_regex_is_match`, `scatto_rt_regex_find`, `scatto_rt_regex_replace_all` | X3.16 uses a bounded cache of compiled patterns per worker and a budget for replacement. P2 gates worker-safe allocation. |
 | bounded-managed | `scatto_rt_http_options`, `scatto_rt_http_header`, `scatto_rt_http_with_header`, `scatto_rt_http_session_options`, `scatto_rt_http_with_redirect_origin` | M4.3b/c immutable request/session option builders. Validate field bounds, origins and reserved payload words before publication; roots managed operands across allocation and no pointer crosses to the adapter. |
 | bounded-managed | `scatto_rt_http_session` | M4.3c validates options and creates a task-owned affine session. It stores the adapter close callback with the generation-checked handle and defers cleanup outside the task-table lock. |
+| bounded-managed | `scatto_rt_http_response_status` | Reads the captured HTTP status under the handle-table lock from a live generation-checked response. P7 gates handle ownership under multiple workers. |
 | bounded-managed | `scatto_rt_http_response_header_values` | M4.3c reads a live generation-checked response and allocates a bounded, rooted string array using the compiler's exact `Array<String>` descriptor. |
 | bounded-managed | `scatto_rt_http_stream_next_task`, `scatto_rt_http_stream_status`, `scatto_rt_http_stream_header_values` | M4.3c ABI 0.29.0 creates and reads generation-checked task-owned streams; request data is copied, one bounded pull is admitted at a time, and returned managed bytes/header arrays are rooted. Stream-cap overflow completes as `HttpError.Protocol`. |
 | bounded-managed | `scatto_rt_sql_value_call` | ABI 0.33.0 pure `std.sql` codecs, `SqlKind`, and row validation; roots managed operands and validates static descriptors, with no adapter reference. P2 still gates worker-safe heap access. |

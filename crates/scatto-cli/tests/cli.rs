@@ -834,8 +834,9 @@ fn add_registry_package(root: &Path, name: &str, version: &str, source: &str) ->
     let file = fs::File::create(&archive_path).unwrap();
     let encoder = flate2::write::GzEncoder::new(file, flate2::Compression::fast());
     let mut builder = tar::Builder::new(encoder);
+    let manifest_name = name.replace('-', "_");
     let manifest = format!(
-        "[package]\nname = \"{name}\"\nversion = \"{version}\"\nedition = \"2026\"\nkind = \"lib\"\n"
+        "[package]\nname = \"{manifest_name}\"\nversion = \"{version}\"\nedition = \"2026\"\nkind = \"lib\"\n"
     );
     for (path, bytes) in [
         ("scatto.toml", manifest.as_bytes()),
@@ -935,7 +936,7 @@ fn version_json_is_machine_readable_and_clean() {
         ["abi", "compiler", "edition", "schema", "std", "target"]
     );
     assert_eq!(object["compiler"], "0.2.0");
-    assert_eq!(object["abi"], "0.48.0");
+    assert_eq!(object["abi"], "0.49.0");
     assert_eq!(object["std"], "0.2.0");
     assert_eq!(object["schema"], 1);
     assert_eq!(object["edition"], "2026");
@@ -1032,6 +1033,94 @@ fn package_add_fetch_check_and_native_run_are_offline_and_reproducible() {
     );
     let empty_lock = fs::read_to_string(project.root.join("scatto.lock")).unwrap();
     assert!(!empty_lock.contains("[[package]]"));
+}
+
+#[test]
+fn crawler_package_installs_offline_and_runs_its_policy_fixtures() {
+    const MANIFEST: &str = include_str!("../../../packages/scatto-crawler/scatto.toml");
+    const SOURCE: &str = include_str!("../../../packages/scatto-crawler/src/lib.sctt");
+    const POLICIES: &str = include_str!("../../../packages/scatto-crawler/tests/policy.sctt");
+    let project = TempProject::new("crawler-package");
+    project.write(
+        "scatto.toml",
+        "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n\n[permissions]\nnetwork = [\"https://example.com:443\"]\n",
+    );
+    project.source(
+        r#"import scatto_crawler.lib as crawler
+import std.io
+
+async fn main() -> Unit effects [Clock, Console, Network, Task] {
+    let result = await crawler.fetch(crawler.rate_empty(), "invalid", crawler.fetch_defaults())
+    let _ = match result.result {
+        Err(crawler.FetchError.InvalidUrl) => io.print_int(result.attempts),
+        _ => io.print_int(-1),
+    }
+}
+"#,
+    );
+    let registry = add_registry_package(&project.root, "scatto-crawler", "0.1.0", SOURCE);
+    let registry_env = &[("SCATTO_REGISTRY", registry.to_str().unwrap())];
+    let add = project.command_with_env(&["add", "scatto-labs/scatto-crawler@0.1.0"], registry_env);
+    assert!(
+        add.status.success(),
+        "{}",
+        String::from_utf8_lossy(&add.stderr)
+    );
+    let fetch = project.command_with_env(&["fetch"], registry_env);
+    assert!(
+        fetch.status.success(),
+        "{}",
+        String::from_utf8_lossy(&fetch.stderr)
+    );
+    let check = project.command(&["check", "--locked", "--offline"]);
+    assert!(
+        check.status.success(),
+        "{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+
+    let denied = project.command(&["run"]);
+    let diagnostics = String::from_utf8_lossy(&denied.stderr);
+    assert!(!denied.status.success());
+    assert!(diagnostics.contains("E3002"), "{diagnostics}");
+    assert!(
+        diagnostics.contains("scatto run --allow network"),
+        "{diagnostics}"
+    );
+
+    if let Some(adapter) = std::env::var_os("SCATTO_NET_ADAPTER_ARCHIVE") {
+        let package = TempProject::new("crawler-policy");
+        package.write("scatto.toml", MANIFEST);
+        package.write("src/lib.sctt", SOURCE);
+        package.write("tests/policy.sctt", POLICIES);
+        let tests = package.command_with_os_env(
+            &["test"],
+            &[
+                ("SCATTO_NET_ADAPTER_ARCHIVE", adapter.clone()),
+                ("SCATTO_GC_STRESS", "1".into()),
+            ],
+        );
+        assert!(
+            tests.status.success(),
+            "{}",
+            String::from_utf8_lossy(&tests.stderr)
+        );
+        assert!(String::from_utf8_lossy(&tests.stdout).contains("9 tests passed"));
+
+        let run = project.command_with_os_env(
+            &["run", "--allow", "network", "--profile", "release"],
+            &[
+                ("SCATTO_NET_ADAPTER_ARCHIVE", adapter),
+                ("SCATTO_GC_STRESS", "1".into()),
+            ],
+        );
+        assert!(
+            run.status.success(),
+            "{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert_eq!(run.stdout, b"0\n");
+    }
 }
 
 #[test]
@@ -3489,7 +3578,7 @@ fn doctor_json_reports_stable_checks_without_mutating_the_cache() {
     assert_eq!(report["schema"], 1);
     assert_eq!(report["overall"], "ok");
     assert_eq!(report["compiler"]["version"], "0.2.0");
-    assert_eq!(report["compiler"]["abi"], "0.48.0");
+    assert_eq!(report["compiler"]["abi"], "0.49.0");
     let checks = report["checks"].as_array().unwrap();
     let ids = checks
         .iter()

@@ -1,0 +1,8 @@
+[package]
+name = "scatto_crawler_store"
+version = "0.1.0"
+edition = "2026"
+kind = "lib"
+
+[dependencies]
+"scatto-labs/scatto-crawler" = "0.1.0"

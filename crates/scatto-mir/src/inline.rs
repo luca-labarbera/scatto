@@ -728,6 +728,7 @@ fn infer_value_types(
             Inst::TimeSleep { payload, .. } => program.types.task_type(*payload),
             Inst::HttpStreamNext { .. } => program.types.task_type(Type::StreamChunkHttpResult),
             Inst::HttpStreamStatus { .. } => Some(Type::Int),
+            Inst::HttpResponseStatus { .. } => Some(Type::Int),
             Inst::HttpStreamHeaderValues { .. } | Inst::HttpResponseHeaderValues { .. } => {
                 Some(Type::StringArray)
             }
@@ -804,6 +805,7 @@ fn inst_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::HttpStreamClose { result, .. }
         | Inst::HttpSessionClose { result, .. }
         | Inst::HttpResponseHeaderValues { result, .. }
+        | Inst::HttpResponseStatus { result, .. }
         | Inst::SqliteCall { result, .. }
         | Inst::HttpServerValue { result, .. }
         | Inst::HttpServerStartTask { result, .. }
@@ -957,6 +959,7 @@ fn inst_uses(instruction: &Inst) -> Vec<ValueId> {
         Inst::HttpStreamHeaderValues { stream, name, .. } => vec![*stream, *name],
         Inst::HttpSessionClose { session, .. } => vec![*session],
         Inst::HttpResponseHeaderValues { response, name, .. } => vec![*response, *name],
+        Inst::HttpResponseStatus { response, .. } => vec![*response],
         Inst::SqliteCall { arguments, .. } => arguments.clone(),
         Inst::HttpServerValue { arguments, .. } => arguments.clone(),
         Inst::HttpServerStartTask {
@@ -1180,6 +1183,7 @@ fn remap_instruction(mut instruction: Inst, remap: &BTreeMap<ValueId, ValueId>) 
             apply(response);
             apply(name);
         }
+        Inst::HttpResponseStatus { response, .. } => apply(response),
         Inst::SqliteCall { arguments, .. } => arguments.iter_mut().for_each(apply),
         Inst::HttpServerValue { arguments, .. } => arguments.iter_mut().for_each(apply),
         Inst::HttpServerStartTask {

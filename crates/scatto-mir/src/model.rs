@@ -433,6 +433,10 @@ pub enum Inst {
         response: ValueId,
         name: ValueId,
     },
+    HttpResponseStatus {
+        result: ValueId,
+        response: ValueId,
+    },
     HttpSessionCreate {
         result: ValueId,
         options: ValueId,

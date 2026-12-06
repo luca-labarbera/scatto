@@ -636,7 +636,7 @@ successfully (`PACKAGE_SMOKE=PASS`). Their SHA-256 values are recorded in
 `STATUS.md`. This package smoke does not clear the separate M4.5 publication
 blockers for third-party notice completeness and signing entitlement.
 
-## HTTP request client (runtime ABI 0.48.0, adapter ABI 6)
+## HTTP request client (runtime ABI 0.49.0, adapter ABI 6)
 
 `scatto_rt_http_request_task` replaces the three request constructors for
 buffered GET, session GET and session stream open. The 24-byte task payload
@@ -1051,3 +1051,15 @@ u32 at byte 0. Success stores the document pointer at byte 8. Error stores
 its u32 tag at byte 8 and an i64 Syntax offset or managed String path at
 byte 16 where applicable. The result descriptor traces only the document
 for success or the path for an error that carries one.
+
+## Buffered HTTP response status (ABI 0.48.0, D196)
+
+```text
+scatto_rt_http_response_status(response: i64) -> i64
+```
+
+The runtime reads the captured status from a live generation-checked buffered
+`Response`. The accessor borrows the handle, performs no managed allocation
+and leaves the response available for its body accessor or explicit close. An
+invalid or stale handle fails closed at the runtime boundary. The optional
+network adapter ABI is unchanged.

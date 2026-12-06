@@ -1,7 +1,7 @@
 pub mod http_server;
 pub mod sqlite;
 
-pub const ABI_VERSION: &str = "0.48.0";
+pub const ABI_VERSION: &str = "0.49.0";
 
 /// Opt-in network adapter archive resolved beside the compiler when a checked
 /// program uses the `Network` effect (ADR 0067, packaging option 2). The base
@@ -121,6 +121,7 @@ pub const RUNTIME_HTTP_STREAM_NEXT_TASK_SYMBOL: &str = "scatto_rt_http_stream_ne
 pub const RUNTIME_HTTP_STREAM_STATUS_SYMBOL: &str = "scatto_rt_http_stream_status";
 pub const RUNTIME_HTTP_STREAM_HEADER_VALUES_SYMBOL: &str = "scatto_rt_http_stream_header_values";
 pub const RUNTIME_HTTP_STREAM_CLOSE_SYMBOL: &str = "scatto_rt_http_stream_close";
+pub const RUNTIME_HTTP_RESPONSE_STATUS_SYMBOL: &str = "scatto_rt_http_response_status";
 pub const RUNTIME_HTTP_RESPONSE_HEADER_VALUES_SYMBOL: &str =
     "scatto_rt_http_response_header_values";
 pub const RUNTIME_HTTP_VALUE_SYMBOL: &str = "scatto_rt_http_value";
@@ -274,7 +275,6 @@ pub const HTTP_MAX_UPLOAD_BYTES: usize = 1024 * 1024;
 pub const HTTP_MAX_PENDING_UPLOAD_BYTES: usize = 16 * HTTP_MAX_UPLOAD_BYTES;
 pub const HTTP_MAX_FORM_FIELDS: usize = 256;
 
-pub const HTTP_VALUE_RESPONSE_STATUS: u32 = 0;
 pub const HTTP_VALUE_RESPONSE_URL: u32 = 1;
 pub const HTTP_VALUE_STREAM_URL: u32 = 2;
 pub const HTTP_VALUE_RESOLVE_URL: u32 = 3;
@@ -444,7 +444,7 @@ pub struct TaskJoinSpec {
     pub error_output_size: u64,
 }
 
-/// Complete native runtime entry-point inventory for ABI `0.48.0`.
+/// Complete native runtime entry-point inventory for ABI `0.49.0`.
 ///
 /// This list is checked against `docs/22-native-adapter-inventory.md`. It
 /// intentionally covers internal and test-only symbols too; generated code may
@@ -486,6 +486,7 @@ pub const ALL_RUNTIME_SYMBOLS: &[&str] = &[
     RUNTIME_HTTP_REQUEST_TASK_SYMBOL,
     RUNTIME_HTTP_VALUE_SYMBOL,
     RUNTIME_HTTP_RESPONSE_HEADER_VALUES_SYMBOL,
+    RUNTIME_HTTP_RESPONSE_STATUS_SYMBOL,
     RUNTIME_HTTP_STREAM_CLOSE_SYMBOL,
     RUNTIME_HTTP_STREAM_HEADER_VALUES_SYMBOL,
     RUNTIME_HTTP_STREAM_NEXT_TASK_SYMBOL,

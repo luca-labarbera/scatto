@@ -2504,8 +2504,7 @@ impl BuiltinFunction {
     pub const fn is_http_value(self) -> bool {
         matches!(
             self,
-            Self::HttpResponseStatus
-                | Self::HttpResponseUrl
+            Self::HttpResponseUrl
                 | Self::HttpStreamUrl
                 | Self::HttpResolveUrl
                 | Self::HttpFormEncode

@@ -29,10 +29,10 @@ future gates unless STATUS.md records implementation evidence.
 | X3.16 — bounded regular expressions | X3.9, M3.5 | IMPLEMENTED | ADR 0146/D184 provides `std.regex.compile/is_match/find/replace_all`, typed errors, bounded pattern/input/output and a separate replacement search budget. |
 | X3.17 — typed TOML configuration | M6.1 | IMPLEMENTED (scalar configuration) | ADRs 0152 and 0155 give bounded parsing, typed lookup, explicit schemas with defaults and an unknown-field policy. |
 | X3.18 — cancellable task timers | M4.2 | IMPLEMENTED (N=1) | ADR 0153 adds `await std.time.sleep` with Clock and Task effects, bounded monotonic timers and structured cancellation. |
-| X3.19 — crawler resilience package | X3.12, X3.13, X3.15, X3.18 | PLANNED | Reusable bounded pagination, per-host rate limits, retry/backoff with jitter, idempotency rules, checkpointing and structured error classes. No blind retry of non-idempotent operations. |
+| X3.19 — crawler resilience package | X3.12, X3.13, X3.15, X3.18 | IMPLEMENTED (local crawler package) | D196/ADR 0158 implements sequential HTTPS GET retry with timer backoff, jitter, `Retry-After` and caller-owned per-host pacing in [`scatto_crawler`](../../packages/scatto-crawler/README.md). D197/ADR 0159 adds same-origin pagination and atomic SQLite checkpoints. D198/ADR 0160 adds keyed local writes with byte-exact replay. |
 | X3.20 — first-party native package catalog | X3.9, X3.10 | PLANNED | Ship a maintained catalog with a Rust-backed HTML parser/regex where appropriate, SQLite and compression; add image/audio/video packages by family with target, license, size and update-owner records. FFmpeg starts through X3.12 process isolation; in-process libav bindings require a separate package gate. |
 | X3.21 — polyglot adapter examples | X3.10, X3.11, X3.12 | PLANNED | Offline examples prove C, Rust-through-C-ABI and C++-through-C-facade adapters. Additional languages use the process protocol unless they provide a reviewed C ABI shim. Add FFmpeg process and a Rust async-client adapter sample; WhatsApp remains an integration example, not part of the agency-bot port. |
-| X3.22 — agency-bot port in Scatto | M6.4, X3.13–X3.19 | PLANNED | Port the watcher without WhatsApp: Datastampa session/cookie fetch via ADR 0161, charset decoding, HTML/JSON extraction, relevance API, deduplication, SQLite checkpoints, scheduling, rate limits and bounded retries. Persist selected batches to a durable delivery outbox; compare saved fixtures and outputs against Rust. Keep external delivery and deployment outside this ticket. |
+| X3.22 — agency-bot port in Scatto | M6.4, X3.13–X3.19 | PLANNED | Port the watcher without WhatsApp: Datastampa session/cookie fetch via ADR 0163, charset decoding, HTML/JSON extraction, relevance API, deduplication, SQLite checkpoints, scheduling, rate limits and bounded retries. Persist selected batches to a durable delivery outbox; compare saved fixtures and outputs against Rust. Keep external delivery and deployment outside this ticket. |
 | X3.23 — broader native library families | X3.10, X3.20 | PLANNED | Add reviewed adapters for cryptography/TLS, image/audio/video codecs, archives and database drivers from explicit sub-tickets. Each package has independent API, license, security-update and target gates; no undifferentiated “supports all libraries” claim. |
 
 ### X3.10 verification on macOS arm64
@@ -69,7 +69,7 @@ the Mac SSD.
 
 The [Datastampa example](../../examples/extensions/datastampa-http/README.md)
 uses the application HTTP methods, form encoding and response metadata from
-[ADR 0161](../../adr/0161-http-client-requests.md). It exercises credential and
+[ADR 0163](../../adr/0163-http-client-requests.md). It exercises credential and
 SAML forms, agency listing and article detail with the same service requests
 as the Rust client. X3.22 retains the watcher, checkpoint, classification and
 outbox requirements.

@@ -116,13 +116,6 @@ fn with_query(base: i64, fields: i64) -> Result<Url, u32> {
     validate_https_url(url)
 }
 
-fn response_status(handle: i64) -> Option<i64> {
-    let (index, generation) = handle_parts(handle)?;
-    let state = http_state();
-    let record = state.responses.get(index)?.as_ref()?;
-    (record.generation == generation).then_some(i64::from(record.status))
-}
-
 fn response_url(handle: i64, stream: bool) -> Option<String> {
     let (index, generation) = handle_parts(handle)?;
     let state = http_state();
@@ -203,8 +196,6 @@ pub unsafe extern "C" fn scatto_rt_http_value(
 ) -> i64 {
     crate::worker::claim_managed_thread();
     match op {
-        abi::HTTP_VALUE_RESPONSE_STATUS => response_status(a)
-            .unwrap_or_else(|| crate::runtime_failure("scatto runtime: invalid HTTP response\n")),
         abi::HTTP_VALUE_RESPONSE_URL | abi::HTTP_VALUE_STREAM_URL => {
             let url = response_url(a, op == abi::HTTP_VALUE_STREAM_URL).unwrap_or_else(|| {
                 crate::runtime_failure("scatto runtime: invalid HTTP response\n")

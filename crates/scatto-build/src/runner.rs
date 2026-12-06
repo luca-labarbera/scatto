@@ -133,6 +133,7 @@ impl Project {
             return Err(BuildError::Diagnostics(report));
         }
 
+        let adapters = options.first_party_adapter_archives(&checked_program)?;
         let mir = lower_owned(checked_program).map_err(BuildError::Lower)?;
         let directory = TestDirectory::new(self.root())?;
         let profile = match options.profile {
@@ -158,9 +159,10 @@ impl Project {
             let object_path = directory.path().join(format!("test-{index:04}.o"));
             write_object(&object_path, &object)?;
             let artifact = directory.path().join(format!("test-{index:04}"));
-            let link_result = SystemLinker::new(&options.linker).link(
-                &object_path,
+            let link_result = SystemLinker::new(&options.linker).link_objects_with_adapter_set(
+                &[&object_path],
                 &options.runtime_archive,
+                &adapters,
                 &artifact,
             );
             let _ = fs::remove_file(&object_path);

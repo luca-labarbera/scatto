@@ -60,6 +60,93 @@ fn response_header_values_lowers_as_a_borrowing_string_array_read() {
 }
 
 #[test]
+fn response_status_lowers_as_a_borrowing_int_read() {
+    let source = r#"import std.http
+
+fn status(response: Response) -> Int effects [Network] {
+    let status = http.response_status(response)
+    http.close(response)
+    return status
+}
+"#;
+    let checked = check(&analyze([ModuleSource::new("src/main.sctt", source)]));
+    assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
+    let mir = lower(&checked.program.expect("checked program")).expect("MIR lowering");
+    verify(&mir).expect("MIR verification");
+
+    let instructions = mir
+        .functions
+        .iter()
+        .flat_map(|function| &function.blocks)
+        .flat_map(|block| &block.instructions)
+        .collect::<Vec<_>>();
+    let status_index = instructions
+        .iter()
+        .position(|instruction| matches!(instruction, Inst::HttpResponseStatus { .. }))
+        .expect("response_status MIR instruction");
+    let close_index = instructions
+        .iter()
+        .position(|instruction| matches!(instruction, Inst::HttpClose { .. }))
+        .expect("response.close MIR instruction");
+    assert!(
+        status_index < close_index,
+        "status read must borrow before close"
+    );
+}
+
+#[test]
+fn verifier_rejects_non_response_http_status_operand() {
+    let source = r#"import std.http
+
+fn status(response: Response, wrong: String) -> Int effects [Network] {
+    let _ = wrong
+    let status = http.response_status(response)
+    http.close(response)
+    return status
+}
+"#;
+    let checked = check(&analyze([ModuleSource::new("src/main.sctt", source)]));
+    assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
+    let mut mir = lower(&checked.program.expect("checked program")).expect("MIR lowering");
+    verify(&mir).expect("MIR verification");
+
+    let function = mir
+        .functions
+        .iter_mut()
+        .find(|function| function.name == "status")
+        .expect("status function");
+    let wrong_local = function
+        .locals
+        .iter()
+        .find(|local| local.name.as_deref() == Some("wrong"))
+        .expect("wrong String parameter")
+        .id;
+    let wrong_value = function
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .find_map(|instruction| match instruction {
+            Inst::LoadLocal { result, local } if *local == wrong_local => Some(*result),
+            _ => None,
+        })
+        .expect("wrong String load");
+    for block in &mut function.blocks {
+        for instruction in &mut block.instructions {
+            if let Inst::HttpResponseStatus { response, .. } = instruction {
+                *response = wrong_value;
+            }
+        }
+    }
+    let error = verify(&mir).expect_err("non-Response argument must fail verification");
+    assert!(
+        error
+            .to_string()
+            .contains("http.response_status argument must be Response"),
+        "{error}"
+    );
+}
+
+#[test]
 fn verifier_rejects_wrong_session_option_operand_types() {
     let program = Program {
         types: TypeTable::default(),

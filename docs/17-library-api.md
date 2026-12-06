@@ -206,6 +206,17 @@ operation requires `Random` but no manifest capability because the closed
 permission table has no random key. Zero length returns empty managed `Bytes`.
 No fallback PRNG, truncated buffer or partially filled success is exposed.
 
+## Crawler packages (X3.19)
+
+`scatto_crawler` provides sequential bounded HTTPS GET retry and per-host
+pacing. `scatto_crawler_store` adds `crawl`, `read_checkpoint` and `read_page`
+for capped same-origin pagination with an atomic SQLite page-and-cursor
+commit. In the same package, `put_once` and `read_write` provide idempotent
+local records by stream and key. The store uses the existing SQLite adapter
+and filesystem grants.
+[Retry package](../packages/scatto-crawler/README.md) ·
+[Durable store and installation](../packages/scatto-crawler-store/README.md)
+
 ## std.http and advanced net
 
 ```text
@@ -214,10 +225,16 @@ std.http.defaults() -> RequestOptions
 std.http.options(timeout_ms: Int, max_redirects: Int, max_body_bytes: Int) -> RequestOptions effects []
 std.http.header(name: String, value: String) -> Header effects []
 std.http.with_header(options: RequestOptions, header: Header) -> RequestOptions effects []
+std.http.response_status(response: Response) -> Int effects []
 std.http.body_bytes(response: Response, max_bytes: Int) -> Task<Result<Bytes, HttpError>> effects [Network, Task]
 std.http.body_text(response: Response, max_bytes: Int) -> Task<Result<String, HttpError>> effects [Network, Task]
 std.http.close(response: Response) -> Unit effects [Network]
 ```
+
+`response_status` (D196/ADR 0158) borrows the buffered `Response` and returns
+its captured HTTP status. The caller still consumes the response with a body
+accessor or `close`. The [crawler package](../packages/scatto-crawler/README.md)
+uses the status and response headers for bounded GET retries.
 
 M4.3c contract (ADR 0090/D126, ADR 0102/D140 and ADR 0103/D141; session
 lifecycle, task-owned sessions, repeated response headers and bounded pull
@@ -238,7 +255,7 @@ std.http.stream_close(stream: ResponseStream) -> Unit effects [Network]
 std.http.session_close(session: HttpSession) -> Unit effects [Network]
 ```
 
-ADR 0161 extends the client with the seven application methods in
+ADR 0163 extends the client with the seven application methods in
 `HttpMethod`. The request signatures all accept `Bytes`.
 
 ```text
@@ -247,7 +264,6 @@ std.http.post(url: String, body: Bytes, options: RequestOptions) -> Task<Result<
 std.http.session_request(session: HttpSession, method: HttpMethod, url: String, body: Bytes, options: RequestOptions) -> Task<Result<Response, HttpError>> effects [Network, Task]
 std.http.session_post(session: HttpSession, url: String, body: Bytes, options: RequestOptions) -> Task<Result<Response, HttpError>> effects [Network, Task]
 std.http.session_request_stream(session: HttpSession, method: HttpMethod, url: String, body: Bytes, options: RequestOptions) -> Task<Result<ResponseStream, HttpError>> effects [Network, Task]
-std.http.response_status(response: Response) -> Int effects []
 std.http.response_url(response: Response) -> String effects []
 std.http.stream_url(stream: ResponseStream) -> String effects []
 std.http.resolve_url(base: String, reference: String) -> Result<String, HttpError> effects []
