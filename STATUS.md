@@ -1,5 +1,53 @@
 # Implementation status
 
+## Whole-match regex footprint (D206 / ADR 0170)
+
+`ecc5d05` omits the optional one-pass DFA from the runtime. In the
+Datastampa reader, all three 48 KiB transition tables observed after
+login were still allocated between polls. The existing lazy DFA and
+bounded fallback engines keep the pattern, input, output and work limits.
+A regression compares anchored and Unicode patterns with named captures
+against Rust regex for the whole match and literal replacement.
+
+Both Scatto Release binaries were built with the same compiler, the
+same reader source and Rust toolchain 1.97.1, from `bc1b5d0` and
+`ecc5d05` respectively. The Rust Datastampa reference binary was reused.
+Each parallel run had 16 matched article IDs and HTML lengths and 240
+one-second RSS samples after login on the Mac M4 Pro.
+
+| Run | Metric | Scatto main | Scatto candidate | Rust |
+|---|---|---:|---:|---:|
+| 20:54 | Median RSS | 14.33 MiB | 14.14 MiB | 15.83 MiB |
+| 20:54 | Lifetime peak RSS | 18.69 MiB | 18.39 MiB | 18.03 MiB |
+| 20:59 | Median RSS | 18.48 MiB | 18.19 MiB | 17.22 MiB |
+| 20:59 | Lifetime peak RSS | 18.66 MiB | 18.47 MiB | 17.77 MiB |
+
+The candidate was lower than main in 238 and 240 samples, respectively.
+Both captures show abrupt simultaneous RSS drops across the three processes.
+Compare the builds within each corresponding time window. The raw profiles
+and samples are in `benchmark-rss-20261206`, directories
+`diagnosi-mediana`, `results/20261206-205412` and `results/20261206-205918`.
+
+The standard regex benchmark matched every preview and accumulated
+score. Both Scatto builds had a median of 127 ms for redaction and 18 ms
+for scanning without a match. The anchored Unicode fixture went
+from 19 to 22 ms per 24,000 iterations. Raw interleaved timings are
+in `diagnosi-mediana/regex-ab.json` and `regex_anchored.json`.
+
+The macOS workspace passed 1,431 tests with 45 ignored and no failures.
+The native regex GC stress test, workspace Clippy with warnings denied,
+formatting and Markdown checks passed. The native integration suites
+used explicit absolute paths to the HTTP, HTTP server and SQLite archives.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-runtime --lib regex
+./scripts/cargo test --locked --offline -p scatto-cli --test cli regex_
+./scripts/cargo test --locked --offline --workspace --all-targets --no-fail-fast
+./scripts/cargo clippy --locked --offline --workspace --all-targets -- -D warnings
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+```
+
 ## HTTPS write buffers (D205 / ADR 0169)
 
 `6c3db38` reduces the ureq TCP and Rustls write buffers from 128 KiB to
