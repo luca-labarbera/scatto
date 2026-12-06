@@ -1,5 +1,69 @@
 # Implementation status
 
+## X3.19 durable pagination and keyed local writes (D197/D198)
+
+`eaf38c9` adds the opt-in [`scatto_crawler_store` package](packages/scatto-crawler-store/README.md).
+The first-party test linker unifies HTTP and SQLite archive selection with
+`scatto build` in `46166c0`. `c3c485b` compares equivalent HTTPS request
+targets in the loop guard. The GET-only package still links only the HTTP
+adapter. None of these changes updates the runtime ABI (0.48.0) or
+the SQLite adapter ABI.
+
+Each accepted same-origin HTTPS page commits its raw JSON body, zero-based
+index and next cursor in one SQLite transaction. The update compares the
+previous page count and cursor. The defaults are 16 pages per invocation and
+100 per job, with a hard cap of 256 per job and 1 MiB per body. A completed
+job performs no further requests. `put_once` stores immutable local records
+with an application-supplied `(stream, key)`. Identical bytes can replay and
+conflicting bytes leave the original record intact. External delivery does
+not participate in this transaction.
+
+The native loopback test launches independent processes against the same
+SQLite file. It checks pause/resume, the total page limit, preservation of
+both cursor and stored body after a 503, a missing `next` and a repeated
+link. It then completes and reruns the finished job. The Release profile
+cross-origin case confirms that a link to a different port is never fetched.
+The request-target regression verifies that a link from an omitted path to
+`/` reports a loop without another GET.
+The CLI write fixture checks replay across processes, conflicting bytes,
+separate streams, invalid identifiers and two concurrent writers. Both
+fixtures run under GC stress. A local registry smoke also installed the
+store's two-package lock, checked the documented example and built it offline
+in Release on macOS.
+
+The macOS arm64 (`scripts/cargo`) and OrbStack Linux x86_64 (`cargo`) focused
+commands used Rust 1.97.1 and SSD-backed source, Cargo cache and artifacts.
+The Linux image `scatto/m43c-linux:rust-1.97.1` ran with `--network none`.
+The native TLS and CLI tests were supplied both matching optional archives.
+
+```sh
+cargo build --locked --offline -p scatto-net-adapter --features test-support
+cargo build --locked --offline --manifest-path crates/scatto-sqlite-adapter/Cargo.toml
+export SCATTO_NET_ADAPTER_ARCHIVE="$CARGO_TARGET_DIR/debug/libscatto_net_adapter.a"
+export SCATTO_NET_ADAPTER_TEST_SUPPORT=1
+export SCATTO_SQLITE_ADAPTER_ARCHIVE="$CARGO_TARGET_DIR/debug/libscatto_sqlite_adapter.a"
+cargo test --locked --offline -p scatto-conformance --test native_crawler -- --nocapture
+cargo test --locked --offline -p scatto-cli --test crawler_persistence -- --nocapture
+cargo test --locked --offline -p scatto-cli --test cli crawler_package_installs_offline_and_runs_its_policy_fixtures -- --exact
+```
+
+The full macOS workspace run on `eaf38c9` passed 1,386 tests, with 45
+ignored. The implementation and runner also passed all 58 `scatto-build`
+tests and targeted Clippy on Linux. On the final source commit `c3c485b`,
+five native crawler tests and the persistence CLI test passed on both hosts.
+The final source also passed targeted conformance Clippy on both platforms.
+No hosted CI or release workflow was started.
+
+```sh
+./scripts/cargo test --workspace --all-targets --locked --offline --no-fail-fast
+./scripts/cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+./scripts/cargo fmt --all -- --check
+cargo test --locked --offline -p scatto-build --all-targets
+cargo clippy --locked --offline -p scatto-build -p scatto-cli -p scatto-conformance --all-targets -- -D warnings
+cargo clippy --locked --offline -p scatto-conformance --test native_crawler -- -D warnings
+python3 scripts/check_markdown_links.py
+```
+
 ## X3.19 timed HTTPS retries and per-host rate limiting (D196 / ADR 0158)
 
 `422380a` adds the [`scatto_crawler` source package](packages/scatto-crawler/README.md).
@@ -62,8 +126,8 @@ python3 scripts/test_prepare_release_assets.py
 git diff --check
 ```
 
-Pagination, durable checkpoints and mutation idempotency remain open. No
-hosted CI or release workflow was started.
+At this checkpoint the store work was still pending. D197 and D198 are
+recorded above. No hosted CI or release workflow was started.
 
 ## TOML scalar schemas and defaults (D193 / ADR 0155)
 
