@@ -6,13 +6,15 @@
 use std::fmt;
 use std::io::{self, Read};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use cookie_store::{Cookie, CookieDomain, CookieStore, RawCookie, StoreAction};
-use publicsuffix::List as PublicSuffixList;
+use cookie_store::{Cookie, CookieDomain, RawCookie, StoreAction};
 use ureq::{Agent, http};
 use url::Url;
+
+mod cookie_scope;
+use cookie_scope::{ScopedCookieStore, public_suffix_list};
 
 pub use scatto_abi::HttpMethod;
 
@@ -399,7 +401,7 @@ impl StreamBody {
 
 #[derive(Debug)]
 struct CookieJar {
-    cookies: CookieStore,
+    cookies: ScopedCookieStore,
     closed: bool,
 }
 
@@ -485,9 +487,7 @@ impl Client {
             redirects: config.redirects.clone(),
             cookie_jar: config.cookie_jar.then(|| {
                 Arc::new(Mutex::new(CookieJar {
-                    cookies: CookieStore::new_with_public_suffix(Some(
-                        public_suffix_list().clone(),
-                    )),
+                    cookies: ScopedCookieStore::default(),
                     closed: false,
                 }))
             }),
@@ -921,14 +921,6 @@ fn lock_cookie_jar(jar: &Arc<Mutex<CookieJar>>) -> std::sync::MutexGuard<'_, Coo
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-fn public_suffix_list() -> &'static PublicSuffixList {
-    static LIST: OnceLock<PublicSuffixList> = OnceLock::new();
-    LIST.get_or_init(|| {
-        PublicSuffixList::from_bytes(include_bytes!("../data/public_suffix_list.dat"))
-            .expect("vendored public suffix list must parse")
-    })
-}
-
 fn cookie_header_for_request(
     jar: &Option<Arc<Mutex<CookieJar>>>,
     request_url: &str,
@@ -1007,26 +999,22 @@ fn store_cookie_values(
     if jar.closed {
         return Err(HttpError::Cancelled);
     }
-    let active_cookies = jar
-        .cookies
-        .iter_unexpired()
-        .cloned()
-        .map(Ok::<_, std::convert::Infallible>);
-    jar.cookies = CookieStore::from_cookies(active_cookies, false)
-        .expect("infallible cookie iterator")
-        .with_suffix_list(public_suffix_list().clone());
-    let previous = jar.cookies.clone();
-    jar.cookies
-        .store_response_cookies(cookies.into_iter(), request_url);
-    let (count, bytes) = cookie_store_usage(&jar.cookies);
+    let mut next = jar.cookies.active_copy();
+    for raw in cookies {
+        if let Ok(cookie) = Cookie::try_from_raw_cookie(&raw, request_url) {
+            // Invalid or out-of-scope Set-Cookie entries are ignored as before.
+            let _ = next.insert(cookie, request_url);
+        }
+    }
+    let (count, bytes) = cookie_store_usage(&next);
     if count > MAX_SESSION_COOKIES || bytes > MAX_SESSION_COOKIE_BYTES {
-        jar.cookies = previous;
         return Err(HttpError::Protocol);
     }
+    jar.cookies = next;
     Ok(())
 }
 
-fn cookie_store_usage(store: &CookieStore) -> (usize, usize) {
+fn cookie_store_usage(store: &ScopedCookieStore) -> (usize, usize) {
     store
         .iter_any()
         .fold((0usize, 0usize), |(count, bytes), cookie| {
@@ -1035,7 +1023,7 @@ fn cookie_store_usage(store: &CookieStore) -> (usize, usize) {
         })
 }
 
-fn decode_cookie_snapshot(bytes: &[u8]) -> Result<CookieStore, HttpError> {
+fn decode_cookie_snapshot(bytes: &[u8]) -> Result<ScopedCookieStore, HttpError> {
     if bytes.len() > scatto_abi::HTTP_MAX_COOKIE_SNAPSHOT_BYTES {
         return Err(HttpError::BodyLimit);
     }
@@ -1043,8 +1031,7 @@ fn decode_cookie_snapshot(bytes: &[u8]) -> Result<CookieStore, HttpError> {
         .strip_prefix(COOKIE_SNAPSHOT_V1)
         .ok_or(HttpError::Protocol)?;
     let text = std::str::from_utf8(rows).map_err(|_| HttpError::Protocol)?;
-    let psl = public_suffix_list();
-    let mut store = CookieStore::new_with_public_suffix(Some(psl.clone()));
+    let mut store = ScopedCookieStore::default();
     for (index, row) in text.lines().enumerate() {
         if index >= MAX_SESSION_COOKIES {
             return Err(HttpError::BodyLimit);
@@ -1053,7 +1040,7 @@ fn decode_cookie_snapshot(bytes: &[u8]) -> Result<CookieStore, HttpError> {
         let domain = cookie.domain.as_cow().ok_or(HttpError::Protocol)?;
         if domain.len() > MAX_ORIGIN_BYTES
             || (matches!(cookie.domain, CookieDomain::Suffix(_))
-                && cookie.domain.is_public_suffix(psl))
+                && cookie.domain.is_public_suffix(public_suffix_list()))
             || !cookie.path.starts_with('/')
             || cookie.path.len() > MAX_URL_BYTES
             || cookie.path.bytes().any(|byte| byte.is_ascii_control())

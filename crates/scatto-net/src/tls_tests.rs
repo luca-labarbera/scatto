@@ -13,8 +13,8 @@ use url::Url;
 use crate::{
     Client, ClientConfig, CookieJar, HttpError, HttpMethod, MAX_ORIGIN_BYTES, MAX_REDIRECT_ORIGINS,
     MAX_REDIRECTS, MAX_SESSION_COOKIES, Origin, PoolOptions, RedirectPolicy, Request,
-    RequestOptions, body_text, cookie_header_for_request, lock_cookie_jar, public_suffix_list,
-    store_cookie_values,
+    RequestOptions, ScopedCookieStore, body_text, cookie_header_for_request, lock_cookie_jar,
+    public_suffix_list, store_cookie_values,
 };
 
 /// One self-signed certificate shared by every test server in a run.
@@ -450,7 +450,7 @@ fn response_retains_repeated_header_values_in_wire_order() {
 fn session_cookie_jar_caps_count_and_bytes_atomically() {
     let url = Url::parse("https://example.com/").unwrap();
     let jar = Arc::new(Mutex::new(CookieJar {
-        cookies: CookieStore::new_with_public_suffix(Some(public_suffix_list().clone())),
+        cookies: ScopedCookieStore::default(),
         closed: false,
     }));
     let cookies = (0..MAX_SESSION_COOKIES)
@@ -462,7 +462,9 @@ fn session_cookie_jar_caps_count_and_bytes_atomically() {
         MAX_SESSION_COOKIES
     );
 
-    let overflow = vec![RawCookie::parse("overflow=v".to_owned()).unwrap()];
+    let overflow = ["c0=must-not-be-published", "overflow=v"]
+        .map(|header| RawCookie::parse(header.to_owned()).unwrap())
+        .to_vec();
     assert_eq!(
         store_cookie_values(&jar, &url, overflow),
         Err(HttpError::Protocol)
@@ -471,9 +473,16 @@ fn session_cookie_jar_caps_count_and_bytes_atomically() {
         lock_cookie_jar(&jar).cookies.iter_any().count(),
         MAX_SESSION_COOKIES
     );
+    assert_eq!(
+        lock_cookie_jar(&jar)
+            .cookies
+            .get_request_values(&url)
+            .find(|(name, _)| *name == "c0"),
+        Some(("c0", "v"))
+    );
 
     let byte_jar = Arc::new(Mutex::new(CookieJar {
-        cookies: CookieStore::new_with_public_suffix(Some(public_suffix_list().clone())),
+        cookies: ScopedCookieStore::default(),
         closed: false,
     }));
     let large_value = "x".repeat(4_000);
@@ -497,7 +506,7 @@ fn session_cookie_jar_caps_count_and_bytes_atomically() {
 fn session_cookie_request_header_has_a_protocol_bound() {
     let url = Url::parse("https://example.com/").unwrap();
     let jar = Arc::new(Mutex::new(CookieJar {
-        cookies: CookieStore::new_with_public_suffix(Some(public_suffix_list().clone())),
+        cookies: ScopedCookieStore::default(),
         closed: false,
     }));
     let cookies = (0..5)
@@ -867,36 +876,117 @@ fn cookie_jar_applies_domain_path_and_secure_rules() {
 }
 
 #[test]
-fn public_suffix_list_rejects_supercookies_and_keeps_normal_domain_scope() {
-    let site = url::Url::parse("https://www.example.com/").unwrap();
-    let api = url::Url::parse("https://api.example.com/").unwrap();
-    let mut store = cookie_store::CookieStore::new_with_public_suffix(Some(
-        crate::public_suffix_list().clone(),
-    ));
+fn shared_suffix_list_preserves_upstream_cookie_scoping() {
+    use cookie_store::{Cookie, CookieError, StoreAction};
 
-    assert_eq!(
-        store.parse("super=1; Domain=com; Path=/", &site),
-        Err(cookie_store::CookieError::PublicSuffix)
-    );
-    assert!(
-        store
-            .parse("shared=1; Domain=example.com; Path=/", &site)
-            .is_ok()
-    );
-    assert!(
-        store
-            .get_request_values(&api)
-            .any(|(name, value)| name == "shared" && value == "1")
-    );
-
-    let host = url::Url::parse("https://hostonly.example.net/").unwrap();
-    let sibling = url::Url::parse("https://sub.hostonly.example.net/").unwrap();
-    assert!(store.parse("host=1; Path=/", &host).is_ok());
-    assert!(
-        !store
-            .get_request_values(&sibling)
-            .any(|(name, _)| name == "host")
-    );
+    let mut reference = CookieStore::new_with_public_suffix(Some(public_suffix_list().clone()));
+    let cases = [
+        (
+            "https://shop.example.com/",
+            "com",
+            "https://shop.example.com/",
+            false,
+            false,
+        ),
+        (
+            "https://shop.example.com/",
+            "example.com",
+            "https://api.example.com/",
+            true,
+            true,
+        ),
+        (
+            "https://shop.example.com/",
+            "example.org",
+            "https://shop.example.com/",
+            false,
+            false,
+        ),
+        (
+            "https://shop.example.co.uk/",
+            "co.uk",
+            "https://shop.example.co.uk/",
+            false,
+            false,
+        ),
+        (
+            "https://user.github.io/",
+            "github.io",
+            "https://user.github.io/",
+            false,
+            false,
+        ),
+        (
+            "https://github.io/",
+            "github.io",
+            "https://user.github.io/",
+            true,
+            false,
+        ),
+        (
+            "https://github.io/",
+            "github.io",
+            "https://github.io/",
+            true,
+            true,
+        ),
+        (
+            "https://node.example.ck/",
+            "example.ck",
+            "https://node.example.ck/",
+            false,
+            false,
+        ),
+        (
+            "https://www.ck/",
+            "www.ck",
+            "https://node.www.ck/",
+            true,
+            true,
+        ),
+    ];
+    for (response_url, domain, next_url, accepted, sent) in cases {
+        reference.clear();
+        let response_url = Url::parse(response_url).unwrap();
+        let next_url = Url::parse(next_url).unwrap();
+        let header = format!("candidate=v; Domain={domain}; Path=/; Secure; HttpOnly");
+        let mut store = ScopedCookieStore::default();
+        let insert = Cookie::parse(header.clone(), &response_url)
+            .and_then(|cookie| store.insert(cookie, &response_url));
+        assert_eq!(
+            insert,
+            reference.parse(&header, &response_url),
+            "{header} at {response_url}"
+        );
+        if accepted {
+            assert_eq!(
+                insert,
+                Ok(StoreAction::Inserted),
+                "{header} at {response_url}"
+            );
+        } else {
+            assert!(
+                matches!(
+                    insert,
+                    Err(CookieError::PublicSuffix | CookieError::DomainMismatch)
+                ),
+                "{header} at {response_url}: {insert:?}"
+            );
+        }
+        let pairs = store.get_request_values(&next_url).collect::<Vec<_>>();
+        assert_eq!(
+            pairs,
+            reference.get_request_values(&next_url).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            pairs,
+            if sent {
+                vec![("candidate", "v")]
+            } else {
+                vec![]
+            }
+        );
+    }
 }
 
 #[test]

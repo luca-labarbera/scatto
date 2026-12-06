@@ -194,6 +194,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D194 | IMPLEMENTED | ADR 0156 scans whole words for bounded variable repetitions of ASCII word-character classes between ordinary word boundaries on ASCII input. The original managed operands, UTF-8 validation, output, match-count and search limits continue to apply. |
 | D195 | IMPLEMENTED | ADR 0157 extends bounded ASCII whole-word substitutions to UTF-8 subjects by checking each Unicode endpoint with the regex engine’s word-character table. Managed operands and all replacement limits remain in force under runtime ABI 0.47.0. |
 | D199 | IMPLEMENTED | ADR 0161 adds typed application methods and bounded HTTP request bodies, form and URL helpers, final response metadata and explicit cookie snapshots. Client adapter ABI 6 uses a shared lazy request path, keeps HTTPS and affine session ownership, and caps the generated Cookie header at 8 KiB within the existing aggregate header budget. |
+| D200 | IMPLEMENTED | ADR 0162 shares one immutable public suffix list across cookie stores. Response updates stage only active cookies and commit within the existing limits. Suffix scoping and snapshot validation use the same vendored rules. The HTTP API and ABI are unchanged. |
 
 D064 implementation note: the first slice now also rejects live `using`
 resources across `await`, rejects resource-bearing async payloads, validates
