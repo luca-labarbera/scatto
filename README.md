@@ -7,7 +7,7 @@
 
 <p align="center">
   <strong>A fast and native programming language made by AI agents, for AI agents.</strong><br>
-  Rust-level native speed. Faster builds. Compact binaries.
+  Rust-level native speed. Faster builds than Rust. Less build disk space.
 </p>
 
 Scatto is a strictly typed language that compiles `.sctt` programs to native executables. Its compiler, project tools and machine-readable interfaces are designed to help AI agents understand, build and evolve software with clear feedback.
@@ -19,6 +19,7 @@ Scatto is a strictly typed language that compiles `.sctt` programs to native exe
 - **Native output:** ahead-of-time compilation through Cranelift.
 - **Fast feedback:** strict types, checked operations and actionable diagnostics.
 - **Agent-oriented tools:** typed holes, semantic queries and machine-readable CLI output.
+- **Less build disk space than Rust:** 112 MiB versus 1,181 MiB in one HTTP, JSON and SQLite comparison, including toolchains and debug/release builds.
 - **Small build loop:** the recorded small-program benchmark is close to Rust at runtime and builds faster than the Rust and Go baselines tested. See the measured scope below.
 
 ## Build and run from source
