@@ -36,7 +36,7 @@ use crate::{BuildError, MAX_NATIVE_ADAPTER_ARTIFACT_BYTES, Manifest, RunPolicy};
 /// that actually issues an HTTP operation needs the adapter symbols, so a
 /// program that merely declares the broader `Network` effect still links no
 /// TLS adapter.
-fn program_requires_network(program: &CheckedProgram) -> bool {
+pub(crate) fn program_requires_network(program: &CheckedProgram) -> bool {
     program_uses_builtin_module(program, BuiltinModule::StdHttp)
 }
 
@@ -160,7 +160,7 @@ fn expression_uses_builtin_module(expression: &CheckedExpr, module: BuiltinModul
 ///
 /// A program that reaches `Network` must supply the adapter archive; the base
 /// runtime stays TLS-free and no adapter is linked otherwise.
-fn select_adapter_archive(
+pub(crate) fn select_adapter_archive(
     requires_network: bool,
     configured: Option<PathBuf>,
 ) -> Result<Option<PathBuf>, BuildError> {

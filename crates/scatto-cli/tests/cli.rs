@@ -1040,18 +1040,6 @@ fn crawler_package_installs_offline_and_runs_its_policy_fixtures() {
     const MANIFEST: &str = include_str!("../../../packages/scatto-crawler/scatto.toml");
     const SOURCE: &str = include_str!("../../../packages/scatto-crawler/src/lib.sctt");
     const POLICIES: &str = include_str!("../../../packages/scatto-crawler/tests/policy.sctt");
-    let package = TempProject::new("crawler-policy");
-    package.write("scatto.toml", MANIFEST);
-    package.write("src/lib.sctt", SOURCE);
-    package.write("tests/policy.sctt", POLICIES);
-    let tests = package.command_with_env(&["test"], &[("SCATTO_GC_STRESS", "1")]);
-    assert!(
-        tests.status.success(),
-        "{}",
-        String::from_utf8_lossy(&tests.stderr)
-    );
-    assert!(String::from_utf8_lossy(&tests.stdout).contains("9 tests passed"));
-
     let project = TempProject::new("crawler-package");
     project.write(
         "scatto.toml",
@@ -1101,6 +1089,24 @@ async fn main() -> Unit effects [Clock, Console, Network, Task] {
     );
 
     if let Some(adapter) = std::env::var_os("SCATTO_NET_ADAPTER_ARCHIVE") {
+        let package = TempProject::new("crawler-policy");
+        package.write("scatto.toml", MANIFEST);
+        package.write("src/lib.sctt", SOURCE);
+        package.write("tests/policy.sctt", POLICIES);
+        let tests = package.command_with_os_env(
+            &["test"],
+            &[
+                ("SCATTO_NET_ADAPTER_ARCHIVE", adapter.clone()),
+                ("SCATTO_GC_STRESS", "1".into()),
+            ],
+        );
+        assert!(
+            tests.status.success(),
+            "{}",
+            String::from_utf8_lossy(&tests.stderr)
+        );
+        assert!(String::from_utf8_lossy(&tests.stdout).contains("9 tests passed"));
+
         let run = project.command_with_os_env(
             &["run", "--allow", "network", "--profile", "release"],
             &[

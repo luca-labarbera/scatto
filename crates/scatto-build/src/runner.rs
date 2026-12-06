@@ -10,7 +10,9 @@ use scatto_mir::lower_owned;
 
 use crate::permission::{function_policy_diagnostics, restricted_execution_command};
 use crate::process::run_with_timeout;
-use crate::project::{BuildOptions, BuildProfile, Project};
+use crate::project::{
+    BuildOptions, BuildProfile, Project, program_requires_network, select_adapter_archive,
+};
 use crate::{BuildError, ProjectError, RunPolicy};
 
 const TEST_DIRECTORY: &str = ".scatto/test";
@@ -133,6 +135,12 @@ impl Project {
             return Err(BuildError::Diagnostics(report));
         }
 
+        // Each test object includes the whole program. Even a pure test can
+        // contain link references from an HTTP function outside its call graph.
+        let network_archive = select_adapter_archive(
+            program_requires_network(&checked_program),
+            options.adapter_archive.clone(),
+        )?;
         let mir = lower_owned(checked_program).map_err(BuildError::Lower)?;
         let directory = TestDirectory::new(self.root())?;
         let profile = match options.profile {
@@ -158,9 +166,10 @@ impl Project {
             let object_path = directory.path().join(format!("test-{index:04}.o"));
             write_object(&object_path, &object)?;
             let artifact = directory.path().join(format!("test-{index:04}"));
-            let link_result = SystemLinker::new(&options.linker).link(
-                &object_path,
+            let link_result = SystemLinker::new(&options.linker).link_objects_with_adapter(
+                &[&object_path],
                 &options.runtime_archive,
+                network_archive.as_deref(),
                 &artifact,
             );
             let _ = fs::remove_file(&object_path);
