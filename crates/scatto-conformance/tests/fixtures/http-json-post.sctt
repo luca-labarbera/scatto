@@ -1,0 +1,180 @@
+import std.array as array
+import std.http as http
+import std.io as io
+import std.json as json
+import std.text as text
+
+pub struct RequestItem {
+    pub name: String,
+    pub quantity: Int,
+}
+
+pub struct RequestPayload {
+    pub order_id: U64,
+    pub item: RequestItem,
+    pub note: Option < String >,
+}
+
+pub struct ReplyItem {
+    pub name: String,
+    pub quantity: Int,
+}
+
+pub struct ReplyPayload {
+    pub order_id: U64,
+    pub summary: ReplyItem,
+    pub confirmed: Bool,
+}
+
+enum PostError {
+    Json(JsonError),
+    Http(HttpError),
+    InvalidReply,
+}
+
+fn encode_request() -> Result < Bytes, JsonError > {
+    let order_id: U64 = 18446744073709551615
+    let note: Option < String > = None
+    let payload: RequestPayload = RequestPayload {
+        order_id: order_id,
+        item: RequestItem {
+            name: "caffè \"speciale\"\n",
+            quantity: 2,
+        },
+        note: note,
+    }
+    let encoded = json.encode < RequestPayload > (payload)?
+    return Ok(text.to_utf8(encoded))
+}
+
+async fn post_and_decode(
+    url: String,
+    body: Bytes,
+) -> Result < ReplyPayload, PostError > effects [Network, Task] {
+    let content_type = http.header("Content-Type", "application/json")
+    let options = http.with_header(http.options(5000, 0, 4096), content_type)
+    let response_result = await http.post(url, body, options)
+    let response = wrap_response(response_result)?
+    if http.response_status(response) != 200 {
+        http.close(response)
+        return Err(PostError.Http(HttpError.Protocol))
+    }
+
+    let content_types = http.response_header_values(response, "content-type")
+    let response_content_type = match array.get(content_types, 0) {
+        Some(value) => value,
+        None => "",
+    }
+    if response_content_type != "application/json" {
+        http.close(response)
+        return Err(PostError.Http(HttpError.Protocol))
+    }
+
+    let response_body_result = await http.body_text(response, 4096)
+    let response_body = wrap_http(response_body_result)?
+    return decode_reply(json.decode < ReplyPayload > (response_body))
+}
+
+fn wrap_response(result: Result < Response, HttpError >) -> Result < Response, PostError > {
+    return match result {
+        Ok(response) => Ok(response),
+        Err(error) => Err(PostError.Http(error)),
+    }
+}
+
+fn wrap_http(result: Result < String, HttpError >) -> Result < String, PostError > {
+    return match result {
+        Ok(value) => Ok(value),
+        Err(error) => Err(PostError.Http(error)),
+    }
+}
+
+fn decode_reply(result: Result < ReplyPayload, JsonError >) -> Result < ReplyPayload, PostError > {
+    return match result {
+        Ok(reply) => Ok(reply),
+        Err(error) => Err(PostError.Json(error)),
+    }
+}
+
+fn report_json_error(error: JsonError) -> Unit effects [Console] {
+    let _reported = match error {
+        JsonError.Syntax(path) => report_json_error_at(1, path),
+        JsonError.MissingField(path) => report_json_error_at(2, path),
+        JsonError.WrongType(path) => report_json_error_at(3, path),
+        JsonError.Range(path) => report_json_error_at(4, path),
+        JsonError.Limit(path) => report_json_error_at(5, path),
+        JsonError.DuplicateKey(path) => report_json_error_at(6, path),
+    }
+}
+
+fn report_json_error_at(code: Int, path: String) -> Unit effects [Console] {
+    io.print_int(code)
+    io.print(path)
+}
+
+fn report_http_error(error: HttpError) -> Unit effects [Console] {
+    let _reported = match error {
+        HttpError.InvalidUrl => io.print("http-error-invalid-url"),
+        HttpError.Denied => io.print("http-error-denied"),
+        HttpError.DNS => io.print("http-error-dns"),
+        HttpError.Connect => io.print("http-error-connect"),
+        HttpError.TLS => io.print("http-error-tls"),
+        HttpError.Timeout => io.print("http-error-timeout"),
+        HttpError.Protocol => io.print("http-error-protocol"),
+        HttpError.BodyLimit => io.print("http-error-body-limit"),
+        HttpError.InvalidUtf8 => io.print("http-error-invalid-utf8"),
+        HttpError.Cancelled => io.print("http-error-cancelled"),
+    }
+}
+
+async fn run(base_url: String) -> Result < Unit, PostError > effects [Console, Network, Task] {
+    return match encode_request() {
+        Ok(body) => await run_with_body(base_url, body),
+        Err(error) => Err(PostError.Json(error)),
+    }
+}
+
+async fn run_with_body(
+    base_url: String,
+    body: Bytes,
+) -> Result < Unit, PostError > effects [Console, Network, Task] {
+    let valid_url_result = http.resolve_url(base_url, "/json/round-trip")
+    let valid_url = wrap_http(valid_url_result)?
+    let valid_result = await post_and_decode(valid_url, body)
+    let reply = valid_result?
+    if reply.order_id != 18446744073709551615 || reply.summary.name != "caffè \"speciale\"\n" || reply.summary.quantity != 3 || !reply.confirmed {
+        return Err(PostError.InvalidReply)
+    }
+    io.print("json-post-ok")
+
+    let wrong_type_url_result = http.resolve_url(base_url, "/json/wrong-type")
+    let wrong_type_url = wrap_http(wrong_type_url_result)?
+    let wrong_type_result = await post_and_decode(wrong_type_url, body)
+    return check_wrong_type_result(wrong_type_result)
+}
+
+fn check_wrong_type_result(result: Result < ReplyPayload, PostError >) -> Result < Unit, PostError > effects [Console] {
+    return match result {
+        Err(PostError.Json(JsonError.WrongType(path))) => check_wrong_type_path(path),
+        Err(error) => Err(error),
+        Ok(_) => Err(PostError.InvalidReply),
+    }
+}
+
+fn check_wrong_type_path(path: String) -> Result < Unit, PostError > effects [Console] {
+    if path == "/summary/quantity" {
+        io.print("json-post-wrong-type-ok")
+        return Ok(())
+    }
+    return Err(PostError.Json(JsonError.WrongType(path)))
+}
+
+async fn main() -> Unit effects [Console, Network, Task] {
+    let outcome = await run("__BASE_URL__")
+    let _reported = match outcome {
+        Ok(_) => (),
+        Err(PostError.Json(error)) => report_json_error(error),
+        Err(PostError.Http(error)) => report_http_error(error),
+        Err(PostError.InvalidReply) => io.print("http-error-invalid-reply"),
+    }
+}

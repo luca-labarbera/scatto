@@ -17,7 +17,9 @@ use std::time::{Duration, Instant};
 
 use rcgen::{CertificateParams, KeyPair, SanType};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
-use scatto_cranelift::{NativeExport, emit_program_object};
+use scatto_cranelift::{
+    CodegenProfile, NativeExport, emit_program_object, emit_program_object_with_profile,
+};
 use scatto_hir::{ModuleSource, analyze};
 use scatto_link::SystemLinker;
 use scatto_mir::{lower, verify};
@@ -32,6 +34,7 @@ enum ServerMode {
     RespondWithHeaders(&'static [u8], &'static [(&'static str, &'static str)]),
     BodyStall(&'static [u8], usize, Duration),
     Stall(Duration),
+    TypedJsonPost,
 }
 
 struct TlsServer {
@@ -39,6 +42,7 @@ struct TlsServer {
     ca_path: PathBuf,
     stop: Arc<AtomicBool>,
     last_request: Arc<Mutex<Vec<u8>>>,
+    requests: Arc<Mutex<Vec<Vec<u8>>>>,
     peer_closed: Arc<AtomicBool>,
     handle: Option<thread::JoinHandle<()>>,
 }
@@ -68,6 +72,8 @@ impl TlsServer {
         let thread_stop = Arc::clone(&stop);
         let last_request = Arc::new(Mutex::new(Vec::new()));
         let thread_request = Arc::clone(&last_request);
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let thread_requests = Arc::clone(&requests);
         let peer_closed = Arc::new(AtomicBool::new(false));
         let thread_peer_closed = Arc::clone(&peer_closed);
         let handle = thread::spawn(move || {
@@ -79,6 +85,7 @@ impl TlsServer {
                             Arc::clone(&config),
                             mode,
                             Arc::clone(&thread_request),
+                            Arc::clone(&thread_requests),
                             Arc::clone(&thread_peer_closed),
                         ) {
                             eprintln!("native-http server: {error}");
@@ -96,6 +103,7 @@ impl TlsServer {
             ca_path,
             stop,
             last_request,
+            requests,
             peer_closed,
             handle: Some(handle),
         }
@@ -110,14 +118,25 @@ impl TlsServer {
         )
         .into_owned()
     }
-}
 
-impl Drop for TlsServer {
-    fn drop(&mut self) {
+    fn requests(&self) -> Vec<Vec<u8>> {
+        self.requests
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    fn stop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         if let Some(handle) = self.handle.take() {
             let _ = handle.join();
         }
+    }
+}
+
+impl Drop for TlsServer {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 
@@ -126,6 +145,7 @@ fn serve(
     config: Arc<ServerConfig>,
     mode: ServerMode,
     last_request: Arc<Mutex<Vec<u8>>>,
+    requests: Arc<Mutex<Vec<Vec<u8>>>>,
     peer_closed: Arc<AtomicBool>,
 ) -> std::io::Result<()> {
     stream.set_nonblocking(false)?;
@@ -137,8 +157,22 @@ fn serve(
     *last_request
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = request.clone();
+    let request_number = if matches!(mode, ServerMode::TypedJsonPost) {
+        let mut transcript = requests
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if transcript.len() < 3 {
+            transcript.push(request.clone());
+        }
+        transcript.len()
+    } else {
+        0
+    };
     if let ServerMode::Agencies = mode {
         return serve_agencies(&mut tls, &request);
+    }
+    if matches!(mode, ServerMode::TypedJsonPost) {
+        return serve_typed_json_post(&mut tls, &request, request_number);
     }
     if let ServerMode::BodyStall(prefix, content_length, delay) = mode {
         let head = format!(
@@ -183,7 +217,9 @@ fn serve(
     let (body, headers) = match mode {
         ServerMode::Respond(body) => (body, &[][..]),
         ServerMode::RespondWithHeaders(body, headers) => (body, headers),
-        ServerMode::BodyStall(_, _, _) | ServerMode::Agencies => unreachable!("handled above"),
+        ServerMode::BodyStall(_, _, _) | ServerMode::Agencies | ServerMode::TypedJsonPost => {
+            unreachable!("handled above")
+        }
         ServerMode::Stall(delay) => {
             thread::sleep(delay);
             return Ok(());
@@ -204,6 +240,81 @@ fn serve(
         );
     }
     tls.write_all(head.as_bytes())?;
+    tls.write_all(body)?;
+    tls.flush()
+}
+
+const TYPED_JSON_POST_REQUEST: &str = r#"{"order_id":18446744073709551615,"item":{"name":"caffè \"speciale\"\n","quantity":2},"note":null}"#;
+const TYPED_JSON_POST_RESPONSE: &str = r#"{"order_id":18446744073709551615,"summary":{"name":"caffè \"speciale\"\n","quantity":3},"confirmed":true}"#;
+const TYPED_JSON_POST_WRONG_TYPE_RESPONSE: &str = r#"{"order_id":18446744073709551615,"summary":{"name":"caffè \"speciale\"\n","quantity":"3"},"confirmed":true}"#;
+
+fn serve_typed_json_post(
+    tls: &mut StreamOwned<ServerConnection, TcpStream>,
+    request: &[u8],
+    request_number: usize,
+) -> std::io::Result<()> {
+    let (path, body) = match request_number {
+        1 => ("/json/round-trip", TYPED_JSON_POST_RESPONSE.as_bytes()),
+        2 => (
+            "/json/wrong-type",
+            TYPED_JSON_POST_WRONG_TYPE_RESPONSE.as_bytes(),
+        ),
+        _ => return write_json_response(tls, "500 Internal Server Error", b"unexpected request"),
+    };
+
+    if !typed_json_post_matches(request, path) {
+        return write_json_response(tls, "400 Bad Request", b"unexpected request shape");
+    }
+    write_json_response(tls, "200 OK", body)
+}
+
+fn typed_json_post_matches(request: &[u8], path: &str) -> bool {
+    let Some(head_end) = request.windows(4).position(|bytes| bytes == b"\r\n\r\n") else {
+        return false;
+    };
+    let Ok(head) = std::str::from_utf8(&request[..head_end]) else {
+        return false;
+    };
+    let body = &request[head_end + 4..];
+    let mut lines = head.split("\r\n");
+    let expected_request_line = format!("POST {path} HTTP/1.1");
+    if lines.next() != Some(expected_request_line.as_str()) {
+        return false;
+    }
+
+    let mut content_type = None;
+    let mut content_length = None;
+    for line in lines {
+        let Some((name, value)) = line.split_once(':') else {
+            return false;
+        };
+        if name.eq_ignore_ascii_case("Content-Type") {
+            if content_type.replace(value.trim()).is_some() {
+                return false;
+            }
+        } else if name.eq_ignore_ascii_case("Content-Length") {
+            if content_length.replace(value.trim()).is_some() {
+                return false;
+            }
+        } else if name.eq_ignore_ascii_case("Transfer-Encoding") {
+            return false;
+        }
+    }
+    content_type == Some("application/json")
+        && content_length.and_then(|length| length.parse::<usize>().ok()) == Some(body.len())
+        && body == TYPED_JSON_POST_REQUEST.as_bytes()
+}
+
+fn write_json_response(
+    tls: &mut StreamOwned<ServerConnection, TcpStream>,
+    status: &str,
+    body: &[u8],
+) -> std::io::Result<()> {
+    write!(
+        tls,
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    )?;
     tls.write_all(body)?;
     tls.flush()
 }
@@ -318,6 +429,24 @@ fn compile_and_run(
     ca: &Path,
     environment: &[(&str, &str)],
 ) -> std::process::Output {
+    compile_and_run_with_profile(
+        source,
+        directory,
+        adapter,
+        ca,
+        environment,
+        CodegenProfile::Debug,
+    )
+}
+
+fn compile_and_run_with_profile(
+    source: &str,
+    directory: &Path,
+    adapter: &Path,
+    ca: &Path,
+    environment: &[(&str, &str)],
+    profile: CodegenProfile,
+) -> std::process::Output {
     let analysis = analyze([ModuleSource::new("src/main.sctt", source)]);
     let checked = check(&analysis);
     assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
@@ -329,7 +458,8 @@ fn compile_and_run(
         .find(|function| function.name == "main")
         .expect("main function");
     let export = NativeExport::process_main(main.id);
-    let object = emit_program_object(&program, Some(&export)).expect("native HTTP object");
+    let object = emit_program_object_with_profile(&program, Some(&export), profile)
+        .expect("native HTTP object");
     let object_path = directory.join("http.o");
     fs::write(&object_path, object).expect("write HTTP object");
     let runtime = common::build_runtime_archive(directory);
@@ -689,6 +819,66 @@ async fn main() -> Unit effects [Console, Network, Task] {{
     let request = server.request_text();
     assert!(request.contains("GET /ok HTTP/1.1"), "{request:?}");
     fs::remove_dir_all(directory).expect("remove HTTP session directory");
+}
+
+#[test]
+fn native_typed_json_post_round_trips_under_gc_stress() {
+    let adapter = if env::var_os("SCATTO_NET_ADAPTER_TEST_SUPPORT").is_some() {
+        adapter_archive().expect("test-support requires a native HTTP adapter archive")
+    } else if let Some(adapter) = adapter_or_skip() {
+        adapter
+    } else {
+        return;
+    };
+    assert!(adapter.is_file(), "missing archive {}", adapter.display());
+    let source_template = include_str!("fixtures/http-json-post.sctt");
+
+    for (label, profile) in [
+        ("typed-json-post-debug", CodegenProfile::Debug),
+        ("typed-json-post-release", CodegenProfile::Release),
+    ] {
+        let directory = test_directory(label);
+        let mut server = TlsServer::start(&directory, ServerMode::TypedJsonPost);
+        let origin = server
+            .url
+            .strip_suffix("/ok")
+            .expect("test server URL ends with /ok");
+        let source = source_template.replace("__BASE_URL__", origin);
+        let output = compile_and_run_with_profile(
+            &source,
+            &directory,
+            &adapter,
+            &server.ca_path,
+            &[("SCATTO_GC_STRESS", "1")],
+            profile,
+        );
+
+        assert!(
+            output.status.success(),
+            "{label} failed with status {:?}: stdout={:?} stderr={:?}",
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, b"json-post-ok\njson-post-wrong-type-ok\n");
+        assert!(output.stderr.is_empty(), "{label}: {:?}", output.stderr);
+
+        server.stop();
+        let requests = server.requests();
+        assert_eq!(requests.len(), 2, "{label}: {requests:?}");
+        assert!(
+            typed_json_post_matches(&requests[0], "/json/round-trip"),
+            "{label}: first request was {:?}",
+            String::from_utf8_lossy(&requests[0])
+        );
+        assert!(
+            typed_json_post_matches(&requests[1], "/json/wrong-type"),
+            "{label}: second request was {:?}",
+            String::from_utf8_lossy(&requests[1])
+        );
+
+        fs::remove_dir_all(directory).expect("remove typed JSON POST directory");
+    }
 }
 
 #[test]
