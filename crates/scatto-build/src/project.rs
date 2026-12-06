@@ -36,7 +36,7 @@ use crate::{BuildError, MAX_NATIVE_ADAPTER_ARTIFACT_BYTES, Manifest, RunPolicy};
 /// that actually issues an HTTP operation needs the adapter symbols, so a
 /// program that merely declares the broader `Network` effect still links no
 /// TLS adapter.
-pub(crate) fn program_requires_network(program: &CheckedProgram) -> bool {
+fn program_requires_network(program: &CheckedProgram) -> bool {
     program_uses_builtin_module(program, BuiltinModule::StdHttp)
 }
 
@@ -160,10 +160,10 @@ fn expression_uses_builtin_module(expression: &CheckedExpr, module: BuiltinModul
 ///
 /// A program that reaches `Network` must supply the adapter archive; the base
 /// runtime stays TLS-free and no adapter is linked otherwise.
-pub(crate) fn select_adapter_archive(
+fn select_adapter_archive(
     requires_network: bool,
-    configured: Option<PathBuf>,
-) -> Result<Option<PathBuf>, BuildError> {
+    configured: Option<&Path>,
+) -> Result<Option<&Path>, BuildError> {
     if !requires_network {
         return Ok(None);
     }
@@ -174,8 +174,8 @@ pub(crate) fn select_adapter_archive(
 
 fn select_http_server_archive(
     requires_server: bool,
-    configured: Option<PathBuf>,
-) -> Result<Option<PathBuf>, BuildError> {
+    configured: Option<&Path>,
+) -> Result<Option<&Path>, BuildError> {
     if !requires_server {
         return Ok(None);
     }
@@ -186,8 +186,8 @@ fn select_http_server_archive(
 
 fn select_sqlite_adapter_archive(
     requires_sqlite: bool,
-    configured: Option<PathBuf>,
-) -> Result<Option<PathBuf>, BuildError> {
+    configured: Option<&Path>,
+) -> Result<Option<&Path>, BuildError> {
     if !requires_sqlite {
         return Ok(None);
     }
@@ -254,6 +254,28 @@ impl BuildOptions {
     pub fn with_cache_root(mut self, root: impl Into<PathBuf>) -> Self {
         self.cache_root = Some(root.into());
         self
+    }
+
+    /// Both build and test objects can reference builtins outside the entry's call graph.
+    pub(crate) fn first_party_adapter_archives(
+        &self,
+        program: &CheckedProgram,
+    ) -> Result<AdapterArchives<'_>, BuildError> {
+        Ok(AdapterArchives {
+            network: select_adapter_archive(
+                program_requires_network(program),
+                self.adapter_archive.as_deref(),
+            )?,
+            http_server: select_http_server_archive(
+                program_requires_http_server(program),
+                self.http_server_adapter_archive.as_deref(),
+            )?,
+            sqlite: select_sqlite_adapter_archive(
+                program_requires_sqlite(program),
+                self.sqlite_adapter_archive.as_deref(),
+            )?,
+            native: &[],
+        })
     }
 }
 
@@ -624,9 +646,7 @@ impl Project {
             });
         }
 
-        let requires_network = program_requires_network(&checked_program);
-        let requires_http_server = program_requires_http_server(&checked_program);
-        let requires_sqlite = program_requires_sqlite(&checked_program);
+        let mut adapters = options.first_party_adapter_archives(&checked_program)?;
         let mir_started = Instant::now();
         let mir = lower_owned(checked_program).map_err(BuildError::Lower)?;
         timings.mir = Some(mir_started.elapsed());
@@ -658,24 +678,12 @@ impl Project {
         let _ = fs::remove_file(&object_path);
         write_object(&object_path, &object)?;
         timings.object_write = Some(object_write_started.elapsed());
-        let adapter_archive =
-            select_adapter_archive(requires_network, options.adapter_archive.clone())?;
-        let http_server_archive = select_http_server_archive(
-            requires_http_server,
-            options.http_server_adapter_archive.clone(),
-        )?;
-        let sqlite_archive =
-            select_sqlite_adapter_archive(requires_sqlite, options.sqlite_adapter_archive.clone())?;
+        adapters.native = &staged_native_archives.paths;
         let link_started = Instant::now();
         let link_result = SystemLinker::new(&options.linker).link_objects_with_adapter_set(
             &[&object_path],
             &options.runtime_archive,
-            &AdapterArchives {
-                network: adapter_archive.as_deref(),
-                http_server: http_server_archive.as_deref(),
-                sqlite: sqlite_archive.as_deref(),
-                native: &staged_native_archives.paths,
-            },
+            &adapters,
             &artifact,
         );
         let _ = fs::remove_file(&object_path);
@@ -1369,17 +1377,14 @@ mod tests {
     fn adapter_archive_is_selected_only_when_network_is_required() {
         let archive = PathBuf::from("libscatto_net_adapter.a");
         assert_eq!(select_adapter_archive(false, None).unwrap(), None);
-        assert_eq!(
-            select_adapter_archive(false, Some(archive.clone())).unwrap(),
-            None
-        );
+        assert_eq!(select_adapter_archive(false, Some(&archive)).unwrap(), None);
         assert!(matches!(
             select_adapter_archive(true, None),
             Err(BuildError::MissingNetworkAdapter)
         ));
         assert_eq!(
-            select_adapter_archive(true, Some(archive.clone())).unwrap(),
-            Some(archive)
+            select_adapter_archive(true, Some(&archive)).unwrap(),
+            Some(archive.as_path())
         );
     }
 
@@ -1388,7 +1393,7 @@ mod tests {
         let archive = PathBuf::from("libscatto_http_server_adapter.a");
         assert_eq!(select_http_server_archive(false, None).unwrap(), None);
         assert_eq!(
-            select_http_server_archive(false, Some(archive.clone())).unwrap(),
+            select_http_server_archive(false, Some(&archive)).unwrap(),
             None
         );
         assert!(matches!(
@@ -1396,8 +1401,8 @@ mod tests {
             Err(BuildError::MissingHttpServerAdapter)
         ));
         assert_eq!(
-            select_http_server_archive(true, Some(archive.clone())).unwrap(),
-            Some(archive)
+            select_http_server_archive(true, Some(&archive)).unwrap(),
+            Some(archive.as_path())
         );
     }
 
