@@ -1,5 +1,68 @@
 # Implementation status
 
+## X3.13 typed JSON value construction (D202 / ADR 0166)
+
+`8933d63` adds pure scalar and empty-container constructors plus immutable
+`std.json.array_append` and `std.json.object_set`. The runtime builds an
+independent flat document, checks projected bounds and keeps the original
+number tokens. Set compares exact decoded key bytes, keeps the position of a
+replaced member and appends a new key at the end. Modified subviews become
+new roots while the original views remain usable. Non-finite Float values
+return `Range`; wrong-target errors use the original RFC 6901 path. ABI
+0.50.0 adds one base-runtime entry. `da5564a` simplifies the dispatch returns
+for the workspace Clippy gate.
+
+The native CLI fixture runs in Scatto Debug and Release with GC stress. It
+checks scalar and nested values, escaping and decoded key replacement,
+unchanged original documents, rebased paths and wrong-type diagnostics. HIR,
+checker and MIR tests verify pure signatures, exact diagnostic spans and native
+argument types. Runtime tests cover aliases, depth/size bounds and non-finite
+Float values. The checks use Rust 1.97.1 and SSD-backed source, Cargo caches
+and target outputs. The pre-rebase snapshot `96dfc5c` passed 1,399 workspace
+tests on macOS with 45 ignored. Final tests ran on `da5564a` after the HTTP
+client integration moved the JSON addition to ABI 0.50.0. The local OrbStack Linux x86_64 emulation used
+`scatto/m43c-linux:rust-1.97.1` with `--network none`. Linux runtime JSON tests
+passed 19 with one manual benchmark ignored. All four native JSON CLI tests
+and 24 HTTP/crawler integration tests also passed. ABI, checker, MIR and
+inventory gates passed.
+
+The locked dependency cache was populated on the Mac before the offline runs.
+
+```sh
+./scripts/cargo fetch --locked --target aarch64-apple-darwin --target x86_64-unknown-linux-gnu
+cargo test --locked --offline -p scatto-abi
+cargo test --locked --offline -p scatto-types --test json_build
+cargo test --locked --offline -p scatto-mir --test mir json
+cargo test --locked --offline -p scatto-runtime --lib json
+cargo test --locked --offline -p scatto-runtime --test p_ticket_docs
+cargo test --locked --offline -p scatto-cli --test json_builder --test json_has_field --test json_object_len
+cargo build --locked --offline -p scatto-net-adapter --features test-support
+cargo test --locked --offline -p scatto-conformance --test native_http --test native_crawler
+cargo clippy --locked --offline -p scatto-cli -p scatto-cranelift -p scatto-runtime --all-targets -- -D warnings
+```
+
+macOS arm64 used `scripts/cargo` with the repository toolchain. The focused
+runtime JSON gate passed 19 tests. The native CLI builder passed both
+profiles, and all 24 HTTP and crawler integration tests passed with the
+rebuilt HTTP adapter ABI 6. Workspace Clippy passed on the rebased commit.
+The earlier full workspace suite used the SSD-backed first-party archives
+for the HTTP client, HTTP server and SQLite.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-runtime --lib json::build -- --nocapture
+./scripts/cargo test --locked --offline -p scatto-cli --test json_builder -- --nocapture
+./scripts/cargo build --locked --offline -p scatto-net-adapter --features test-support
+./scripts/cargo test --locked --offline -p scatto-conformance --test native_http --test native_crawler
+./scripts/cargo test --workspace --all-targets --locked --offline --no-fail-fast
+./scripts/cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+python3 scripts/test_prepare_release_assets.py
+```
+
+Generic typed decoding remains open under X3.13. No hosted CI or release
+workflow was started.
+
 ## Datastampa login peak and packed suffix rules (D201 / ADR 0165)
 
 `5a2a19c` packs the same vendored public suffix list and IDNA aliases at
