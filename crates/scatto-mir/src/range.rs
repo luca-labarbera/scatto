@@ -1177,14 +1177,13 @@ fn instruction_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::TestAssertEqInt { result, .. }
         | Inst::TestAssertBool { result, .. }
         | Inst::TaskCreate { result, .. }
-        | Inst::HttpGet { result, .. }
+        | Inst::HttpRequest { result, .. }
+        | Inst::HttpValue { result, .. }
         | Inst::HttpBody { result, .. }
         | Inst::HttpClose { result, .. }
         | Inst::HttpResponseHeaderValues { result, .. }
         | Inst::HttpResponseStatus { result, .. }
         | Inst::HttpSessionCreate { result, .. }
-        | Inst::HttpSessionGet { result, .. }
-        | Inst::HttpSessionStream { result, .. }
         | Inst::HttpStreamNext { result, .. }
         | Inst::HttpStreamStatus { result, .. }
         | Inst::HttpStreamHeaderValues { result, .. }

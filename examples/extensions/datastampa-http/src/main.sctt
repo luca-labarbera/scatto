@@ -1,0 +1,368 @@
+import std.array
+import std.env
+import std.html
+import std.http
+import std.io
+import std.regex
+import std.text
+
+fn credential(name: String) -> Result < String, HttpError > effects [Env] {
+    return match env.get(name) {
+        Ok(Some(value)) => Ok(value),
+        _ => Err(HttpError.Denied),
+    }
+}
+
+fn parse_page(page: String) -> Result < HtmlDocument, HttpError > {
+    return match html.parse(page) {
+        Ok(doc) => Ok(doc),
+        Err(_) => Err(HttpError.Protocol),
+    }
+}
+
+fn select(doc: HtmlDocument, selector: String) -> Result < Array < HtmlNode >, HttpError > {
+    return match html.select(doc, selector) {
+        Ok(nodes) => Ok(nodes),
+        Err(_) => Err(HttpError.Protocol),
+    }
+}
+
+fn attribute(node: HtmlNode, name: String) -> String {
+    return match html.attribute(node, name) {
+        Some(value) => value,
+        None => "",
+    }
+}
+
+fn compile_pattern(source: String) -> Result < RegexPattern, HttpError > {
+    return match regex.compile(source) {
+        Ok(pattern) => Ok(pattern),
+        Err(_) => Err(HttpError.Protocol),
+    }
+}
+
+fn find(pattern: RegexPattern, input: String) -> Result < String, HttpError > {
+    return match regex.find(pattern, input) {
+        Ok(Some(value)) => Ok(value),
+        Ok(None) => Ok(""),
+        Err(_) => Err(HttpError.Protocol),
+    }
+}
+
+fn first_attribute(doc: HtmlDocument, selector: String, name: String) -> Result < String, HttpError > {
+    let nodes = select(doc, selector)?
+    return match array.get(nodes, 0) {
+        Some(node) => Ok(attribute(node, name)),
+        None => Ok(""),
+    }
+}
+
+fn unquote(value: String) -> Result < String, HttpError > {
+    let quotes = compile_pattern("^'|'$")?
+    return match regex.replace_all(quotes, value, "") {
+        Ok(url) => Ok(url),
+        Err(_) => Err(HttpError.Protocol),
+    }
+}
+
+fn decode(bytes: Bytes) -> Result < String, HttpError > {
+    return match text.decode(bytes, "utf-8") {
+        Ok(value) => Ok(value),
+        Err(_) => match text.decode(bytes, "windows-1252") {
+            Ok(value) => Ok(value),
+            Err(_) => Err(HttpError.InvalidUtf8),
+        },
+    }
+}
+
+fn form_action(doc: HtmlDocument, page_url: String) -> Result < String, HttpError > {
+    let forms = select(doc, "form")?
+    return match array.get(forms, 0) {
+        Some(form) => http.resolve_url(page_url, attribute(form, "action")),
+        None => Err(HttpError.Protocol),
+    }
+}
+
+fn hidden_fields(doc: HtmlDocument) -> Result < Array < (String, String) >, HttpError > {
+    let nodes = select(doc, "form input[type=hidden]")?
+    let mut fields: Array < (String, String) > = array.empty()
+    for node in nodes {
+        let name = attribute(node, "name")
+        if name != "" {
+            fields = array.push(fields, (name, attribute(node, "value")))
+        }
+    }
+    return Ok(fields)
+}
+
+fn search_form(panel: String, token: String) -> Array < (String, String) > {
+    let mut fields: Array < (String, String) > = array.empty()
+    fields = array.push(fields, ("gettitoli", "1"))
+    fields = array.push(fields, ("rowfrom", "1"))
+    fields = array.push(fields, ("rowto", "1"))
+    fields = array.push(fields, ("idpanel", panel))
+    fields = array.push(fields, ("idfiltri", ""))
+    fields = array.push(fields, ("codfonti", ""))
+    fields = array.push(fields, ("categorie", ""))
+    fields = array.push(fields, ("keywords", ""))
+    fields = array.push(fields, ("data1", ""))
+    fields = array.push(fields, ("data2", ""))
+    fields = array.push(fields, ("idmax", "0"))
+    fields = array.push(fields, ("idmin", "0"))
+    fields = array.push(fields, ("islanci", "false"))
+    fields = array.push(fields, ("user", token))
+    return array.push(fields, ("isMobile", "false"))
+}
+
+async fn probe() -> Result < Int, HttpError > effects [Console, Env, Network, Task] {
+    let portal = "https://accessibilecamera.datastampa.it/"
+    let identity = "https://servizi.camera.it/"
+    let agencies = "https://agenziecamera.datastampa.it/OasWeb/"
+    let user = credential("LOGIN_USERNAME")?
+    let password = credential("LOGIN_PASSWORD")?
+    if user == "" || password == "" {
+        return Err(HttpError.Denied)
+    }
+
+    let sso_url = compile_pattern("^https://servizi[.]camera[.]it/nidp/saml2/sso([?]|$)")?
+    let relay_url = compile_pattern("^https://authcamera[.]datastampa[.]it/Saml2/Acs([?]|$)")?
+    let portal_url = compile_pattern("^https://accessibilecamera[.]datastampa[.]it/")?
+    let agency_url = compile_pattern("(?i)^https://agenziecamera[.]datastampa[.]it/oasweb/")?
+    let auth_url = compile_pattern("^https://authcamera[.]datastampa[.]it/")?
+    let target_url = compile_pattern("^https://(accessibilecamera[.]datastampa[.]it|authcamera[.]datastampa[.]it|servizi[.]camera[.]it|agenziecamera[.]datastampa[.]it)/")?
+    let blank_submit = compile_pattern("(?i)document[.]forms\\[0\\][.]submit\\(\\)")?
+    let js_redirect = compile_pattern("(?i)window[.]location[.]href\\s*=\\s*'[^']+'")?
+    let quoted = compile_pattern("'[^']+'")?
+    let portal_account = compile_pattern("(?i)^https://accessibilecamera[.]datastampa[.]it/account/")?
+    let panel_marker = compile_pattern("WinContainers\\[[0-9]+\\]\\s*=\\s*wcon")?
+    let digits = compile_pattern("[0-9]+")?
+
+    let session_options = (http.session_options(10, 3, 15000, true))?
+    using session = (http.session(session_options))?
+    let plain = http.options(20000, 0, 4194304)
+    let browser = http.with_header(plain, http.header("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36"))
+    let form = http.with_header(browser, http.header("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8"))
+    let empty = text.to_utf8("")
+    let mut url = portal
+    let mut method = HttpMethod.Get
+    let mut body = empty
+    let mut request_options = browser
+    let mut login_sent = false
+    let mut reached_portal = false
+    let mut steps = 0
+
+    while steps < 24 {
+        steps = steps + 1
+        let response = (await http.session_request(session, method, url, body, request_options))?
+        let status = http.response_status(response)
+        let page_url = http.response_url(response)
+        let locations = http.response_header_values(response, "Location")
+        let bytes = (await http.body_bytes(response, 4194304))?
+        if status == 301 || status == 302 || status == 303 || status == 307 || status == 308 {
+            if array.len(locations) != 1 {
+                return Err(HttpError.Protocol)
+            }
+            let location = match array.get(locations, 0) {Some(value) => value, None => ""}
+            let next = (http.resolve_url(page_url, location))?
+            if find(target_url, next)? == "" {
+                return Err(HttpError.Denied)
+            }
+            if status == 301 || status == 302 || status == 303 {
+                method = HttpMethod.Get
+                body = empty
+                let referer = find(target_url, page_url)?
+                request_options = http.with_header(browser, http.header("Referer", referer))
+            } else if method != HttpMethod.Get {
+                return Err(HttpError.Denied)
+            }
+            url = next
+            continue
+        }
+        if status != 200 {
+            io.print("Datastampa ha restituito uno status inatteso")
+            io.print_int(status)
+            return Err(HttpError.Protocol)
+        }
+
+        let page = decode(bytes)?
+        let document = parse_page(page)?
+        if (find(sso_url, page_url)? != "") && (array.len(select(document, "input[name=Ecom_Password]")?) != 0) {
+            if login_sent {
+                io.print("Datastampa ha riproposto il form delle credenziali")
+                return Err(HttpError.Denied)
+            }
+            let action = form_action(document, page_url)?
+            if find(sso_url, action)? == "" {
+                return Err(HttpError.Denied)
+            }
+            let mut fields = hidden_fields(document)?
+            fields = array.push(fields, ("Ecom_User_ID", user))
+            fields = array.push(fields, ("Ecom_Password", password))
+            let button = first_attribute(document, "input[name=loginButton]", "value")?
+            fields = array.push(fields, ("loginButton", button))
+            url = action
+            method = HttpMethod.Post
+            body = (http.form_encode(fields))?
+            request_options = http.with_header(http.with_header(form, http.header("Origin", "https://servizi.camera.it")), http.header("Referer", page_url))
+            login_sent = true
+            continue
+        }
+
+        let saml = select(document, "form input[name=SAMLResponse]")?
+        let request = select(document, "form input[name=SAMLRequest]")?
+        if array.len(saml) != 0 || array.len(request) != 0 {
+            let action = form_action(document, page_url)?
+            let mut origin = ""
+            let mut referer = ""
+            if (find(sso_url, page_url)? != "") && (find(relay_url, action)? != "") {
+                origin = "https://servizi.camera.it"
+                referer = identity
+            } else if (find(auth_url, page_url)? != "") && (find(sso_url, action)? != "") {
+                origin = "https://authcamera.datastampa.it"
+                referer = "https://authcamera.datastampa.it/"
+            } else {
+                return Err(HttpError.Denied)
+            }
+            url = action
+            method = HttpMethod.Post
+            body = (http.form_encode(hidden_fields(document)?))?
+            request_options = http.with_header(http.with_header(form, http.header("Origin", origin)), http.header("Referer", referer))
+            continue
+        }
+
+        if (find(sso_url, page_url)? != "") && (find(blank_submit, page)? != "") {
+            let action = form_action(document, page_url)?
+            if find(sso_url, action)? == "" {
+                return Err(HttpError.Denied)
+            }
+            url = action
+            method = HttpMethod.Post
+            body = empty
+            request_options = http.with_header(http.with_header(form, http.header("Origin", "https://servizi.camera.it")), http.header("Referer", page_url))
+            continue
+        }
+
+        if (find(portal_url, page_url)? != "") && (find(portal_account, page_url)? == "") && !reached_portal {
+            reached_portal = true
+            url = "https://accessibilecamera.datastampa.it/home/redirect?to=agenzie"
+            method = HttpMethod.Get
+            body = empty
+            request_options = http.with_header(browser, http.header("Referer", portal))
+            continue
+        }
+
+        if find(agency_url, page_url)? != "" {
+            let tokens = select(document, "input[name=user]")?
+            let token = match array.get(tokens, 0) {Some(node) => attribute(node, "value"), None => ""}
+            let panel = find(digits, find(panel_marker, page)?)?
+            if token == "" || panel == "" {
+                io.print("Contesto agenzie incompleto")
+                return Err(HttpError.Protocol)
+            }
+            let ajax = http.with_header(form, http.header("X-Requested-With", "XMLHttpRequest"))
+            let origin = http.with_header(ajax, http.header("Origin", "https://agenziecamera.datastampa.it"))
+            let options = http.with_header(origin, http.header("Referer", agencies))
+            let command = (http.resolve_url(agencies, "cmd.ashx"))?
+            let query = (http.form_encode(search_form(panel, token)))?
+            let listing = (await http.session_post(session, command, query, options))?
+            let listing_status = http.response_status(listing)
+            let listing_bytes = (await http.body_bytes(listing, 4194304))?
+            if listing_status != 200 {
+                io.print("La ricerca agenzie ha restituito uno status inatteso")
+                io.print_int(listing_status)
+                return Err(HttpError.Protocol)
+            }
+            let listing_doc = parse_page(decode(listing_bytes)?)?
+            let rows = select(listing_doc, "div.rowh[data-idnotizia]")?
+            let first_result: Result < HtmlNode, HttpError > = match array.get(rows, 0) {
+                Some(row) => Ok(row),
+                None => Err(HttpError.Protocol),
+            }
+            let first = first_result?
+            let id = attribute(first, "data-idnotizia")
+            if id == "" || find(digits, id)? != id {
+                return Err(HttpError.Protocol)
+            }
+            let mut published_at = attribute(first, "data-datanot")
+            if published_at == "" {
+                published_at = first_attribute(listing_doc, "div.rowh [data-datanot]", "data-datanot")?
+            }
+            if published_at == "" {
+                published_at = first_attribute(listing_doc, "[data-datanot]", "data-datanot")?
+            }
+            if published_at == "" {
+                io.print("Data di pubblicazione assente nella riga Datastampa")
+                return Err(HttpError.Protocol)
+            }
+            let mut fields: Array < (String, String) > = array.empty()
+            fields = array.push(fields, ("getnotizia", id))
+            fields = array.push(fields, ("keywords", ""))
+            fields = array.push(fields, ("data", published_at))
+            fields = array.push(fields, ("user", token))
+            let detail = (await http.session_post(session, command, (http.form_encode(fields))?, options))?
+            let detail_status = http.response_status(detail)
+            let detail_bytes = (await http.body_bytes(detail, 4194304))?
+            let detail_page = decode(detail_bytes)?
+            let details = select(parse_page(detail_page)?, "b")?
+            if detail_status != 200 || array.len(details) == 0 {
+                io.print("Risposta getnotizia incompleta")
+                io.print_int(detail_status)
+                return Err(HttpError.Protocol)
+            }
+            return Ok(array.len(rows))
+        }
+
+        let redirect = find(quoted, find(js_redirect, page)?)?
+        if redirect != "" {
+            let next = (http.resolve_url(page_url, unquote(redirect)?))?
+            if find(target_url, next)? == "" {
+                return Err(HttpError.Denied)
+            }
+            url = next
+            method = HttpMethod.Get
+            body = empty
+            request_options = http.with_header(browser, http.header("Referer", find(target_url, page_url)?))
+            continue
+        }
+
+        io.print("Passaggio di login non riconosciuto")
+        io.print_int(steps)
+        io.print(find(target_url, page_url)?)
+        return Err(HttpError.Protocol)
+    }
+    return Err(HttpError.Timeout)
+}
+
+fn error_code(error: HttpError) -> Int {
+    return match error {
+        HttpError.InvalidUrl => 1,
+        HttpError.Denied => 2,
+        HttpError.DNS => 3,
+        HttpError.Connect => 4,
+        HttpError.TLS => 5,
+        HttpError.Timeout => 6,
+        HttpError.Protocol => 7,
+        HttpError.BodyLimit => 8,
+        HttpError.InvalidUtf8 => 9,
+        HttpError.Cancelled => 10,
+    }
+}
+
+fn print_rows(rows: Int) -> Unit effects [Console] {
+    io.print("Righe lette da Datastampa")
+    io.print_int(rows)
+    io.print("Dettaglio della prima notizia verificato")
+}
+
+fn print_error(error: HttpError) -> Unit effects [Console] {
+    io.print("Verifica Datastampa fallita")
+    io.print_int(error_code(error))
+}
+
+async fn main() -> Unit effects [Console, Env, Network, Task] {
+    let result = await probe()
+    let _printed = match result {
+        Ok(rows) => print_rows(rows),
+        Err(error) => print_error(error),
+    }
+}

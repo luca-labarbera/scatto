@@ -973,6 +973,11 @@ impl<'a, 'd> Resolver<'a, 'd> {
             {
                 return Some(Constructor::HttpError(variant));
             }
+            if first == "HttpMethod"
+                && let Some(variant) = ServerMethodVariant::from_name(&parts.segments[1].text)
+            {
+                return Some(Constructor::HttpMethod(variant));
+            }
             if first == "ServerMethod"
                 && let Some(variant) = ServerMethodVariant::from_name(&parts.segments[1].text)
             {

@@ -1,5 +1,156 @@
 # Implementation status
 
+## Datastampa login peak and packed suffix rules (D201 / ADR 0165)
+
+`5a2a19c` packs the same vendored public suffix list and IDNA aliases at
+build time. Runtime lookup follows the same exact, wildcard and exception
+rules without building an owned index. Cookie insertion and snapshot
+restore retain the scope checks. No request, response or cookie limit is
+changed.
+
+The two phase traces at the first response that initializes the old suffix
+list show 15,270 versus 2,175 live allocations, and 3,515 versus 1,433 KiB
+allocated. Resident malloc pages at that point fell from 6,064 to 3,344
+KiB. The RSS sampled at the end of the traced login fell from 22,544 to
+19,888 KiB. The final login context still includes an HTML parsing phase
+that increased RSS by approximately 1.1 MiB.
+
+Two Release runs on a Mac M4 Pro with macOS 27.3 used the same Scatto source,
+Rust executable, 240-second window and 15-second cadence. All 16 paired
+polls in each run returned the same articles for the two clients. The
+lifetime peak fell from 22.14 to 19.27 MiB, a reduction of 2.875 MiB. Rust
+peaked at 17.84 MiB in the later run. Median Scatto RSS was 16.12 and
+19.05 MiB in the separate live runs. The feed and resident page behavior
+varied between runs. The reproducible SSD benchmark
+`benchmark-rss-20261206` retains raw samples, executable hashes and phase
+traces. The benchmark run directories are `20261206-181617` and
+`20261206-183855`.
+
+The integration retains the buffered status accessor from D196 and uses
+runtime ABI 0.49.0 with client adapter ABI 6. The native HTTP and crawler
+suites passed 24 cases on macOS arm64, including cookie snapshot restore
+and streamed POST under GC stress. The transport and adapter tests passed
+69 cases on both macOS arm64 and local Linux x86_64 emulation in OrbStack.
+The pinned-list differential test ran on both hosts.
+
+The final integration, including the current main-line installer, passed
+1,383 workspace tests on macOS with 45 ignored and no failures. Workspace
+Clippy passed with warnings denied. The 10 installer checks and four
+release asset staging checks passed.
+
+```sh
+./scripts/cargo test --locked --offline --workspace --all-targets --no-fail-fast
+./scripts/cargo clippy --locked --offline --workspace --all-targets -- -D warnings
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+python3 scripts/test_install.py
+python3 scripts/test_prepare_release_assets.py
+```
+
+## Shared public suffix list (D200 / ADR 0164)
+
+`d4170ee` keeps one immutable copy of the vendored suffix list. The session
+cookie store stages a copy of the active cookies and publishes the update
+after its count and size checks. The upstream scope comparison covers
+ICANN and private suffixes, wildcards, exceptions, exact host-only scoping,
+and mismatched domains. HTTP ABI and snapshot format are unchanged.
+
+A separate macOS `vmmap -summary` profile saw live allocations fall from
+29,112 to 16,069 in Scatto, and allocated bytes from 6,093 to 4,054 KiB.
+The isolated pinned `publicsuffix` clone added 13,095 allocations and
+about 2 MiB of live memory. Dropping a copy left its pages resident in that
+probe. The after profile also recorded nonresident allocator pages.
+
+On 2026-12-06, the same Release Datastampa readers ran for 240 seconds on a
+Mac M4 Pro with macOS 27.3. They read one listing and one article detail every
+15 seconds. There were 240 RSS samples and 16 successful, matching article
+pairs per run. Between the `a59df8a` and `d4170ee` runs, median Scatto RSS
+fell from 28.30 to 16.12 MiB. Its lifetime peak fell from 28.61 to 22.14 MiB.
+The unchanged Rust binary measured 17.88 and 17.08 MiB median RSS.
+Raw samples, binary hashes and profiling output are in the SSD benchmark
+directory `benchmark-rss-20261206`, with full runs `20261206-180019` and
+`20261206-181617`.
+
+Mac arm64 tests passed 1,368 checks with 45 ignored and no failures,
+including all 19 native client tests. The transport and adapter tests passed
+68/68 on the Mac and on local Linux x86_64 emulation in OrbStack.
+The workspace used Rust 1.97.1 and the Mac SSD target. The workspace run
+used the test-support network archive and debug server archive.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-net -p scatto-net-adapter \
+  --features scatto-net-adapter/test-support --all-targets
+SCATTO_NET_ADAPTER_TEST_SUPPORT=1 \
+  SCATTO_NET_ADAPTER_ARCHIVE="$CARGO_TARGET_DIR/debug/libscatto_net_adapter.a" \
+  SCATTO_HTTP_SERVER_ADAPTER_ARCHIVE="$CARGO_TARGET_DIR/debug/libscatto_http_server_adapter.a" \
+  ./scripts/cargo test --workspace --locked --offline --no-fail-fast
+./scripts/cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+```
+
+Workspace Clippy, formatting and Markdown checks passed.
+
+## M4.3d application HTTP client (D199 / ADR 0163)
+
+`std.http` now sends GET, HEAD, POST, PUT, PATCH, DELETE and OPTIONS through
+one lazy native request path. It supports binary uploads, session cookies
+and snapshots, response status and final URLs, form and query encoding,
+gzip decoding and pull streaming. The integrated runtime ABI is `0.49.0` and client-adapter
+ABI is `6`. See [ADR 0163](adr/0163-http-client-requests.md) for limits and
+redirect rules.
+
+On 2026-12-06, a probe using the existing Rust Datastampa client observed a
+4,267-byte Cookie header at the post-login callback and read one agency row
+and its article. The old 4 KiB Cookie cap blocked the same callback in
+Scatto. The current 8 KiB Cookie cap fits it within the existing 16 KiB
+request header budget. The [Scatto HTTPS example](examples/extensions/datastampa-http/README.md)
+completed the Camera SAML login and read one agency row and its first
+article using the live service. The probe printed only the outcome and row
+count. It kept the Scatto session in memory.
+
+On local OrbStack Linux x86_64 emulation, using Rust 1.97.1 and build
+outputs on the Mac SSD, these checks passed:
+
+```sh
+cargo build --locked --offline -p scatto-net-adapter --features test-support
+cargo test --locked --offline -p scatto-net -p scatto-net-adapter \
+  --features scatto-net-adapter/test-support --all-targets
+CARGO_TARGET_TMPDIR=/target/tmp SCATTO_NET_ADAPTER_TEST_SUPPORT=1 \
+  SCATTO_NET_ADAPTER_ARCHIVE=/target/debug/libscatto_net_adapter.a \
+  cargo test --locked --offline -p scatto-conformance --test native_http
+```
+
+The transport and adapter tests passed 68/68. The native HTTP tests passed
+19/19, including the synthetic agency flow with a restored cookie jar,
+streamed POST and GC stress. The first conformance invocation could not
+create fixtures under the read-only source mount. The rerun used the
+writable SSD target directory for its fixtures.
+
+On macOS arm64, a project using the URL and form helpers ran with only the
+compiler and base runtime archive present. It checked query encoding,
+relative URL resolution, and rejection of plaintext and embedded
+credentials. The workspace passed 1,368 tests across 102 targets, with
+45 ignored and no failures. The 19 native client tests, four native server
+tests and both ABI inventory checks passed. The toolchain was Rust 1.97.1
+with build outputs on the Mac SSD.
+
+```sh
+./scripts/cargo build --locked --offline -p scatto-net-adapter --features test-support
+./scripts/cargo build --locked --offline -p scatto-runtime -p scatto-http-server-adapter -p scatto-cli
+SCATTO_NET_ADAPTER_TEST_SUPPORT=1 \
+  SCATTO_NET_ADAPTER_ARCHIVE="$CARGO_TARGET_DIR/debug/libscatto_net_adapter.a" \
+  SCATTO_HTTP_SERVER_ADAPTER_ARCHIVE="$CARGO_TARGET_DIR/debug/libscatto_http_server_adapter.a" \
+  ./scripts/cargo test --locked --offline --workspace --all-targets --no-fail-fast
+./scripts/cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+python3 scripts/test_prepare_release_assets.py
+```
+
+Clippy, formatting and Markdown checks passed. Release asset staging
+passed four tests.
+
 ## X3.19 durable pagination and keyed local writes (D197/D198)
 
 `eaf38c9` adds the opt-in [`scatto_crawler_store` package](packages/scatto-crawler-store/README.md).

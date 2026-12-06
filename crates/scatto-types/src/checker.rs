@@ -2678,6 +2678,19 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 }
                 self.finish_constructor(constructor, Vec::new(), Ty::Known(Type::DbError))
             }
+            Constructor::HttpMethod(_) => {
+                if !arguments.is_empty() {
+                    self.constructor_arity(0, arguments.len(), span);
+                }
+                if !type_arguments.is_empty() {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E2006,
+                        "HttpMethod does not accept type arguments",
+                        Some(span.clone()),
+                    ));
+                }
+                self.finish_constructor(constructor, Vec::new(), Ty::Known(Type::HttpMethod))
+            }
             Constructor::ServerMethod(_) => {
                 if !arguments.is_empty() {
                     self.constructor_arity(0, arguments.len(), span);
@@ -4389,6 +4402,17 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     None
                 }
             }
+            Constructor::HttpMethod(_) => {
+                if matches!(
+                    self.types.kind(expected_type),
+                    TypeKind::Opaque(OpaqueKind::HttpMethod)
+                ) {
+                    Some(Vec::new())
+                } else {
+                    self.invalid_pattern(expected, span);
+                    None
+                }
+            }
             Constructor::ServerMethod(_) => {
                 if matches!(
                     self.types.kind(expected_type),
@@ -4992,41 +5016,17 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 rest,
                 budget,
             ),
-            TypeKind::Opaque(OpaqueKind::ServerMethod) => self.constructor_rows_exhaustive(
-                rows,
-                &[
-                    (
-                        Constructor::ServerMethod(scatto_hir::ServerMethodVariant::Get),
-                        Vec::new(),
-                    ),
-                    (
-                        Constructor::ServerMethod(scatto_hir::ServerMethodVariant::Post),
-                        Vec::new(),
-                    ),
-                    (
-                        Constructor::ServerMethod(scatto_hir::ServerMethodVariant::Put),
-                        Vec::new(),
-                    ),
-                    (
-                        Constructor::ServerMethod(scatto_hir::ServerMethodVariant::Patch),
-                        Vec::new(),
-                    ),
-                    (
-                        Constructor::ServerMethod(scatto_hir::ServerMethodVariant::Delete),
-                        Vec::new(),
-                    ),
-                    (
-                        Constructor::ServerMethod(scatto_hir::ServerMethodVariant::Head),
-                        Vec::new(),
-                    ),
-                    (
-                        Constructor::ServerMethod(scatto_hir::ServerMethodVariant::Options),
-                        Vec::new(),
-                    ),
-                ],
-                rest,
-                budget,
-            ),
+            TypeKind::Opaque(OpaqueKind::HttpMethod | OpaqueKind::ServerMethod) => {
+                let constructors = scatto_hir::ServerMethodVariant::ALL.map(|method| {
+                    let constructor = if first_type == Type::HttpMethod {
+                        Constructor::HttpMethod(method)
+                    } else {
+                        Constructor::ServerMethod(method)
+                    };
+                    (constructor, Vec::new())
+                });
+                self.constructor_rows_exhaustive(rows, &constructors, rest, budget)
+            }
             TypeKind::Opaque(OpaqueKind::ServerError) => self.constructor_rows_exhaustive(
                 rows,
                 &[
@@ -6478,6 +6478,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             | TypeKind::HtmlError
             | TypeKind::RegexError
             | TypeKind::PathError
+            | TypeKind::Opaque(OpaqueKind::HttpMethod)
             | TypeKind::TaskError => true,
             TypeKind::Tuple(elements) => elements
                 .iter()

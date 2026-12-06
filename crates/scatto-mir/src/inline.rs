@@ -719,11 +719,13 @@ fn infer_value_types(
                 .filter(|function| function.id == *target)
                 .map(|function| function.signature.return_type),
             Inst::HttpSessionCreate { .. } => Some(Type::HttpSessionResult),
-            Inst::HttpSessionGet { .. } => program.types.task_type(Type::ResponseHttpResult),
+            Inst::HttpRequest { stream, .. } => program.types.task_type(if *stream {
+                Type::ResponseStreamHttpResult
+            } else {
+                Type::ResponseHttpResult
+            }),
+            Inst::HttpValue { builtin, .. } => Some(builtin.return_type()),
             Inst::TimeSleep { payload, .. } => program.types.task_type(*payload),
-            Inst::HttpSessionStream { .. } => {
-                program.types.task_type(Type::ResponseStreamHttpResult)
-            }
             Inst::HttpStreamNext { .. } => program.types.task_type(Type::StreamChunkHttpResult),
             Inst::HttpStreamStatus { .. } => Some(Type::Int),
             Inst::HttpResponseStatus { .. } => Some(Type::Int),
@@ -762,6 +764,7 @@ fn constant_type(value: Constant) -> Type {
         Constant::HttpError(_) => Type::HttpError,
         Constant::DbError(_) => Type::DbError,
         Constant::RefinementError(_) => Type::RefinementError,
+        Constant::HttpMethod(_) => Type::HttpMethod,
         Constant::ServerMethod(_) => Type::ServerMethod,
         Constant::ServerError(_) => Type::ServerError,
     }
@@ -791,12 +794,11 @@ fn inst_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::HttpWithHeader { result, .. }
         | Inst::HttpSessionOptions { result, .. }
         | Inst::HttpWithRedirectOrigin { result, .. }
-        | Inst::HttpGet { result, .. }
+        | Inst::HttpRequest { result, .. }
+        | Inst::HttpValue { result, .. }
         | Inst::HttpBody { result, .. }
         | Inst::HttpClose { result, .. }
         | Inst::HttpSessionCreate { result, .. }
-        | Inst::HttpSessionGet { result, .. }
-        | Inst::HttpSessionStream { result, .. }
         | Inst::HttpStreamNext { result, .. }
         | Inst::HttpStreamStatus { result, .. }
         | Inst::HttpStreamHeaderValues { result, .. }
@@ -924,7 +926,6 @@ fn inst_uses(instruction: &Inst) -> Vec<ValueId> {
         Inst::HttpWithRedirectOrigin {
             options, origin, ..
         } => vec![*options, *origin],
-        Inst::HttpGet { url, options, .. } => vec![*url, *options],
         Inst::HttpBody {
             response,
             max_bytes,
@@ -932,18 +933,21 @@ fn inst_uses(instruction: &Inst) -> Vec<ValueId> {
         } => vec![*response, *max_bytes],
         Inst::HttpClose { response, .. } => vec![*response],
         Inst::HttpSessionCreate { options, .. } => vec![*options],
-        Inst::HttpSessionGet {
+        Inst::HttpRequest {
             session,
+            method_and_body,
             url,
             options,
             ..
+        } => {
+            let mut args = vec![*url, *options];
+            args.extend(session);
+            if let Some((method, body)) = method_and_body {
+                args.extend([*method, *body]);
+            }
+            args
         }
-        | Inst::HttpSessionStream {
-            session,
-            url,
-            options,
-            ..
-        } => vec![*session, *url, *options],
+        Inst::HttpValue { arguments, .. } => arguments.clone(),
         Inst::HttpStreamNext {
             stream,
             max_chunk_bytes,
@@ -1131,10 +1135,6 @@ fn remap_instruction(mut instruction: Inst, remap: &BTreeMap<ValueId, ValueId>) 
             apply(options);
             apply(origin);
         }
-        Inst::HttpGet { url, options, .. } => {
-            apply(url);
-            apply(options);
-        }
         Inst::HttpBody {
             response,
             max_bytes,
@@ -1145,22 +1145,24 @@ fn remap_instruction(mut instruction: Inst, remap: &BTreeMap<ValueId, ValueId>) 
         }
         Inst::HttpClose { response, .. } => apply(response),
         Inst::HttpSessionCreate { options, .. } => apply(options),
-        Inst::HttpSessionGet {
+        Inst::HttpRequest {
             session,
-            url,
-            options,
-            ..
-        }
-        | Inst::HttpSessionStream {
-            session,
+            method_and_body,
             url,
             options,
             ..
         } => {
-            apply(session);
+            if let Some(session) = session {
+                apply(session);
+            }
+            if let Some((method, body)) = method_and_body {
+                apply(method);
+                apply(body);
+            }
             apply(url);
             apply(options);
         }
+        Inst::HttpValue { arguments, .. } => arguments.iter_mut().for_each(apply),
         Inst::HttpStreamNext {
             stream,
             max_chunk_bytes,

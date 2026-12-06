@@ -8,15 +8,20 @@ publish = false
 
 [dependencies]
 scatto-abi.workspace = true
-cookie_store = { version = "=0.22.1", default-features = false, features = ["preserve_order", "public_suffix"] }
+cookie_store = { version = "=0.22.1", default-features = false, features = ["preserve_order", "public_suffix", "serde"] }
 libc.workspace = true
-publicsuffix = { version = "=2.3.0" }
 rustls.workspace = true
 rustls-pemfile.workspace = true
-ureq = { version = "=3.5.2", default-features = false, features = ["rustls"] }
+serde_json.workspace = true
+ureq = { version = "=3.5.2", default-features = false, features = ["rustls", "gzip"] }
 url = "=2.5.9"
 
+[build-dependencies]
+idna = "=1.1.0"
+
 [dev-dependencies]
+idna = "=1.1.0"
+publicsuffix = "=2.3.0"
 rcgen = "=0.14.10"
 
 [features]

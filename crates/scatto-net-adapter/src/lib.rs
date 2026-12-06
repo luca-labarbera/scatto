@@ -6,27 +6,83 @@
 //! part of the base runtime ABI inventory.
 //!
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use scatto_abi as abi;
 
 use scatto_net::{
-    Client, ClientConfig, HttpError, PoolOptions, RedirectPolicy, RequestOptions, Response,
-    StreamBody, StreamClient,
+    Client, ClientConfig, HttpError, HttpMethod, PoolOptions, RedirectPolicy, Request,
+    RequestOptions, Response, StreamBody, StreamClient,
 };
 
 const REACTOR_QUEUE_CAPACITY: usize = 256;
 
-type Complete = unsafe extern "C" fn(u64, u32, u32, *const u8, usize) -> i32;
+type Complete = abi::HttpComplete;
+
+static PENDING_UPLOAD_BYTES: AtomicUsize = AtomicUsize::new(0);
+
+struct Upload(Vec<u8>);
+
+impl Upload {
+    fn new(bytes: &[u8]) -> Result<Self, i32> {
+        PENDING_UPLOAD_BYTES
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |total| {
+                total
+                    .checked_add(bytes.len())
+                    .filter(|&next| next <= abi::HTTP_MAX_PENDING_UPLOAD_BYTES)
+            })
+            .map_err(|_| abi::HTTP_SUBMIT_BODY_LIMIT)?;
+        Ok(Self(bytes.to_vec()))
+    }
+}
+
+impl Drop for Upload {
+    fn drop(&mut self) {
+        PENDING_UPLOAD_BYTES.fetch_sub(self.0.len(), Ordering::AcqRel);
+    }
+}
+
+struct PendingRequest {
+    request_id: u64,
+    method: HttpMethod,
+    url: String,
+    body: Upload,
+    options: RequestOptions,
+    enqueued: Instant,
+    complete: Complete,
+    is_live: abi::HttpRequestLive,
+}
+
+impl PendingRequest {
+    fn transport(&mut self) -> Result<(Request<'_>, RequestOptions), HttpError> {
+        if !(self.is_live)(self.request_id) {
+            return Err(HttpError::Cancelled);
+        }
+        let remaining =
+            Duration::from_millis(self.options.timeout_ms).saturating_sub(self.enqueued.elapsed());
+        if remaining.is_zero() {
+            return Err(HttpError::Timeout);
+        }
+        self.options.timeout_ms = remaining.as_millis().max(1) as u64;
+        Ok((
+            Request {
+                method: self.method,
+                url: &self.url,
+                body: &self.body.0,
+            },
+            std::mem::take(&mut self.options),
+        ))
+    }
+}
 
 struct Job {
-    request_id: u64,
-    url: String,
-    options: RequestOptions,
+    request: PendingRequest,
     client: Client,
     session_scoped: bool,
-    complete: Complete,
 }
 
 enum StreamCommand {
@@ -48,27 +104,11 @@ struct StreamWorker {
 }
 
 struct StreamJob {
-    request_id: u64,
-    url: String,
-    options: RequestOptions,
+    request: PendingRequest,
     client: StreamClient,
     receiver: Receiver<StreamCommand>,
     pending: Arc<AtomicBool>,
     completed: Arc<AtomicBool>,
-    complete: Complete,
-}
-
-struct SubmitRequest {
-    request_id: u64,
-    url: *const u8,
-    url_len: usize,
-    timeout_ms: u64,
-    max_redirects: u32,
-    max_body_bytes: usize,
-    headers: *const u8,
-    headers_len: usize,
-    complete: usize,
-    session_scoped: bool,
 }
 
 const MAX_SESSIONS: usize = scatto_net::MAX_SESSIONS;
@@ -159,102 +199,70 @@ fn reactor_sender() -> Result<SyncSender<Job>, ()> {
 }
 
 fn run(job: Job) {
-    let response = if job.session_scoped {
-        job.client.get_session(&job.url, job.options)
-    } else {
-        job.client.get(&job.url, job.options)
-    };
-    match response {
+    let Job {
+        mut request,
+        client,
+        session_scoped,
+    } = job;
+    let id = request.request_id;
+    let complete = request.complete;
+    let is_live = request.is_live;
+    let result = request
+        .transport()
+        .and_then(|(req, options)| client.request(req, options, session_scoped, &|| is_live(id)));
+    drop(request);
+    match result {
         Ok(response) => {
-            let headers = response_header_records(&response.headers);
-            // SAFETY: the callback borrows the encoded records only until it
-            // returns; the runtime copies them before the body completion.
-            let header_status = unsafe {
-                (job.complete)(
-                    job.request_id,
-                    scatto_abi::HTTP_COMPLETION_HEADERS,
-                    0,
-                    headers.as_ptr(),
-                    headers.len(),
-                )
-            };
-            if header_status == 1 {
+            if !publish_metadata(id, complete, &response.url, &response.headers) {
                 return;
             }
-            // SAFETY: `complete` is the runtime callback supplied through the
-            // adapter ABI. The body remains valid until the callback returns.
+            // SAFETY: the completion callback borrows the response bytes
+            // synchronously and copies them before returning.
             unsafe {
-                (job.complete)(
-                    job.request_id,
-                    scatto_abi::HTTP_COMPLETION_OK,
+                complete(
+                    id,
+                    abi::HTTP_COMPLETION_OK,
                     u32::from(response.status),
                     response.body.as_ptr(),
                     response.body.len(),
                 );
             }
         }
-        Err(error) => {
-            // SAFETY: see the success branch; no body is passed on error.
-            unsafe {
-                (job.complete)(job.request_id, error_tag(error), 0, std::ptr::null(), 0);
-            }
-        }
+        Err(error) => publish_error(id, complete, error),
     }
 }
 
 fn run_stream(job: StreamJob) {
     let StreamJob {
-        request_id,
-        url,
-        options,
+        mut request,
         client,
         receiver,
         pending,
         completed,
-        complete,
     } = job;
-    let response = match client.get(&url, options) {
+    let id = request.request_id;
+    let complete = request.complete;
+    let is_live = request.is_live;
+    let result = request
+        .transport()
+        .and_then(|(req, options)| client.request(req, options, &|| is_live(id)));
+    drop(request);
+    let response = match result {
         Ok(response) => response,
         Err(error) => {
-            // SAFETY: the completion callback and its ABI contract are
-            // supplied by the compiler-generated runtime import.
-            unsafe {
-                (complete)(request_id, error_tag(error), 0, std::ptr::null(), 0);
-            }
+            publish_error(id, complete, error);
             return;
         }
     };
-    let headers = match bounded_response_header_records(&response.headers) {
-        Ok(headers) => headers,
-        Err(error) => {
-            // SAFETY: see the request error branch above.
-            unsafe {
-                (complete)(request_id, error_tag(error), 0, std::ptr::null(), 0);
-            }
-            return;
-        }
-    };
-    // SAFETY: the runtime copies the bounded encoded headers before this
-    // callback returns. The response remains owned by this worker.
-    let header_status = unsafe {
-        (complete)(
-            request_id,
-            scatto_abi::HTTP_COMPLETION_HEADERS,
-            0,
-            headers.as_ptr(),
-            headers.len(),
-        )
-    };
-    if header_status != 0 {
+    if !publish_metadata(id, complete, &response.url, &response.headers) {
         client.shutdown();
         return;
     }
-    // SAFETY: no body pointer is exposed. The callback copies the status into
-    // the runtime's task completion record before returning.
+    // SAFETY: the callback copies the status and the null body has length zero.
     let open_status = unsafe {
-        (complete)(
-            request_id,
-            scatto_abi::HTTP_COMPLETION_STREAM_OPEN,
+        complete(
+            id,
+            abi::HTTP_COMPLETION_STREAM_OPEN,
             u32::from(response.status),
             std::ptr::null(),
             0,
@@ -264,8 +272,40 @@ fn run_stream(job: StreamJob) {
         client.shutdown();
         return;
     }
-
     run_stream_pulls(response.body, receiver, pending, completed, complete);
+}
+
+fn publish_error(id: u64, complete: Complete, error: HttpError) {
+    // SAFETY: the supplied callback accepts a null, zero-length error payload.
+    unsafe { complete(id, error_tag(error), 0, std::ptr::null(), 0) };
+}
+
+fn publish_metadata(id: u64, complete: Complete, url: &str, headers: &[(String, String)]) -> bool {
+    let records = match bounded_response_header_records(headers) {
+        Ok(records) => records,
+        Err(error) => {
+            publish_error(id, complete, error);
+            return false;
+        }
+    };
+    if url.is_empty() || url.len() > abi::HTTP_MAX_URL_BYTES {
+        publish_error(id, complete, HttpError::Protocol);
+        return false;
+    }
+    let mut metadata = Vec::with_capacity(4 + url.len() + records.len());
+    metadata.extend_from_slice(&(url.len() as u32).to_le_bytes());
+    metadata.extend_from_slice(url.as_bytes());
+    metadata.extend_from_slice(&records);
+    // SAFETY: metadata remains readable for the synchronous callback.
+    unsafe {
+        complete(
+            id,
+            abi::HTTP_COMPLETION_METADATA,
+            0,
+            metadata.as_ptr(),
+            metadata.len(),
+        ) == 0
+    }
 }
 
 fn run_stream_pulls(
@@ -535,109 +575,121 @@ fn parse_headers(bytes: &[u8]) -> Result<Vec<(String, String)>, i32> {
 }
 
 #[unsafe(no_mangle)]
-/// Copies the request and returns after enqueueing it on the adapter reactor.
+/// Copies a typed request and queues it for buffered I/O or a response stream.
 ///
 /// # Safety
 ///
-/// For a non-zero `url_len`, `url` must point to that many readable bytes.
-/// `complete` must be a valid runtime completion callback.
-pub unsafe extern "C" fn scatto_net_adapter_submit(
-    request_id: u64,
-    url: *const u8,
-    url_len: usize,
-    timeout_ms: u64,
-    max_redirects: u32,
-    max_body_bytes: usize,
-    headers: *const u8,
-    headers_len: usize,
-    complete: usize,
+/// The pointer must reference a readable, aligned ABI-6 descriptor. Its
+/// nonempty byte ranges must be readable through this call. The callbacks
+/// must follow the runtime ABI and remain callable until completion.
+pub unsafe extern "C" fn scatto_net_adapter_submit_request(
+    submission: *const abi::HttpSubmit,
 ) -> i32 {
-    submit_with_client(
-        client(),
-        SubmitRequest {
-            request_id,
-            url,
-            url_len,
-            timeout_ms,
-            max_redirects,
-            max_body_bytes,
-            headers,
-            headers_len,
-            complete,
-            session_scoped: false,
-        },
-    )
-}
-
-fn submit_with_client(client: Client, request: SubmitRequest) -> i32 {
-    let SubmitRequest {
-        request_id,
-        url,
-        url_len,
-        timeout_ms,
-        max_redirects,
-        max_body_bytes,
-        headers,
-        headers_len,
-        complete,
-        session_scoped,
-    } = request;
-    if request_id == 0
-        || complete == 0
-        || url_len == 0
-        || url_len > scatto_abi::HTTP_MAX_URL_BYTES
-        || url.is_null()
-    {
-        return scatto_abi::HTTP_SUBMIT_INVALID_URL;
-    }
-    // SAFETY: the caller promises `url_len` readable bytes. The URL is copied
-    // before this function returns.
-    let url = unsafe { std::slice::from_raw_parts(url, url_len) };
-    let Ok(url) = std::str::from_utf8(url) else {
-        return scatto_abi::HTTP_SUBMIT_INVALID_URL;
+    // SAFETY: the trusted caller supplies the ABI descriptor for this call.
+    let Some(submission) = (unsafe { submission.as_ref() }) else {
+        return abi::HTTP_SUBMIT_PROTOCOL;
     };
-    if max_body_bytes > scatto_abi::HTTP_MAX_BODY_BYTES {
-        return scatto_abi::HTTP_SUBMIT_BODY_LIMIT;
+    // SAFETY: the asserted pointer and length contract is passed through.
+    let request = match unsafe { copy_request(submission) } {
+        Ok(request) => request,
+        Err(status) => return status,
+    };
+    if submission.stream != 0 {
+        if submission.session == 0 {
+            return abi::HTTP_SUBMIT_PROTOCOL;
+        }
+        return open_stream(submission.session, submission.stream, request);
     }
-    let headers = if headers_len == 0 {
-        Vec::new()
+    let session_scoped = submission.session != 0;
+    let client = if session_scoped {
+        let Some(client) = sessions().get(&submission.session).cloned() else {
+            return abi::HTTP_SUBMIT_PROTOCOL;
+        };
+        client
     } else {
-        if headers.is_null() || headers_len > scatto_abi::HTTP_MAX_HEADER_TOTAL_BYTES {
-            return scatto_abi::HTTP_SUBMIT_PROTOCOL;
-        }
-        // SAFETY: the caller promises `headers_len` readable bytes.
-        let bytes = unsafe { std::slice::from_raw_parts(headers, headers_len) };
-        match parse_headers(bytes) {
-            Ok(headers) => headers,
-            Err(status) => return status,
-        }
-    };
-    #[cfg(feature = "test-support")]
-    let timeout_ms = test_timeout_override().unwrap_or(timeout_ms);
-    // SAFETY: the nonzero callback address was supplied through the adapter
-    // ABI as a C function pointer.
-    let complete: Complete = unsafe { std::mem::transmute(complete) };
-    let job = Job {
-        request_id,
-        url: url.to_owned(),
-        options: RequestOptions {
-            timeout_ms,
-            max_redirects,
-            max_body_bytes,
-            headers,
-        },
-        client,
-        session_scoped,
-        complete,
+        client()
     };
     let Ok(sender) = reactor_sender() else {
-        return scatto_abi::HTTP_SUBMIT_LIMIT;
+        return abi::HTTP_SUBMIT_LIMIT;
+    };
+    let job = Job {
+        request,
+        client,
+        session_scoped,
     };
     match sender.try_send(job) {
-        Ok(()) => scatto_abi::HTTP_SUBMIT_OK,
-        Err(TrySendError::Full(_)) => scatto_abi::HTTP_SUBMIT_LIMIT,
-        Err(TrySendError::Disconnected(_)) => scatto_abi::HTTP_SUBMIT_LIMIT,
+        Ok(()) => abi::HTTP_SUBMIT_OK,
+        Err(TrySendError::Full(_)) | Err(TrySendError::Disconnected(_)) => abi::HTTP_SUBMIT_LIMIT,
     }
+}
+
+/// # Safety
+///
+/// Each nonempty byte range in the ABI descriptor must be readable.
+unsafe fn copy_request(submit: &abi::HttpSubmit) -> Result<PendingRequest, i32> {
+    let enqueued = Instant::now();
+    if submit.request == 0 {
+        return Err(abi::HTTP_SUBMIT_PROTOCOL);
+    }
+    if submit.url.is_null() || !(1..=abi::HTTP_MAX_URL_BYTES).contains(&submit.url_len) {
+        return Err(abi::HTTP_SUBMIT_INVALID_URL);
+    }
+    let method = HttpMethod::from_tag(submit.method).ok_or(abi::HTTP_SUBMIT_PROTOCOL)?;
+    if submit.max_body_bytes > abi::HTTP_MAX_BODY_BYTES
+        || submit.body_len > abi::HTTP_MAX_UPLOAD_BYTES
+    {
+        return Err(abi::HTTP_SUBMIT_BODY_LIMIT);
+    }
+    if submit.body_len != 0 && (submit.body.is_null() || !method.accepts_body()) {
+        return Err(abi::HTTP_SUBMIT_PROTOCOL);
+    }
+    if submit.headers_len > abi::HTTP_MAX_HEADER_TOTAL_BYTES
+        || (submit.headers_len != 0 && submit.headers.is_null())
+    {
+        return Err(abi::HTTP_SUBMIT_PROTOCOL);
+    }
+    if !(1..=scatto_net::MAX_TIMEOUT_MS).contains(&submit.timeout_ms)
+        || submit.max_redirects > scatto_net::MAX_REDIRECTS
+    {
+        return Err(abi::HTTP_SUBMIT_INVALID_URL);
+    }
+
+    // SAFETY: all nonempty ranges have been bounded and the caller keeps them
+    // readable for the duration of this call. Nothing borrows them on return.
+    let (url, body, headers) = unsafe {
+        let url = std::slice::from_raw_parts(submit.url, submit.url_len);
+        let body = if submit.body_len == 0 {
+            &[]
+        } else {
+            std::slice::from_raw_parts(submit.body, submit.body_len)
+        };
+        let headers = if submit.headers_len == 0 {
+            &[]
+        } else {
+            std::slice::from_raw_parts(submit.headers, submit.headers_len)
+        };
+        (url, body, headers)
+    };
+    let url = std::str::from_utf8(url).map_err(|_| abi::HTTP_SUBMIT_INVALID_URL)?;
+    let headers = parse_headers(headers)?;
+    let timeout_ms = submit.timeout_ms;
+    #[cfg(feature = "test-support")]
+    let timeout_ms = test_timeout_override().unwrap_or(timeout_ms);
+    Ok(PendingRequest {
+        request_id: submit.request,
+        method,
+        url: url.to_owned(),
+        body: Upload::new(body)?,
+        options: RequestOptions {
+            timeout_ms,
+            max_redirects: submit.max_redirects,
+            max_body_bytes: submit.max_body_bytes,
+            headers,
+        },
+        enqueued,
+        complete: submit.complete,
+        is_live: submit.is_live,
+    })
 }
 
 fn read_u32(bytes: &[u8], offset: usize) -> Option<u32> {
@@ -794,114 +846,10 @@ pub extern "C" fn scatto_net_adapter_session_close(session_id: u64) -> i32 {
     scatto_abi::HTTP_SUBMIT_OK
 }
 
-#[unsafe(no_mangle)]
-/// Queues a request through a session-owned client and pool.
-///
-/// # Safety
-///
-/// Pointer requirements match `scatto_net_adapter_submit`.
-pub unsafe extern "C" fn scatto_net_adapter_session_submit(
-    session_id: u64,
-    request_id: u64,
-    url: *const u8,
-    url_len: usize,
-    timeout_ms: u64,
-    max_redirects: u32,
-    max_body_bytes: usize,
-    headers: *const u8,
-    headers_len: usize,
-    complete: usize,
-) -> i32 {
-    let Some(client) = sessions().get(&session_id).cloned() else {
-        return scatto_abi::HTTP_SUBMIT_PROTOCOL;
-    };
-    submit_with_client(
-        client,
-        SubmitRequest {
-            request_id,
-            url,
-            url_len,
-            timeout_ms,
-            max_redirects,
-            max_body_bytes,
-            headers,
-            headers_len,
-            complete,
-            session_scoped: true,
-        },
-    )
-}
-
-#[unsafe(no_mangle)]
-/// Opens a task-owned response stream through an explicit HTTP session.
-///
-/// The request and headers are copied before this function returns. Network
-/// I/O and every later pull run on the stream's bounded worker.
-///
-/// # Safety
-///
-/// For non-zero lengths, `url` and `headers` must point to readable buffers
-/// of the specified lengths. `complete` must be a valid runtime callback.
-pub unsafe extern "C" fn scatto_net_adapter_session_stream_open(
-    session_id: u64,
-    stream_id: u64,
-    request_id: u64,
-    url: *const u8,
-    url_len: usize,
-    timeout_ms: u64,
-    max_redirects: u32,
-    max_body_bytes: usize,
-    headers: *const u8,
-    headers_len: usize,
-    complete: usize,
-) -> i32 {
-    // Serialize reservation/open with stream_close and session_close. A
-    // cancellation that races validation cannot miss a worker inserted later.
+fn open_stream(session_id: u64, stream_id: u64, request: PendingRequest) -> i32 {
+    // Serialize reservation/open with stream_close and session_close.
     let _lifecycle = stream_lifecycle();
-    if session_id == 0
-        || stream_id == 0
-        || request_id == 0
-        || complete == 0
-        || url.is_null()
-        || url_len == 0
-        || url_len > scatto_abi::HTTP_MAX_URL_BYTES
-    {
-        return scatto_abi::HTTP_SUBMIT_INVALID_URL;
-    }
-    if max_body_bytes > scatto_abi::HTTP_MAX_BODY_BYTES {
-        return scatto_abi::HTTP_SUBMIT_BODY_LIMIT;
-    }
-    // SAFETY: the caller promises a readable URL buffer; copy it before the
-    // asynchronous worker is spawned.
-    let url_bytes = unsafe { std::slice::from_raw_parts(url, url_len) };
-    let Ok(url) = std::str::from_utf8(url_bytes) else {
-        return scatto_abi::HTTP_SUBMIT_INVALID_URL;
-    };
-    let headers = if headers_len == 0 {
-        Vec::new()
-    } else {
-        if headers.is_null() || headers_len > scatto_abi::HTTP_MAX_HEADER_TOTAL_BYTES {
-            return scatto_abi::HTTP_SUBMIT_PROTOCOL;
-        }
-        // SAFETY: the caller promises readable header records; parse_headers
-        // copies every accepted field into owned Strings before returning.
-        match parse_headers(unsafe { std::slice::from_raw_parts(headers, headers_len) }) {
-            Ok(headers) => headers,
-            Err(status) => return status,
-        }
-    };
-    #[cfg(feature = "test-support")]
-    let timeout_ms = test_timeout_override().unwrap_or(timeout_ms);
-    // SAFETY: the nonzero callback address is supplied by the compiler's
-    // adapter import and is a C ABI function pointer.
-    let complete: Complete = unsafe { std::mem::transmute(complete) };
-
-    let options = RequestOptions {
-        timeout_ms,
-        max_redirects,
-        max_body_bytes,
-        headers,
-    };
+    let complete = request.complete;
     let session_map = sessions();
     let Some(parent_client) = session_map.get(&session_id) else {
         return scatto_abi::HTTP_SUBMIT_PROTOCOL;
@@ -925,14 +873,11 @@ pub unsafe extern "C" fn scatto_net_adapter_session_stream_open(
     let pending = Arc::new(AtomicBool::new(false));
     let completed = Arc::new(AtomicBool::new(false));
     let worker_job = StreamJob {
-        request_id,
-        url: url.to_owned(),
-        options,
+        request,
         client: client.clone(),
         receiver,
         pending: Arc::clone(&pending),
         completed: Arc::clone(&completed),
-        complete,
     };
     let thread = match std::thread::Builder::new()
         .name(format!("scatto-http-stream-{stream_id}"))
@@ -960,6 +905,61 @@ pub unsafe extern "C" fn scatto_net_adapter_session_stream_open(
     drop(stream_map);
     drop(session_map);
     scatto_abi::HTTP_SUBMIT_OK
+}
+
+#[unsafe(no_mangle)]
+/// Snapshots or restores one session's cookie store without performing I/O.
+///
+/// # Safety
+///
+/// Exactly one buffer must be supplied. The input range must be readable, or
+/// the output range writable, for the indicated length. No pointer is retained.
+pub unsafe extern "C" fn scatto_net_adapter_cookie_state(
+    session_id: u64,
+    input: *const u8,
+    input_len: usize,
+    output: *mut u8,
+    output_len: usize,
+) -> i32 {
+    if input_len > abi::HTTP_MAX_COOKIE_SNAPSHOT_BYTES
+        || output_len > abi::HTTP_MAX_COOKIE_SNAPSHOT_BYTES
+    {
+        return -abi::HTTP_SUBMIT_BODY_LIMIT;
+    }
+    let Some(client) = sessions().get(&session_id).cloned() else {
+        return -abi::HTTP_SUBMIT_PROTOCOL;
+    };
+    match (input.is_null(), output.is_null()) {
+        (false, true) if output_len == 0 => {
+            // SAFETY: the caller keeps the bounded snapshot readable through the call.
+            let bytes = unsafe { std::slice::from_raw_parts(input, input_len) };
+            client
+                .restore_cookies(bytes)
+                .map_or_else(cookie_state_error, |()| 0)
+        }
+        (true, false) if input_len == 0 => {
+            let snapshot = match client.cookie_snapshot() {
+                Ok(snapshot) => snapshot,
+                Err(error) => return cookie_state_error(error),
+            };
+            if snapshot.len() > output_len {
+                return -abi::HTTP_SUBMIT_BODY_LIMIT;
+            }
+            // SAFETY: the output is caller-owned and has room for the snapshot.
+            // The snapshot is a separate owned allocation.
+            unsafe { std::ptr::copy_nonoverlapping(snapshot.as_ptr(), output, snapshot.len()) };
+            snapshot.len() as i32
+        }
+        _ => -abi::HTTP_SUBMIT_PROTOCOL,
+    }
+}
+
+fn cookie_state_error(error: HttpError) -> i32 {
+    match error {
+        HttpError::BodyLimit => -abi::HTTP_SUBMIT_BODY_LIMIT,
+        HttpError::Cancelled => -abi::HTTP_SUBMIT_CANCELLED,
+        _ => -abi::HTTP_SUBMIT_PROTOCOL,
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -1043,6 +1043,36 @@ mod tests {
         record.extend_from_slice(name);
         record.extend_from_slice(value);
         record
+    }
+
+    extern "C" fn always_live(_: u64) -> bool {
+        true
+    }
+
+    fn get_submission(
+        session: u64,
+        stream: u64,
+        request: u64,
+        url: &[u8],
+        complete: Complete,
+    ) -> abi::HttpSubmit {
+        abi::HttpSubmit {
+            session,
+            stream,
+            request,
+            method: HttpMethod::Get as u32,
+            url: url.as_ptr(),
+            url_len: url.len(),
+            body: std::ptr::null(),
+            body_len: 0,
+            timeout_ms: 5_000,
+            max_redirects: 0,
+            max_body_bytes: 64,
+            headers: std::ptr::null(),
+            headers_len: 0,
+            complete,
+            is_live: always_live,
+        }
     }
 
     #[test]
@@ -1230,18 +1260,7 @@ mod tests {
         // SAFETY: the URL and callback are valid for the call; the adapter
         // copies the URL before queuing the operation.
         let status = unsafe {
-            scatto_net_adapter_session_submit(
-                session_id,
-                17,
-                url.as_ptr(),
-                url.len(),
-                1_000,
-                1,
-                1024,
-                std::ptr::null(),
-                0,
-                complete as *const () as usize,
-            )
+            scatto_net_adapter_submit_request(&get_submission(session_id, 0, 17, url, complete))
         };
         assert_eq!(status, scatto_abi::HTTP_SUBMIT_OK);
         let (request_id, error, status) = receiver
@@ -1286,19 +1305,8 @@ mod tests {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(sender);
         let url = b"http://example.com/";
-        let status = unsafe {
-            scatto_net_adapter_submit(
-                9,
-                url.as_ptr(),
-                url.len(),
-                1_000,
-                1,
-                1024,
-                std::ptr::null(),
-                0,
-                complete as *const () as usize,
-            )
-        };
+        let status =
+            unsafe { scatto_net_adapter_submit_request(&get_submission(0, 0, 9, url, complete)) };
         assert_eq!(status, scatto_abi::HTTP_SUBMIT_OK);
         let (request_id, error, status) = receiver
             .recv_timeout(Duration::from_secs(3))
@@ -1460,7 +1468,7 @@ mod tests {
                     .get_or_init(|| Mutex::new(BTreeMap::new()))
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if tag == scatto_abi::HTTP_COMPLETION_HEADERS {
+                if tag == scatto_abi::HTTP_COMPLETION_METADATA {
                     completions.get(&request_id).cloned()
                 } else {
                     completions.remove(&request_id)
@@ -1741,19 +1749,13 @@ mod tests {
             // SAFETY: URL bytes live through the synchronous adapter call and
             // the adapter copies them before spawning its worker.
             unsafe {
-                scatto_net_adapter_session_stream_open(
+                scatto_net_adapter_submit_request(&get_submission(
                     session_id,
                     stream_id,
                     request_id,
-                    url.as_ptr(),
-                    url.len(),
-                    5_000,
-                    0,
-                    64,
-                    std::ptr::null(),
-                    0,
-                    complete as *const () as usize,
-                )
+                    url.as_bytes(),
+                    complete,
+                ))
             }
         }
 
@@ -1773,7 +1775,7 @@ mod tests {
         fn open_events(request_id: u64, receiver: &Receiver<Event>) -> Event {
             let headers = receive(receiver);
             assert_eq!(headers.request_id, request_id);
-            assert_eq!(headers.tag, scatto_abi::HTTP_COMPLETION_HEADERS);
+            assert_eq!(headers.tag, scatto_abi::HTTP_COMPLETION_METADATA);
             assert!(
                 headers
                     .body

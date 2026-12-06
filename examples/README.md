@@ -10,6 +10,7 @@ Run these projects locally with the commands in their READMEs:
 - [Read TOML settings and wait](extensions/configured-delay/README.md)
 - [Validate TOML and apply defaults](extensions/toml-defaults/README.md)
 - [Extract links and text from HTML](extensions/html-extract/README.md)
+- [Log in to Datastampa and check agency articles](extensions/datastampa-http/README.md)
 
 The standalone sources include `hello` and `result`, which print 42, and
 `refinement`, which prints 8080. `http` needs an explicit network grant.

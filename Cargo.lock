@@ -297,6 +297,8 @@ dependencies = [
  "indexmap",
  "log",
  "publicsuffix",
+ "serde",
+ "serde_derive",
  "time",
  "url",
 ]
@@ -780,6 +782,7 @@ checksum = "626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4"
 dependencies = [
  "crc32fast",
  "miniz_oxide",
+ "zlib-rs",
 ]
 
 [[package]]
@@ -2367,12 +2370,14 @@ name = "scatto-net"
 version = "0.2.0"
 dependencies = [
  "cookie_store",
+ "idna",
  "libc",
  "publicsuffix",
  "rcgen",
  "rustls",
  "rustls-pemfile",
  "scatto-abi",
+ "serde_json",
  "ureq",
  "url",
 ]
@@ -2431,6 +2436,7 @@ dependencies = [
  "scatto-html",
  "simdutf8",
  "toml",
+ "url",
 ]
 
 [[package]]
@@ -3072,6 +3078,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ac5cecf619ca81f66a96482db09687c9f7465af65f4300a8c30cca05bd5a59d"
 dependencies = [
  "base64",
+ "flate2",
  "log",
  "percent-encoding",
  "rustls",
@@ -3589,6 +3596,12 @@ dependencies = [
  "quote",
  "syn 3.0.10",
 ]
+
+[[package]]
+name = "zlib-rs"
+version = "0.6.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aa76918995d776d9dd34d371030be228d021137449771493d56e29f77e4148ac"
 
 [[package]]
 name = "zmij"

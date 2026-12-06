@@ -1,6 +1,6 @@
 # Native adapter and runtime entry-point inventory
 
-Status: P0 inventory for runtime ABI `0.48.0`. This is a point-in-time audit,
+Status: P0 inventory for runtime ABI `0.49.0`. This is a point-in-time audit,
 not evidence that any entry point is safe under multiple managed workers.
 ADR 0053 adds the internal native-quiescent transition used by the current
 blocking filesystem and entropy rows; it does not complete their P7 worker
@@ -90,16 +90,15 @@ options setter that the API contract does not define.
 | `scatto_rt_http_session_options` | H | A | create | pure | M4.3c slice 1: bounded immutable session options payload; invalid pool settings fail closed as Protocol |
 | `scatto_rt_http_with_redirect_origin` | H | A | create/read | pure | M4.3c slice 1: canonical HTTPS origin append with duplicate, count and payload revalidation |
 | `scatto_rt_http_session` | H | A | create/read | Network | M4.3c ABI 0.28.0: validates options, calls adapter open, and registers the close callback with the owning task for exactly-once cleanup |
-| `scatto_rt_http_session_get_task` | T/H | A | create/read | Network, Task | M4.3c: creates a lazy GET bound to one generation-checked session handle |
 | `scatto_rt_http_session_close` | H | O | release | Network | M4.3c: closes the matching adapter client, pool and opt-in cookie jar exactly once |
 | `scatto_rt_http_response_status` | H | A | read | pure | ABI 0.48.0: reads the status of a live generation-checked buffered response without consuming it |
 | `scatto_rt_http_response_header_values` | H | A | create/read | pure | M4.3c: bounded, rooted `Array<String>` snapshot preserving repeated response header values |
-| `scatto_rt_http_session_stream_task` | T/H | A | create/read | Network, Task | M4.3c ABI 0.29.0: opens a task-owned bounded response stream; cap overflow is a lazy `HttpError.Protocol` result; adapter retains at most one idle drained stream client per live session |
 | `scatto_rt_http_stream_next_task` | T/H | A | read/create | Network, Task | M4.3c ABI 0.29.0: admits one bounded pull and copies each chunk into a rooted managed `Bytes` result |
 | `scatto_rt_http_stream_status` | H | A | read | pure | M4.3c ABI 0.29.0: reads status from an opened generation-checked stream owned by the active task |
 | `scatto_rt_http_stream_header_values` | H | A | read/create | pure | M4.3c ABI 0.29.0: allocates rooted header values with the compiler's exact `Array<String>` descriptor |
 | `scatto_rt_http_stream_close` | H | O | release | Network | M4.3c ABI 0.29.0: closes one stream worker outside runtime locks and interrupts only its body read |
-| `scatto_rt_http_get_task` | T/H | A | create | Network, Task | M4.3a: copies inputs, creates a lazy task and submits through the supplied adapter callback |
+| `scatto_rt_http_request_task` | T/H | A | create/read | Network, Task | ABI 0.49.0 stages a bounded request and dispatches through adapter ABI 6 on first poll |
+| `scatto_rt_http_value` | H | A | read/create | pure or Network | Bounded response metadata, form and URL values, and explicit session cookie snapshots |
 | `scatto_rt_http_body_task` | T/H | A | create/read | Network, Task | M4.3a: consumes one response and creates a lazy body task |
 | `scatto_rt_http_close` | F | N | none | Network | M4.3a: consumes a Response table handle; no managed heap access |
 | `scatto_rt_http_complete` | T | A | publish | internal | M4.3a: adapter reactor callback; copies the body and posts a generation-checked completion |

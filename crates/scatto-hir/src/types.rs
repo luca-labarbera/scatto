@@ -142,6 +142,10 @@ impl Type {
     pub const TomlBoolResult: Self = Self(128);
     pub const TomlSchemaError: Self = Self(129);
     pub const TomlSchemaResult: Self = Self(130);
+    pub const HttpMethod: Self = Self(131);
+    pub const StringPair: Self = Self(132);
+    pub const StringPairs: Self = Self(133);
+    pub const UnitHttpResult: Self = Self(134);
 
     pub const Int: Self = Self::I64;
     pub const Float: Self = Self::F64;
@@ -298,6 +302,7 @@ pub enum OpaqueKind {
     RequestOptions,
     Header,
     HttpError,
+    HttpMethod,
     SessionOptions,
     RefinementError,
     ServerOptions,
@@ -755,6 +760,16 @@ impl Default for TypeTable {
                 Type::TomlSchemaResult,
                 TypeKind::Result(Type::TomlDocument, Type::TomlSchemaError),
             ),
+            (Type::HttpMethod, TypeKind::Opaque(OpaqueKind::HttpMethod)),
+            (
+                Type::StringPair,
+                TypeKind::Tuple(vec![Type::String, Type::String]),
+            ),
+            (Type::StringPairs, TypeKind::Array(Type::StringPair)),
+            (
+                Type::UnitHttpResult,
+                TypeKind::Result(Type::Unit, Type::HttpError),
+            ),
         ] {
             table.insert_fixed(id, kind);
         }
@@ -1164,6 +1179,7 @@ impl TypeTable {
             TypeKind::PathError => "PathError".to_owned(),
             TypeKind::TaskError => "TaskError".to_owned(),
             TypeKind::Opaque(OpaqueKind::HttpError) => "HttpError".to_owned(),
+            TypeKind::Opaque(OpaqueKind::HttpMethod) => "HttpMethod".to_owned(),
             TypeKind::Opaque(OpaqueKind::RefinementError) => "RefinementError".to_owned(),
             TypeKind::Opaque(OpaqueKind::RequestOptions) => "RequestOptions".to_owned(),
             TypeKind::Opaque(OpaqueKind::Header) => "Header".to_owned(),

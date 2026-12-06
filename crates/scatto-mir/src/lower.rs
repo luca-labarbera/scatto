@@ -887,6 +887,31 @@ impl<'a> FunctionLowerer<'a> {
         })
     }
 
+    fn lower_operands<'expr>(
+        &mut self,
+        mut operands: impl ExactSizeIterator<Item = &'expr CheckedExpr> + Clone,
+    ) -> Result<Vec<ValueId>, LowerError> {
+        let mut values = Vec::with_capacity(operands.len());
+        while let Some(operand) = operands.next() {
+            let value = self.lower_expression(operand)?;
+            // A later operand can open another block through ? or await.
+            // Keep each earlier value in a typed local across that boundary.
+            let temporary = if operands.clone().any(may_change_block) {
+                Some(self.store_temporary(operand.ty, value)?)
+            } else {
+                None
+            };
+            values.push((value, temporary));
+        }
+        values
+            .into_iter()
+            .map(|(value, temporary)| match temporary {
+                Some(temporary) => self.load_temporary(temporary),
+                None => Ok(value),
+            })
+            .collect()
+    }
+
     fn lower_expression(&mut self, expression: &CheckedExpr) -> Result<ValueId, LowerError> {
         match &expression.kind {
             CheckedExprKind::Unit => {
@@ -939,10 +964,7 @@ impl<'a> FunctionLowerer<'a> {
             }
             CheckedExprKind::Group(inner) => self.lower_expression(inner),
             CheckedExprKind::Tuple(elements) => {
-                let fields = elements
-                    .iter()
-                    .map(|element| self.lower_expression(element))
-                    .collect::<Result<Vec<_>, _>>()?;
+                let fields = self.lower_operands(elements.iter())?;
                 let result = self.new_value();
                 self.emit_value(Inst::Aggregate {
                     result,
@@ -952,10 +974,7 @@ impl<'a> FunctionLowerer<'a> {
                 })
             }
             CheckedExprKind::Struct { fields, .. } => {
-                let fields = fields
-                    .iter()
-                    .map(|field| self.lower_expression(&field.value))
-                    .collect::<Result<Vec<_>, _>>()?;
+                let fields = self.lower_operands(fields.iter().map(|field| &field.value))?;
                 let result = self.new_value();
                 self.emit_value(Inst::Aggregate {
                     result,
@@ -1014,10 +1033,13 @@ impl<'a> FunctionLowerer<'a> {
                 }
                 if matches!(
                     target,
-                    Constructor::ServerMethod(_) | Constructor::ServerError(_)
+                    Constructor::HttpMethod(_)
+                        | Constructor::ServerMethod(_)
+                        | Constructor::ServerError(_)
                 ) {
                     let result = self.new_value();
                     let value = match target {
+                        Constructor::HttpMethod(variant) => Constant::HttpMethod(variant.index()),
                         Constructor::ServerMethod(variant) => {
                             Constant::ServerMethod(variant.index())
                         }
@@ -1047,10 +1069,7 @@ impl<'a> FunctionLowerer<'a> {
                     })?;
                     return Ok(result);
                 }
-                let fields = arguments
-                    .iter()
-                    .map(|argument| self.lower_expression(argument))
-                    .collect::<Result<Vec<_>, _>>()?;
+                let fields = self.lower_operands(arguments.iter())?;
                 let result = self.new_value();
                 self.emit_value(Inst::Aggregate {
                     result,
@@ -1102,23 +1121,7 @@ impl<'a> FunctionLowerer<'a> {
                 self.lower_match(scrutinee, arms, expression.ty)
             }
             CheckedExprKind::Call { target, arguments } => {
-                let mut values = Vec::with_capacity(arguments.len());
-                let mut temporaries = Vec::with_capacity(arguments.len());
-                for (index, argument) in arguments.iter().enumerate() {
-                    let value = self.lower_expression(argument)?;
-                    let temporary = if arguments[index + 1..].iter().any(may_change_block) {
-                        Some(self.store_temporary(argument.ty, value)?)
-                    } else {
-                        None
-                    };
-                    values.push(value);
-                    temporaries.push(temporary);
-                }
-                for (value, temporary) in values.iter_mut().zip(temporaries) {
-                    if let Some(temporary) = temporary {
-                        *value = self.load_temporary(temporary)?;
-                    }
-                }
+                let values = self.lower_operands(arguments.iter())?;
                 match target {
                     CallTarget::Function(function) => {
                         let mir_function = *self.function_ids.get(function).ok_or_else(|| {
@@ -2133,29 +2136,93 @@ impl<'a> FunctionLowerer<'a> {
                             origin: *origin,
                         })
                     }
-                    CallTarget::Builtin(BuiltinFunction::HttpGet) => {
-                        let [url, options] = values.as_slice() else {
-                            return Err(self.invalid(
-                                "http.get requires a URL and options",
+                    CallTarget::Builtin(
+                        builtin @ (BuiltinFunction::HttpGet
+                        | BuiltinFunction::HttpPost
+                        | BuiltinFunction::HttpRequest
+                        | BuiltinFunction::HttpSessionGet
+                        | BuiltinFunction::HttpSessionPost
+                        | BuiltinFunction::HttpSessionRequest
+                        | BuiltinFunction::HttpSessionStream
+                        | BuiltinFunction::HttpSessionRequestStream),
+                    ) => {
+                        use BuiltinFunction as B;
+                        let invalid = || {
+                            self.invalid(
+                                "invalid HTTP request operands",
                                 Some(expression.span.clone()),
-                            ));
+                            )
                         };
-                        let awaited =
-                            BuiltinFunction::HttpGet
-                                .http_awaited_result()
-                                .ok_or_else(|| {
-                                    self.invalid(
-                                        "http.get has no awaited result type",
-                                        Some(expression.span.clone()),
-                                    )
+                        let stream =
+                            matches!(builtin, B::HttpSessionStream | B::HttpSessionRequestStream);
+                        let (session, operands) = if matches!(
+                            builtin,
+                            B::HttpSessionGet
+                                | B::HttpSessionPost
+                                | B::HttpSessionRequest
+                                | B::HttpSessionStream
+                                | B::HttpSessionRequestStream
+                        ) {
+                            let (session, operands) = values.split_first().ok_or_else(invalid)?;
+                            (Some(*session), operands)
+                        } else {
+                            (None, values.as_slice())
+                        };
+                        let (url, options, method_and_body) = match (builtin, operands) {
+                            (
+                                B::HttpGet | B::HttpSessionGet | B::HttpSessionStream,
+                                [url, options],
+                            ) => (*url, *options, None),
+                            (
+                                B::HttpRequest
+                                | B::HttpSessionRequest
+                                | B::HttpSessionRequestStream,
+                                [method, url, body, options],
+                            ) => (*url, *options, Some((*method, *body))),
+                            (B::HttpPost | B::HttpSessionPost, [url, body, options]) => {
+                                let method = self.new_value();
+                                self.emit_value(Inst::Const {
+                                    result: method,
+                                    value: Constant::HttpMethod(
+                                        scatto_hir::ServerMethodVariant::Post.index(),
+                                    ),
                                 })?;
+                                (*url, *options, Some((method, *body)))
+                            }
+                            _ => return Err(invalid()),
+                        };
+                        let awaited = builtin.http_awaited_result().ok_or_else(|| {
+                            self.invalid(
+                                "HTTP request has no awaited result type",
+                                Some(expression.span.clone()),
+                            )
+                        })?;
                         let payload = self.http_task_payload(awaited);
                         let result = self.new_value();
-                        self.emit_value(Inst::HttpGet {
+                        self.emit_value(Inst::HttpRequest {
                             result,
-                            url: *url,
-                            options: *options,
+                            session,
+                            method_and_body,
+                            url,
+                            options,
+                            stream,
                             payload,
+                        })
+                    }
+                    CallTarget::Builtin(
+                        builtin @ (BuiltinFunction::HttpResponseUrl
+                        | BuiltinFunction::HttpStreamUrl
+                        | BuiltinFunction::HttpResolveUrl
+                        | BuiltinFunction::HttpFormEncode
+                        | BuiltinFunction::HttpWithQuery
+                        | BuiltinFunction::HttpCookieSnapshot
+                        | BuiltinFunction::HttpRestoreCookies),
+                    ) => {
+                        let result = self.new_value();
+                        self.emit_value(Inst::HttpValue {
+                            result,
+                            builtin: *builtin,
+                            arguments: values,
                         })
                     }
                     CallTarget::Builtin(
@@ -2238,56 +2305,6 @@ impl<'a> FunctionLowerer<'a> {
                         self.emit_value(Inst::HttpSessionCreate {
                             result,
                             options: *options,
-                        })
-                    }
-                    CallTarget::Builtin(BuiltinFunction::HttpSessionGet) => {
-                        let [session, url, options] = values.as_slice() else {
-                            return Err(self.invalid(
-                                "http.session_get requires a session, a URL and options",
-                                Some(expression.span.clone()),
-                            ));
-                        };
-                        let awaited = BuiltinFunction::HttpSessionGet
-                            .http_awaited_result()
-                            .ok_or_else(|| {
-                                self.invalid(
-                                    "http.session_get has no awaited result type",
-                                    Some(expression.span.clone()),
-                                )
-                            })?;
-                        let payload = self.http_task_payload(awaited);
-                        let result = self.new_value();
-                        self.emit_value(Inst::HttpSessionGet {
-                            result,
-                            session: *session,
-                            url: *url,
-                            options: *options,
-                            payload,
-                        })
-                    }
-                    CallTarget::Builtin(BuiltinFunction::HttpSessionStream) => {
-                        let [session, url, options] = values.as_slice() else {
-                            return Err(self.invalid(
-                                "http.session_stream requires a session, a URL and options",
-                                Some(expression.span.clone()),
-                            ));
-                        };
-                        let awaited = BuiltinFunction::HttpSessionStream
-                            .http_awaited_result()
-                            .ok_or_else(|| {
-                                self.invalid(
-                                    "http.session_stream has no awaited result type",
-                                    Some(expression.span.clone()),
-                                )
-                            })?;
-                        let payload = self.http_task_payload(awaited);
-                        let result = self.new_value();
-                        self.emit_value(Inst::HttpSessionStream {
-                            result,
-                            session: *session,
-                            url: *url,
-                            options: *options,
-                            payload,
                         })
                     }
                     CallTarget::Builtin(BuiltinFunction::HttpStreamNext) => {
@@ -3089,6 +3106,13 @@ impl<'a> FunctionLowerer<'a> {
                 0..=9 => Ok(Vec::new()),
                 _ => Err(self.invalid("invalid HttpError tag during MIR lowering", None)),
             },
+            scatto_hir::TypeKind::Opaque(scatto_hir::OpaqueKind::HttpMethod) => {
+                if tag < scatto_hir::ServerMethodVariant::ALL.len() as u32 {
+                    Ok(Vec::new())
+                } else {
+                    Err(self.invalid("invalid HttpMethod tag during MIR lowering", None))
+                }
+            }
             scatto_hir::TypeKind::Nominal {
                 declaration,
                 arguments,
@@ -3354,15 +3378,14 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::HttpWithHeader { result, .. }
             | Inst::HttpSessionOptions { result, .. }
             | Inst::HttpWithRedirectOrigin { result, .. }
-            | Inst::HttpGet { result, .. }
+            | Inst::HttpRequest { result, .. }
+            | Inst::HttpValue { result, .. }
             | Inst::HttpBody { result, .. }
             | Inst::HttpClose { result, .. }
             | Inst::SqliteCall { result, .. }
             | Inst::HttpResponseHeaderValues { result, .. }
             | Inst::HttpResponseStatus { result, .. }
             | Inst::HttpSessionCreate { result, .. }
-            | Inst::HttpSessionGet { result, .. }
-            | Inst::HttpSessionStream { result, .. }
             | Inst::HttpStreamNext { result, .. }
             | Inst::HttpStreamStatus { result, .. }
             | Inst::HttpStreamHeaderValues { result, .. }
@@ -3563,7 +3586,7 @@ fn constructor_tag(constructor: Constructor) -> u32 {
         Constructor::HtmlError(variant) => variant.index(),
         Constructor::HttpError(variant) => variant.index(),
         Constructor::DbError(variant) => variant.index(),
-        Constructor::ServerMethod(variant) => variant.index(),
+        Constructor::HttpMethod(variant) | Constructor::ServerMethod(variant) => variant.index(),
         Constructor::ServerError(variant) => variant.index(),
         Constructor::ServerAction(variant) => variant.index(),
         Constructor::PathError(variant) => variant.index(),

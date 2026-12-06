@@ -14,6 +14,7 @@ use scatto_cranelift::{
 };
 use scatto_db::WorkspaceState;
 use scatto_diagnostics::{Diagnostic, DiagnosticCode, DiagnosticReport, Span};
+use scatto_effects::Effect;
 use scatto_hir::{Analysis, AnalysisOptions, BuiltinModule, CallTarget, ModuleSource, Type};
 use scatto_interface::{PackageInterface, compute as compute_interfaces};
 use scatto_link::{AdapterArchives, SystemLinker};
@@ -108,6 +109,7 @@ fn expression_uses_builtin_module(expression: &CheckedExpr, module: BuiltinModul
             matches!(
                 target,
                 CallTarget::Builtin(function) if function.module() == module
+                    && (module != BuiltinModule::StdHttp || function.effects().contains(&Effect::Network))
             ) || arguments
                 .iter()
                 .any(|argument| expression_uses_builtin_module(argument, module))
@@ -116,7 +118,9 @@ fn expression_uses_builtin_module(expression: &CheckedExpr, module: BuiltinModul
             intrinsic,
             arguments,
         } => {
-            intrinsic.module() == module
+            (intrinsic.module() == module
+                && (module != BuiltinModule::StdHttp
+                    || intrinsic.effects().contains(&Effect::Network)))
                 || arguments
                     .iter()
                     .any(|argument| expression_uses_builtin_module(argument, module))

@@ -196,6 +196,9 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D196 | IMPLEMENTED | ADR 0158 adds bounded HTTPS GET retry with timer backoff, `Retry-After` and caller-owned per-host pacing in `scatto_crawler`. Runtime ABI 0.48.0 adds the pure borrowing `std.http.response_status` accessor. |
 | D197 | IMPLEMENTED | ADR 0159 adds same-origin HTTPS pagination, explicit run and job limits and atomic SQLite page/cursor commits in the opt-in `scatto_crawler_store` package. |
 | D198 | IMPLEMENTED | ADR 0160 adds package-owned SQLite writes keyed by `(stream, key)`. Identical bytes replay successfully, mismatched bytes preserve the original and report a conflict. |
+| D199 | IMPLEMENTED | ADR 0163 adds typed application methods and bounded HTTP request bodies, form and URL helpers, final response metadata and explicit cookie snapshots. Client adapter ABI 6 uses a shared lazy request path, keeps HTTPS and affine session ownership, and caps the generated Cookie header at 8 KiB within the existing aggregate header budget. |
+| D200 | IMPLEMENTED | ADR 0164 shares one immutable public suffix list across cookie stores. Response updates stage only active cookies and commit within the existing limits. Suffix scoping and snapshot validation use the same vendored rules. The HTTP API and ABI are unchanged. |
+| D201 | IMPLEMENTED | ADR 0165 packs the vendored HTTP cookie suffix rules at build time and uses a read-only lookup at runtime. Exact, wildcard, exception, private and IDNA rules retain parity with the pinned list. Cookie scoping, snapshot validation and the HTTP API are unchanged. |
 
 D064 implementation note: the first slice now also rejects live `using`
 resources across `await`, rejects resource-bearing async payloads, validates
