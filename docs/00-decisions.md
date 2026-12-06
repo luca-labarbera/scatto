@@ -183,6 +183,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D183 | LOCKED | ADR 0145 exposes pure bounded `std.html.parse/select/text/attribute` on opaque managed `HtmlDocument` and `HtmlNode` values. Nodes retain their immutable DOM snapshot, selector errors report byte offsets, and absent attributes differ from empty ones. Runtime ABI 0.43.0 adds four entries. |
 | D184 | LOCKED | ADR 0146 exposes pure `std.regex.compile/is_match/find/replace_all` with an opaque managed pattern and typed errors for invalid syntax and limits. Replacement is literal and has a separate search budget. Runtime ABI 0.44.0 adds four entries. |
 | D185 | IMPLEMENTED | ADR 0147 uses checked SIMD UTF-8 validation for regex haystacks and replacement text. Exact equality to a validated owned cache key proves a pattern hit. Character counting validates ASCII and counts it in one pass, and validates non-ASCII once. The existing managed-object checks, regex limits, API and ABI stay in force. |
+| D186 | IMPLEMENTED | ADR 0148 gives character counting a bounded AArch64 NEON ASCII check and resolves rooted regex operands under one heap lock. It preserves per-operand object checks, full UTF-8 validation, regex limits, API and ABI. |
 
 D064 implementation note: the first slice now also rejects live `using`
 resources across `await`, rejects resource-bearing async payloads, validates

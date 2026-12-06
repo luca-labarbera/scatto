@@ -5,7 +5,10 @@ use std::rc::Rc;
 
 use regex::{Regex, RegexBuilder};
 
-use crate::{OBJECT_KIND_STRING, alloc_text, checked_utf8, managed_text_bytes, runtime_failure};
+use crate::{
+    OBJECT_KIND_STRING, alloc_text, checked_utf8, managed_text_bytes, object_views,
+    runtime_failure, text_bytes_from_view,
+};
 
 const MAX_PATTERN_BYTES: usize = 4_096;
 const MAX_TEXT_BYTES: usize = 1_048_576;
@@ -82,6 +85,21 @@ unsafe fn managed_regex_bytes<'a>(value: *const u8) -> &'a [u8] {
         runtime_failure("scatto runtime: null regex string\n");
     }
     managed_text_bytes(value as usize, OBJECT_KIND_STRING)
+}
+
+/// # Safety
+/// The caller must root every operand for the lifetime of the borrowed bytes.
+unsafe fn managed_regex_operands<'a, const N: usize>(values: [*const u8; N]) -> [&'a [u8]; N] {
+    let payloads = values.map(|value| {
+        if value.is_null() {
+            runtime_failure("scatto runtime: null regex string\n");
+        }
+        value as usize
+    });
+    let views = object_views(payloads);
+    std::array::from_fn(|index| {
+        text_bytes_from_view(payloads[index], views[index], OBJECT_KIND_STRING)
+    })
 }
 
 unsafe fn write_pointer_result(output: *mut u8, result: Result<usize, RegexError>) {
@@ -252,12 +270,8 @@ pub unsafe extern "C" fn scatto_rt_regex_is_match(
     output: *mut u8,
 ) {
     // SAFETY: both immutable operands are rooted by the caller.
-    let (pattern_bytes, input_text) = unsafe {
-        (
-            managed_regex_bytes(pattern),
-            checked_utf8(managed_regex_bytes(input)),
-        )
-    };
+    let [pattern_bytes, input_bytes] = unsafe { managed_regex_operands([pattern, input]) };
+    let input_text = checked_utf8(input_bytes);
     let result = compile(pattern_bytes).and_then(|regex| bounded_is_match(&regex, input_text));
     if output.is_null() {
         runtime_failure("scatto runtime: null regex result storage\n");
@@ -293,12 +307,8 @@ pub unsafe extern "C" fn scatto_rt_regex_find(
 ) {
     // SAFETY: both operands, including the source of the matched substring,
     // remain rooted across the result allocation.
-    let (pattern_bytes, input_text) = unsafe {
-        (
-            managed_regex_bytes(pattern),
-            checked_utf8(managed_regex_bytes(input)),
-        )
-    };
+    let [pattern_bytes, input_bytes] = unsafe { managed_regex_operands([pattern, input]) };
+    let input_text = checked_utf8(input_bytes);
     let result = compile(pattern_bytes).and_then(|regex| bounded_find(&regex, input_text));
     if output.is_null() {
         runtime_failure("scatto runtime: null regex result storage\n");
@@ -340,13 +350,10 @@ pub unsafe extern "C" fn scatto_rt_regex_replace_all(
     output: *mut u8,
 ) {
     // SAFETY: these immutable operands remain rooted for the call.
-    let (pattern_bytes, input_text, replacement_text) = unsafe {
-        (
-            managed_regex_bytes(pattern),
-            checked_utf8(managed_regex_bytes(input)),
-            checked_utf8(managed_regex_bytes(replacement)),
-        )
-    };
+    let [pattern_bytes, input_bytes, replacement_bytes] =
+        unsafe { managed_regex_operands([pattern, input, replacement]) };
+    let input_text = checked_utf8(input_bytes);
+    let replacement_text = checked_utf8(replacement_bytes);
     let result = compile(pattern_bytes)
         .and_then(|regex| bounded_replace_all(&regex, input_text, replacement_text))
         .map(|value| {

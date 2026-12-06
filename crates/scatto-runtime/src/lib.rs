@@ -23,6 +23,7 @@ mod task;
 mod worker;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+mod ascii_count;
 mod charset;
 mod json;
 mod path;
@@ -1549,28 +1550,21 @@ fn object_view(payload: usize) -> ObjectView {
     view
 }
 
-/// Resolves two live payloads under a single heap lock.
-///
-/// Used by text comparison, where both operands are needed in the same step;
-/// the heap mutex is not reentrant, so a shared lock keeps the cost at one
-/// acquisition while performing the same validation as two `object_view` calls.
+/// Resolves operands rooted by the caller at one safepoint under one heap lock.
+/// Each header still goes through the normal descriptor and bounds checks.
+fn object_views<const N: usize>(payloads: [usize; N]) -> [ObjectView; N] {
+    let headers = with_heap(|heap| payloads.map(|payload| heap.objects.get(&payload).copied()));
+    std::array::from_fn(|index| {
+        let header = headers[index].unwrap_or_else(|| {
+            runtime_failure("scatto runtime: managed pointer is not a live object\n")
+        });
+        resolve_object_view(header, payloads[index])
+    })
+}
+
 fn object_view_pair(left: usize, right: usize) -> (ObjectView, ObjectView) {
-    let (left_header, right_header) = with_heap(|heap| {
-        (
-            heap.objects.get(&left).copied(),
-            heap.objects.get(&right).copied(),
-        )
-    });
-    let left_header = left_header.unwrap_or_else(|| {
-        runtime_failure("scatto runtime: managed pointer is not a live object\n")
-    });
-    let right_header = right_header.unwrap_or_else(|| {
-        runtime_failure("scatto runtime: managed pointer is not a live object\n")
-    });
-    (
-        resolve_object_view(left_header, left),
-        resolve_object_view(right_header, right),
-    )
+    let [left, right] = object_views([left, right]);
+    (left, right)
 }
 
 fn text_bytes_slice(payload: usize, payload_size: usize, kind: u16) -> &'static [u8] {
@@ -1699,7 +1693,10 @@ fn map_layout(descriptor: &ObjectDescriptor) -> MapLayout {
 }
 
 fn managed_text_bytes(payload: usize, expected_kind: u16) -> &'static [u8] {
-    let view = object_view(payload);
+    text_bytes_from_view(payload, object_view(payload), expected_kind)
+}
+
+fn text_bytes_from_view(payload: usize, view: ObjectView, expected_kind: u16) -> &'static [u8] {
     if view.descriptor.kind != expected_kind {
         runtime_failure("scatto runtime: managed text kind mismatch\n");
     }
@@ -2664,7 +2661,7 @@ pub unsafe extern "C" fn scatto_rt_text_equal(left: *const u8, right: *const u8)
 pub unsafe extern "C" fn scatto_rt_text_char_count(value: *const u8) -> i64 {
     let bytes = managed_text_bytes(value as usize, OBJECT_KIND_STRING);
     // ASCII is valid UTF-8 and every byte is one scalar value.
-    let count = if bytes.is_ascii() {
+    let count = if ascii_count::is_ascii(bytes) {
         bytes.len()
     } else {
         checked_utf8(bytes).chars().count()
@@ -6240,6 +6237,53 @@ mod tests {
             // SAFETY: this new managed String remains live until a safepoint;
             // char_count takes a checked view before doing any work.
             assert_eq!(unsafe { scatto_rt_text_char_count(value) }, expected);
+        }
+    }
+
+    #[test]
+    fn checked_text_count_rejects_malformed_utf8_in_the_tail() {
+        let output = run_fatal_child("tests::checked_text_count_malformed_tail_child");
+        assert_eq!(output.status.code(), Some(RUNTIME_FAILURE_EXIT_CODE));
+        assert!(String::from_utf8_lossy(&output.stderr).contains("corrupted managed String"));
+    }
+
+    #[test]
+    #[ignore = "spawned by the checked character count regression"]
+    fn checked_text_count_malformed_tail_child() {
+        let _guard = test_lock();
+        let value = managed_string(&[b'a'; 257]);
+        // SAFETY: the last byte belongs to the live String's allocation.
+        // This deliberate corruption exercises the raw ABI's UTF-8 check.
+        unsafe {
+            value.cast_mut().add(size_of::<usize>() + 256).write(0x80);
+            scatto_rt_text_char_count(value);
+        }
+    }
+
+    #[test]
+    fn regex_batch_checks_third_operand_even_without_a_match() {
+        let output = run_fatal_child("tests::regex_invalid_replacement_kind_child");
+        assert_eq!(output.status.code(), Some(RUNTIME_FAILURE_EXIT_CODE));
+        assert!(String::from_utf8_lossy(&output.stderr).contains("managed text kind mismatch"));
+    }
+
+    #[test]
+    #[ignore = "spawned by the batched regex operand regression"]
+    fn regex_invalid_replacement_kind_child() {
+        let _guard = test_lock();
+        let pattern = managed_string(b"a+");
+        let input = managed_string(b"z");
+        let replacement = managed_bytes(b"b");
+        let mut output = [0u64; 2];
+        // SAFETY: these are live managed allocations and the result slot is
+        // writable. The deliberately mismatched operand exercises kind checks.
+        unsafe {
+            regex_runtime::scatto_rt_regex_replace_all(
+                pattern,
+                input,
+                replacement,
+                output.as_mut_ptr().cast(),
+            );
         }
     }
 

@@ -1,5 +1,17 @@
 # Implementation status
 
+## Regex operand lookups and ASCII counting (D186 / ADR 0148)
+
+The runtime checks ASCII in vector blocks on AArch64 with NEON and checks
+all regex operands under a single heap lock. The interleaved macOS Release
+comparison against `3d27109` reduced the no-match median from 33 to 25 ms
+per 24,000 iterations. The redaction median went from 196 to 190 ms.
+The ASCII, character-count and regex runtime tests pass on macOS arm64
+and local emulated Linux x86_64. The macOS native CLI fixture passes
+under GC stress, and runtime Clippy with `-D warnings` passes.
+See the [regex benchmark record](benches/regex/README.md) for phase sampling
+and the full comparisons.
+
 ## Checked regex UTF-8 views (D185 / ADR 0147)
 
 The current regex ABI retains the original object and input checks. The

@@ -73,3 +73,36 @@ The benchmark runs above kept their original 24,000 iterations.
 
 The candidate's ASCII check is in the character-count frame. These counts
 show where the sampler landed, and the wall timings above measure the gain.
+
+## Batched lookups and ASCII counting on 2026-12-06
+
+Apple M4 Pro, macOS 27.3 arm64, Rust 1.97.1 and Python 3.14.7.
+Medians are in milliseconds per 24,000 iterations from 15 rotated samples
+per workload. Both Scatto archives used the same compiler, build profile and
+Cargo package selection. The baseline runtime came from `3d27109`.
+
+| Workload | Scatto before | Scatto after | Rust | Python |
+|---|---:|---:|---:|---:|
+| Redact 128 session IDs | 196 | 190 | 165.7 | 317.7 |
+| Scan logs without a match | 33 | 25 | 21.4 | 174.7 |
+
+Every process matched the expected output and accumulated score.
+No-match loop samples ranged from 32–47 ms before and 25–26 ms after.
+The redaction ranges overlap. [Raw interleaved results](../raw/regex-managed-views-ab-2026-12-06.json)
+include both runtime hashes, input hashes and whole-process timings.
+To reproduce, build the baseline runtime from `3d27109` with
+`./scripts/cargo build --locked --offline --release -p scatto-cli -p scatto-runtime`
+and pass its archive to `--baseline-runtime`.
+
+The profile used the same no-match fixture, with the loop extended to
+4,800,000 iterations. macOS `sample` captured three seconds at
+one-millisecond intervals from each build:
+
+| Main thread leaf frames | Baseline | Updated |
+|---|---:|---:|
+| Total samples | 2,526 | 2,540 |
+| Character count function | 507 | 99 |
+| Literal search in the shared regex engine | 1,069 | 1,421 |
+
+Literal search accounts for the largest share of the remaining samples.
+The counts are samples, while the paired loop timings above measure elapsed time.
