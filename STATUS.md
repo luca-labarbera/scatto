@@ -1,5 +1,50 @@
 # Implementation status
 
+## Typed TOML, monotonic sleep and local recipes
+
+- X3.17 (D190 / ADR 0152, `be973f8`) adds bounded `std.toml` parsing and typed
+  String, Int and Bool lookup over immutable documents. Syntax errors carry
+  byte offsets. Missing paths, wrong types, malformed paths and limits stay
+  distinct. Declarative schemas, defaults and unknown-field validation remain open.
+- X3.18 (D191 / ADR 0153, `4625ff2`) adds await-only `std.time.sleep` with
+  the Clock and Task effects. The task arms its timer on first poll,
+  preserves its deadline through an early wake and clears its timer on
+  cancellation. Production runs at N=1.
+- `8602506` checks the HTML node descriptor at access and during GC.
+  `e4f1c81` streams the doctor archive hash with its existing read cap.
+  The local regex and configuration/timer recipes are linked from
+  [examples](examples/README.md).
+
+Verified with Rust 1.97.1 on macOS arm64 with the SSD target
+`/Volumes/SSD/Codex/scatto/target-d174-map-remove`. Runtime ABI is `0.46.0`.
+On `da6de2d` over `fd76b39` (compiler version `0.2.0`), the complete
+workspace had 1,321 passed, 0 failed and 45 ignored, across 101 targets:
+
+```sh
+./scripts/cargo build --locked --offline -p scatto-http-server-adapter
+SCATTO_HTTP_SERVER_ADAPTER_ARCHIVE="$CARGO_TARGET_DIR/debug/libscatto_http_server_adapter.a" \
+  ./scripts/cargo test --workspace --all-targets --locked --offline --no-fail-fast
+```
+
+After rebase onto `9180d91` (fixed-width regex substitution), `b85db17`
+passed 536 tests across 21 ABI, runtime and CLI targets with 39 ignored.
+The inventory and P7 checks match 119 symbols, and the native test suite
+covers TOML, timer cancellation, regex and malformed HTML node descriptors.
+
+```sh
+./scripts/cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+./scripts/cargo test --locked --offline -p scatto-abi -p scatto-runtime -p scatto-cli --all-targets --no-fail-fast
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+python3 scripts/test_prepare_release_assets.py
+git diff --check
+```
+
+Both runnable recipes produced their documented output with
+`SCATTO_GC_STRESS=1`, using `scatto run` and `scatto run --profile release`
+on the local compiler and runtime. Linux verification for the new features
+remains open. No hosted CI or release workflow was started.
+
 ## Fixed-width regex substitution (D189 / ADR 0151)
 
 When the regex has a proven positive byte width and the replacement fits
