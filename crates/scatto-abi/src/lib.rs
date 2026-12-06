@@ -1,7 +1,7 @@
 pub mod http_server;
 pub mod sqlite;
 
-pub const ABI_VERSION: &str = "0.41.0";
+pub const ABI_VERSION: &str = "0.42.0";
 
 /// Opt-in network adapter archive resolved beside the compiler when a checked
 /// program uses the `Network` effect (ADR 0067, packaging option 2). The base
@@ -43,6 +43,10 @@ pub const RUNTIME_STRING_LEN_SYMBOL: &str = "scatto_rt_string_len";
 pub const RUNTIME_TEXT_EQUAL_SYMBOL: &str = "scatto_rt_text_equal";
 pub const RUNTIME_TEXT_CHAR_COUNT_SYMBOL: &str = "scatto_rt_text_char_count";
 pub const RUNTIME_TEXT_FROM_UTF8_SYMBOL: &str = "scatto_rt_text_from_utf8";
+pub const RUNTIME_TEXT_DECODE_SYMBOL: &str = "scatto_rt_text_decode";
+pub const CHARSET_ERROR_UNKNOWN_ENCODING: u32 = 0;
+pub const CHARSET_ERROR_INVALID_SEQUENCE: u32 = 1;
+pub const CHARSET_ERROR_LIMIT: u32 = 2;
 pub const RUNTIME_TEXT_TO_UTF8_SYMBOL: &str = "scatto_rt_text_to_utf8";
 pub const RUNTIME_TEXT_SLICE_SYMBOL: &str = "scatto_rt_text_slice";
 pub const RUNTIME_CONSOLE_PRINT_STRING_SYMBOL: &str = "scatto_rt_console_print_string";
@@ -334,7 +338,7 @@ pub struct TaskJoinSpec {
     pub error_output_size: u64,
 }
 
-/// Complete native runtime entry-point inventory for ABI `0.41.0`.
+/// Complete native runtime entry-point inventory for ABI `0.42.0`.
 ///
 /// This list is checked against `docs/22-native-adapter-inventory.md`. It
 /// intentionally covers internal and test-only symbols too; generated code may
@@ -442,6 +446,7 @@ pub const ALL_RUNTIME_SYMBOLS: &[&str] = &[
     RUNTIME_TEXT_CHAR_COUNT_SYMBOL,
     RUNTIME_TEXT_EQUAL_SYMBOL,
     RUNTIME_TEXT_FROM_UTF8_SYMBOL,
+    RUNTIME_TEXT_DECODE_SYMBOL,
     RUNTIME_TEXT_SLICE_SYMBOL,
     RUNTIME_TEXT_TO_UTF8_SYMBOL,
     RUNTIME_TIME_MONOTONIC_MS_SYMBOL,
@@ -557,6 +562,7 @@ pub const M3_RUNTIME_SYMBOLS: &[&str] = &[
     RUNTIME_TEXT_EQUAL_SYMBOL,
     RUNTIME_TEXT_CHAR_COUNT_SYMBOL,
     RUNTIME_TEXT_FROM_UTF8_SYMBOL,
+    RUNTIME_TEXT_DECODE_SYMBOL,
     RUNTIME_TEXT_TO_UTF8_SYMBOL,
     RUNTIME_TEXT_SLICE_SYMBOL,
     RUNTIME_CONSOLE_PRINT_STRING_SYMBOL,

@@ -1,0 +1,24 @@
+import std.fs
+import std.io
+import std.text
+
+fn show(path: String, charset: String) -> Unit effects [Console, FileRead] {
+    let output = match fs.read(path, 64) {
+        Ok(bytes) => match text.decode(bytes, charset) {
+            Ok(value) => value,
+            Err(CharsetError.UnknownEncoding) => "unknown",
+            Err(CharsetError.InvalidSequence) => "invalid",
+            Err(CharsetError.Limit) => "limit",
+        },
+        Err(_) => "read-error",
+    }
+    io.print(output)
+}
+
+fn main() -> Unit effects [Console, FileRead] {
+    show("cp1252.bin", " Windows-1252 ")
+    show("bom.bin", "windows-1252")
+    show("utf16.bin", "utf-8")
+    show("cp1252.bin", "utf-8")
+    show("cp1252.bin", "unknown")
+}

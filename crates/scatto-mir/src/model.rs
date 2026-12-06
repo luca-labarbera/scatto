@@ -500,6 +500,11 @@ pub enum Inst {
         result: ValueId,
         argument: ValueId,
     },
+    TextDecode {
+        result: ValueId,
+        input: ValueId,
+        charset: ValueId,
+    },
     TextToUtf8 {
         result: ValueId,
         argument: ValueId,

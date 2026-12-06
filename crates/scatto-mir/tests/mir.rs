@@ -234,6 +234,7 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
                 | Inst::ConsolePrintString { result, .. }
                 | Inst::TextCharCount { result, .. }
                 | Inst::TextFromUtf8 { result, .. }
+                | Inst::TextDecode { result, .. }
                 | Inst::TextToUtf8 { result, .. }
                 | Inst::TextSlice { result, .. }
                 | Inst::ArrayEmpty { result, .. }

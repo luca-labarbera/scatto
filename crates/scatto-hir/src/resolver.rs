@@ -9,9 +9,9 @@ use crate::lower::{
     span_for_token,
 };
 use crate::{
-    BinaryOp, BuiltinFunction, CallTarget, Constructor, DbErrorVariant, ElseBranch,
-    EnvErrorVariant, FsErrorVariant, HirBlock, HirExpr, HirExprKind, HirFieldInit, HirMatchArm,
-    HirPattern, HirPatternKind, HirStmt, HoleId, HttpErrorVariant, IndexErrorVariant,
+    BinaryOp, BuiltinFunction, CallTarget, CharsetErrorVariant, Constructor, DbErrorVariant,
+    ElseBranch, EnvErrorVariant, FsErrorVariant, HirBlock, HirExpr, HirExprKind, HirFieldInit,
+    HirMatchArm, HirPattern, HirPatternKind, HirStmt, HoleId, HttpErrorVariant, IndexErrorVariant,
     JsonErrorVariant, LocalBinding, LocalId, LocalKind, ModuleId, ModuleTarget,
     NumericErrorVariant, Parameter, PathErrorVariant, RandomErrorVariant, ServerActionVariant,
     ServerErrorVariant, ServerMethodVariant, TaskErrorVariant, TextErrorVariant, Type, UnaryOp,
@@ -916,6 +916,11 @@ impl<'a, 'd> Resolver<'a, 'd> {
                 && let Some(variant) = TextErrorVariant::from_name(&parts.segments[1].text)
             {
                 return Some(Constructor::TextError(variant));
+            }
+            if first == "CharsetError"
+                && let Some(variant) = CharsetErrorVariant::from_name(&parts.segments[1].text)
+            {
+                return Some(Constructor::CharsetError(variant));
             }
             if first == "IndexError"
                 && let Some(variant) = IndexErrorVariant::from_name(&parts.segments[1].text)

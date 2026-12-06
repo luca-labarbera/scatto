@@ -1916,6 +1916,34 @@ fn verify_instruction(
                 seen_values,
             )
         }
+        Inst::TextDecode {
+            result,
+            input,
+            charset,
+        } => {
+            if value_type(function, block, *input, values)? != Type::Bytes {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "text.decode input must be Bytes",
+                ));
+            }
+            if value_type(function, block, *charset, values)? != Type::String {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "text.decode charset must be String",
+                ));
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::StringCharsetResult,
+                values,
+                seen_values,
+            )
+        }
         Inst::TextToUtf8 { result, argument } => {
             let argument_type = value_type(function, block, *argument, values)?;
             if argument_type != Type::String {
@@ -3128,12 +3156,12 @@ fn aggregate_field_types(
                 "NumericError construction requires tag 0..=3",
             )),
         },
-        TypeKind::TextError => match variant {
+        TypeKind::TextError | TypeKind::CharsetError => match variant {
             Some(tag) if (tag as usize) < 3 => Ok(Vec::new()),
             _ => Err(function_error(
                 function,
                 Some(block),
-                "TextError construction requires tag 0..=2",
+                "TextError or CharsetError construction requires tag 0..=2",
             )),
         },
         TypeKind::IndexError => match variant {
@@ -3324,12 +3352,12 @@ fn tag_payload_types(
                 format!("NumericError tag {tag} is outside the closed tag set"),
             )),
         },
-        TypeKind::TextError => match tag {
+        TypeKind::TextError | TypeKind::CharsetError => match tag {
             0..=2 => Ok(Vec::new()),
             _ => Err(function_error(
                 function,
                 Some(block),
-                format!("TextError tag {tag} is outside the closed tag set"),
+                format!("TextError or CharsetError tag {tag} is outside the closed tag set"),
             )),
         },
         TypeKind::IndexError => match tag {
@@ -3518,6 +3546,7 @@ fn is_equality_capable(program: &Program, layouts: &Layouts, ty: Type, depth: us
         | TypeKind::String
         | TypeKind::Bytes
         | TypeKind::TextError
+        | TypeKind::CharsetError
         | TypeKind::IndexError
         | TypeKind::FsError
         | TypeKind::EnvError

@@ -204,6 +204,7 @@ pub enum Constructor {
     },
     NumericError(NumericErrorVariant),
     TextError(TextErrorVariant),
+    CharsetError(CharsetErrorVariant),
     IndexError(IndexErrorVariant),
     FsError(FsErrorVariant),
     EnvError(EnvErrorVariant),
@@ -281,6 +282,34 @@ impl TextErrorVariant {
             "InvalidUtf8" => Some(Self::InvalidUtf8),
             "InvalidBoundary" => Some(Self::InvalidBoundary),
             "OutOfRange" => Some(Self::OutOfRange),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum CharsetErrorVariant {
+    UnknownEncoding,
+    InvalidSequence,
+    Limit,
+}
+
+impl CharsetErrorVariant {
+    pub const ALL: [Self; 3] = [Self::UnknownEncoding, Self::InvalidSequence, Self::Limit];
+
+    pub const fn index(self) -> u32 {
+        match self {
+            Self::UnknownEncoding => 0,
+            Self::InvalidSequence => 1,
+            Self::Limit => 2,
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "UnknownEncoding" => Some(Self::UnknownEncoding),
+            "InvalidSequence" => Some(Self::InvalidSequence),
+            "Limit" => Some(Self::Limit),
             _ => None,
         }
     }
@@ -829,6 +858,7 @@ pub enum BuiltinFunction {
     JsonIsNull,
     TextCharCount,
     TextFromUtf8,
+    TextDecode,
     TextToUtf8,
     TextSlice,
     ArrayEmpty,
@@ -972,6 +1002,7 @@ impl BuiltinFunction {
         Self::JsonIsNull,
         Self::TextCharCount,
         Self::TextFromUtf8,
+        Self::TextDecode,
         Self::TextToUtf8,
         Self::TextSlice,
         Self::ArrayEmpty,
@@ -1111,6 +1142,7 @@ impl BuiltinFunction {
             Self::JsonIsNull => "is_null",
             Self::TextCharCount => "char_count",
             Self::TextFromUtf8 => "from_utf8",
+            Self::TextDecode => "decode",
             Self::TextToUtf8 => "to_utf8",
             Self::TextSlice => "slice_bytes",
             Self::ArrayEmpty | Self::MapEmpty => "empty",
@@ -1244,9 +1276,11 @@ impl BuiltinFunction {
             | Self::JsonAsString
             | Self::JsonAsInt => BuiltinModule::StdJson,
             Self::JsonAsBool | Self::JsonAsFloat | Self::JsonIsNull => BuiltinModule::StdJson,
-            Self::TextCharCount | Self::TextFromUtf8 | Self::TextToUtf8 | Self::TextSlice => {
-                BuiltinModule::StdText
-            }
+            Self::TextCharCount
+            | Self::TextFromUtf8
+            | Self::TextDecode
+            | Self::TextToUtf8
+            | Self::TextSlice => BuiltinModule::StdText,
             Self::ArrayEmpty
             | Self::ArrayLen
             | Self::ArrayIsEmpty
@@ -1403,6 +1437,7 @@ impl BuiltinFunction {
             Self::JsonArrayGet => &[Type::JsonValue, Type::Int],
             Self::TextCharCount => &[Type::String],
             Self::TextFromUtf8 => &[Type::Bytes],
+            Self::TextDecode => &[Type::Bytes, Type::String],
             Self::TextToUtf8 => &[Type::String],
             Self::TextSlice => &[Type::String, Type::Int, Type::Int],
             Self::ArrayEmpty
@@ -1538,6 +1573,7 @@ impl BuiltinFunction {
             Self::JsonAsFloat => Type::FloatJsonResult,
             Self::JsonIsNull => Type::Bool,
             Self::TextFromUtf8 | Self::TextSlice => Type::StringTextResult,
+            Self::TextDecode => Type::StringCharsetResult,
             Self::TextCharCount => Type::Int,
             Self::TextToUtf8 => Type::Bytes,
             Self::ArrayEmpty
@@ -1646,6 +1682,7 @@ impl BuiltinFunction {
             | Self::NumericToI32
             | Self::TextCharCount
             | Self::TextFromUtf8
+            | Self::TextDecode
             | Self::TextToUtf8
             | Self::TextSlice
             | Self::ArrayEmpty
@@ -1854,6 +1891,7 @@ impl BuiltinFunction {
             (BuiltinModule::StdJson, "is_null") => Some(Self::JsonIsNull),
             (BuiltinModule::StdText, "char_count") => Some(Self::TextCharCount),
             (BuiltinModule::StdText, "from_utf8") => Some(Self::TextFromUtf8),
+            (BuiltinModule::StdText, "decode") => Some(Self::TextDecode),
             (BuiltinModule::StdText, "to_utf8") => Some(Self::TextToUtf8),
             (BuiltinModule::StdText, "slice_bytes") => Some(Self::TextSlice),
             (BuiltinModule::StdArray, "empty") => Some(Self::ArrayEmpty),

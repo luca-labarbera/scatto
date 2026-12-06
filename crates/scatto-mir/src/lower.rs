@@ -1192,6 +1192,20 @@ impl<'a> FunctionLowerer<'a> {
                             argument: *argument,
                         })
                     }
+                    CallTarget::Builtin(BuiltinFunction::TextDecode) => {
+                        let [input, charset] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "text.decode requires bytes and a charset",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::TextDecode {
+                            result,
+                            input: *input,
+                            charset: *charset,
+                        })
+                    }
                     CallTarget::Builtin(BuiltinFunction::TextToUtf8) => {
                         let [argument] = values.as_slice() else {
                             return Err(self.invalid(
@@ -2776,9 +2790,12 @@ impl<'a> FunctionLowerer<'a> {
                 0..=3 => Ok(Vec::new()),
                 _ => Err(self.invalid("invalid NumericError tag during MIR lowering", None)),
             },
-            scatto_hir::TypeKind::TextError => match tag {
+            scatto_hir::TypeKind::TextError | scatto_hir::TypeKind::CharsetError => match tag {
                 0..=2 => Ok(Vec::new()),
-                _ => Err(self.invalid("invalid TextError tag during MIR lowering", None)),
+                _ => Err(self.invalid(
+                    "invalid text or charset error tag during MIR lowering",
+                    None,
+                )),
             },
             scatto_hir::TypeKind::IndexError => match tag {
                 0 => Ok(Vec::new()),
@@ -3104,6 +3121,7 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::ConsolePrintString { result, .. }
             | Inst::TextCharCount { result, .. }
             | Inst::TextFromUtf8 { result, .. }
+            | Inst::TextDecode { result, .. }
             | Inst::TextToUtf8 { result, .. }
             | Inst::TextSlice { result, .. }
             | Inst::ArrayEmpty { result, .. }
@@ -3265,6 +3283,7 @@ fn constructor_tag(constructor: Constructor) -> u32 {
         Constructor::Nominal { variant, .. } => variant,
         Constructor::NumericError(variant) => variant.index(),
         Constructor::TextError(variant) => variant.index(),
+        Constructor::CharsetError(variant) => variant.index(),
         Constructor::IndexError(variant) => variant.index(),
         Constructor::FsError(variant) => variant.index(),
         Constructor::EnvError(variant) => variant.index(),
