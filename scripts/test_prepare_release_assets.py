@@ -83,6 +83,16 @@ class PrepareReleaseAssetsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "does not match package version"):
             prepare_release_assets(self.artifacts, self.output, "v0.2.0")
 
+    def test_020_notes_describe_the_http_adapter(self) -> None:
+        for manifest_path in self.artifacts.glob("*/release-manifest.json"):
+            manifest = json.loads(manifest_path.read_text())
+            manifest["version"] = "0.2.0"
+            manifest_path.write_text(json.dumps(manifest))
+        prepare_release_assets(self.artifacts, self.output, "v0.2.0")
+        notes = (self.output / "RELEASE_NOTES.md").read_text()
+        self.assertIn("Precompiled production HTTP adapter", notes)
+        self.assertIn("NOASSERTION", notes)
+
     def test_rejects_modified_archive_digest(self) -> None:
         package = next(self.artifacts.glob("scatto-*"))
         archive = next(package.glob("scatto-toolchain-*.tar.gz"))

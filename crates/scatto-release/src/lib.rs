@@ -656,6 +656,14 @@ pub fn smoke(archive: &Path, work_dir: &Path) -> Result<SmokeOutcome, ReleaseErr
         smoke_http_server(&compiler, work_dir)?;
     }
 
+    if root
+        .join("bin")
+        .join(scatto_abi::NET_ADAPTER_ARCHIVE_BASENAME)
+        .is_file()
+    {
+        smoke_http_client(&compiler, work_dir)?;
+    }
+
     let sqlite_adapter = root
         .join("bin")
         .join(scatto_abi::sqlite::SQLITE_ADAPTER_ARCHIVE_BASENAME);
@@ -690,6 +698,28 @@ pub fn smoke(archive: &Path, work_dir: &Path) -> Result<SmokeOutcome, ReleaseErr
         root,
         version: metadata,
     })
+}
+
+fn smoke_http_client(compiler: &Path, work_dir: &Path) -> Result<(), ReleaseError> {
+    let port = free_loopback_port()?;
+    let project = work_dir.join("http-client-project");
+    create_directory(&project.join("src"))?;
+    fs::write(project.join("scatto.toml"), format!(
+        "[package]\nname = \"http_smoke\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n\n[permissions]\nnetwork = [\"https://127.0.0.1:{port}\"]\n"
+    )).map_err(|error| ReleaseError::io("write HTTP smoke manifest", &project, error))?;
+    fs::write(project.join("src/main.sctt"), format!(
+        "import std.http\nimport std.io\n\nasync fn fetch() -> Result<Unit, HttpError> effects [Network, Task] {{\n    let response = (await http.get(\"https://127.0.0.1:{port}\", http.options(1000, 0, 1024)))?\n    let _body = (await http.body_text(response, 1024))?\n    return Ok(())\n}}\nasync fn main() -> Unit effects [Console, Network, Task] {{\n    let outcome = await fetch()\n    let _status = match outcome {{\n        Ok(_) => io.print_int(1),\n        Err(HttpError.Connect) => io.print_int(42),\n        Err(_) => io.print_int(2),\n    }}\n}}\n"
+    )).map_err(|error| ReleaseError::io("write HTTP smoke source", &project, error))?;
+    let output = run_clean(compiler, &project, work_dir, &["run", "--allow", "network"])?;
+    require_success(&output, "packaged HTTP run")?;
+    if output.stdout != b"42\n" || !output.stderr.is_empty() {
+        return Err(ReleaseError::new(format!(
+            "packaged HTTP smoke expected a handled connection error; stdout={:?}, stderr={:?}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )));
+    }
+    Ok(())
 }
 
 fn smoke_sqlite(compiler: &Path, bin_dir: &Path, work_dir: &Path) -> Result<(), ReleaseError> {

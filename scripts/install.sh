@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-VERSION=${SCATTO_VERSION:-0.1.0}
+VERSION=${SCATTO_VERSION:-0.2.0}
 PREFIX=${SCATTO_INSTALL_DIR:-"${HOME:?HOME must be set}/.local"}
 RELEASE_BASE=${SCATTO_RELEASE_BASE_URL:-"https://github.com/luca-labarbera/scatto/releases/download/v${VERSION}"}
 
