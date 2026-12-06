@@ -42,9 +42,10 @@ wait. The same-host interval applies independently to the next start. Both
 waits use the cancellable task timer from ADR 0153.
 
 Use the supported subset of canonical ASCII HTTPS URLs described in the
-[package guide](../packages/scatto-crawler/README.md). `scatto run` still requires a manifest network request and an operator
-grant. This package does not enforce a network destination allowlist. Pagination, durable checkpoints and
-mutation idempotency remain follow-ups under X3.19.
+[package guide](../packages/scatto-crawler/README.md). `scatto run` requires a
+manifest network request and an operator grant. Destination allowlisting is
+outside the package. Pagination, durable checkpoints and mutation idempotency
+remain follow-ups under X3.19.
 
 ## Alternatives
 

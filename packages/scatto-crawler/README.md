@@ -2,7 +2,7 @@
 
 `scatto_crawler` is a source library for sequential HTTPS GET requests. It
 returns the HTTP status and a bounded body for a successful request. Import it
-as `scatto_crawler.lib` from a dependency named `scatto_crawler`.
+as `scatto_crawler.lib` from the `scatto-labs/scatto-crawler` dependency.
 
 ```scatto
 import scatto_crawler.lib as crawler
@@ -49,9 +49,32 @@ functions, obtain the key with `host_key(url)`.
 - URLs use lowercase ASCII `https://`, lowercase canonical DNS or decimal
   IPv4, and an optional port from 1 to 65,535. Ports have no leading zero.
   The URL is at most 8,192 bytes. Paths and queries support percent escapes.
-  IPv6, Unicode, userinfo, fragments
-  and redirect following are outside the current package interface.
+  IPv6, Unicode, userinfo, fragments and redirect following are outside the
+  current package interface.
 
-Use `scatto test` from this directory to run the pure policy fixtures. This
-library is included as source. See the [package toolchain guide](../../docs/06-toolchain-packages.md)
-for using a local registry with `scatto add` and `scatto fetch`.
+## Install from a local checkout
+
+Create a local registry from the root of the Scatto repository.
+
+```sh
+registry="$PWD/target/crawler-registry"
+archive=archives/scatto-crawler-0.1.0.tar.gz
+mkdir -p "$registry/archives"
+COPYFILE_DISABLE=1 tar -czf "$registry/$archive" \
+  -C packages/scatto-crawler scatto.toml src/lib.sctt
+sha=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$registry/$archive")
+cat > "$registry/index.toml" <<EOF
+schema = 1
+[[package]]
+name = "scatto-labs/scatto-crawler"
+version = "0.1.0"
+archive = "$archive"
+sha256 = "$sha"
+EOF
+export SCATTO_REGISTRY="$registry"
+```
+
+From the application directory, run `scatto add scatto-labs/scatto-crawler@0.1.0`,
+`scatto fetch` and `scatto check --locked --offline`. Use a toolchain with runtime
+ABI 0.48.0 or later and its matching network adapter. Run `scatto test` from
+`packages/scatto-crawler` to execute the pure policy fixtures.

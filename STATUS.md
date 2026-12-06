@@ -1,5 +1,70 @@
 # Implementation status
 
+## X3.19 timed HTTPS retries and per-host rate limiting (D196 / ADR 0158)
+
+`422380a` adds the [`scatto_crawler` source package](packages/scatto-crawler/README.md).
+Each GET attempt records a monotonic start under its canonical host across
+ports. Retry backoff and the remaining same-host interval share one
+`std.time.sleep` before dispatch. The caller threads the returned rate state
+and receives a typed final outcome. The package keeps at most 128 host keys
+and allows at most six attempts. ABI `0.48.0` adds the borrowed buffered
+`std.http.response_status` symbol. `a497fb6` also aligns `scatto test` with
+`scatto build` on optional HTTP-client archive selection so pure tests can
+link a library that contains unused HTTP functions under ELF.
+
+macOS arm64 and OrbStack Linux x86_64 emulation used Rust 1.97.1 and SSD-backed
+source, build targets and Cargo cache. The TLS fixtures passed in Scatto
+Debug and Release with GC stress on both hosts. They cover numeric,
+date and duplicate `Retry-After`, local backoff, per-host pacing across
+ports, terminal 404, exhausted retries, and a redirect that is never followed.
+The CLI test installs the source from a local registry, checks the network
+grant, runs nine pure policy tests with GC stress and runs the installed
+package in Release with an invalid URL that fails before dispatch.
+
+The local test-adapter and focused commands were:
+
+```sh
+cargo build --locked --offline -p scatto-net-adapter --features test-support
+export SCATTO_NET_ADAPTER_ARCHIVE="$CARGO_TARGET_DIR/debug/libscatto_net_adapter.a"
+export SCATTO_NET_ADAPTER_TEST_SUPPORT=1
+cargo test --locked --offline -p scatto-cli --test cli crawler_package_installs_offline_and_runs_its_policy_fixtures -- --exact
+cargo test --locked --offline -p scatto-conformance --test native_crawler -- --nocapture
+cargo test --locked --offline -p scatto-types --test x3_19
+cargo test --locked --offline -p scatto-mir --test m4_3c
+cargo test --locked --offline -p scatto-runtime --lib response_status
+cargo test --locked --offline -p scatto-runtime --test p_ticket_docs
+cargo test --locked --offline -p scatto-abi
+```
+
+The OrbStack `linux/amd64` container used the local image
+`scatto/m43c-linux:rust-1.97.1` with `--network none`. The final focused run
+passed 35 Rust tests and the nine Scatto policy tests invoked by the CLI.
+Clippy passed on the build, CLI and conformance crates:
+
+```sh
+cargo clippy --locked --offline -p scatto-build -p scatto-cli -p scatto-conformance --all-targets -- -D warnings
+```
+
+The macOS workspace run on `422380a` passed 1,383 tests with 45 ignored.
+After the link-runner fix, the crawler CLI test and all 58 `scatto-build`
+tests also passed on `a497fb6`. The macOS commands used the pinned toolchain
+through `scripts/cargo`:
+
+```sh
+./scripts/cargo build --locked --offline -p scatto-http-server-adapter
+export SCATTO_HTTP_SERVER_ADAPTER_ARCHIVE="$CARGO_TARGET_DIR/debug/libscatto_http_server_adapter.a"
+./scripts/cargo test --workspace --all-targets --locked --offline --no-fail-fast
+./scripts/cargo test --locked --offline -p scatto-build --all-targets
+./scripts/cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+python3 scripts/test_prepare_release_assets.py
+git diff --check
+```
+
+Pagination, durable checkpoints and mutation idempotency remain open. No
+hosted CI or release workflow was started.
+
 ## TOML scalar schemas and defaults (D193 / ADR 0155)
 
 `std.toml.apply_schema(TomlDocument, String)` returns a new document with
