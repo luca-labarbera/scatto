@@ -634,6 +634,9 @@ fn constructor_markdown(analysis: &Analysis, constructor: Constructor) -> String
         Constructor::TextError(variant) => {
             format!("```scatto\nTextError.{variant:?}\n```")
         }
+        Constructor::CharsetError(variant) => {
+            format!("```scatto\nCharsetError.{variant:?}\n```")
+        }
         Constructor::IndexError(variant) => {
             format!("```scatto\nIndexError.{variant:?}\n```")
         }

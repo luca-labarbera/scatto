@@ -178,7 +178,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D178 | LOCKED | Owner-authorized 2026-12-04: ADR 0140 adds pure `std.json.has_field(Value, String) -> Result<Bool, JsonError>`. On objects it returns true for an exact decoded key and false for absence; on non-objects it returns `WrongType` with the selected RFC 6901 path. It reads the shared immutable document and does not change `json.field`; runtime ABI 0.39.0 adds `scatto_rt_json_has_field`. |
 | D179 | LOCKED | Owner-authorized 2026-12-04 as the next bounded JSON accessor: ADR 0141 adds pure `std.json.object_len(Value) -> Result<Int, JsonError>`. Objects return their member count; a non-object returns `WrongType` with the selected RFC 6901 path. It reads the shared immutable document without exposing iteration or keys; runtime ABI 0.40.0 adds `scatto_rt_json_object_len`. |
 | D180 | IMPLEMENTED | ADR 0142 adds pure `std.json.object_keys(Value) -> Result<Array<String>, JsonError>`. It returns an immutable snapshot of decoded keys in document order, with path-aware `WrongType` for non-objects. Runtime ABI 0.41.0 adds `scatto_rt_json_object_keys`. |
-
+| D181 | LOCKED | ADR 0143 adds pure `std.text.decode(Bytes, String) -> Result<String, CharsetError>` for UTF-8, Windows-1252 and UTF-16 LE/BE, with BOM precedence and 16 MiB input/output limits. Runtime ABI 0.42.0 adds `scatto_rt_text_decode`. |
 
 D064 implementation note: the first slice now also rejects live `using`
 resources across `await`, rejects resource-bearing async payloads, validates

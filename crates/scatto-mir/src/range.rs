@@ -1183,6 +1183,7 @@ fn instruction_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::ConsolePrintString { result, .. }
         | Inst::TextCharCount { result, .. }
         | Inst::TextFromUtf8 { result, .. }
+        | Inst::TextDecode { result, .. }
         | Inst::TextToUtf8 { result, .. }
         | Inst::TextSlice { result, .. }
         | Inst::SqliteCall { result, .. } => Some(*result),

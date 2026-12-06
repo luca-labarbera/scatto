@@ -119,6 +119,8 @@ impl Type {
     pub const BoolJsonResult: Self = Self(105);
     pub const FloatJsonResult: Self = Self(106);
     pub const StringArrayJsonResult: Self = Self(107);
+    pub const CharsetError: Self = Self(108);
+    pub const StringCharsetResult: Self = Self(109);
 
     pub const Int: Self = Self::I64;
     pub const Float: Self = Self::F64;
@@ -220,6 +222,7 @@ pub enum TypeKind {
     String,
     Bytes,
     TextError,
+    CharsetError,
     IndexError,
     Resource(ResourceKind),
     FsError,
@@ -658,6 +661,11 @@ impl Default for TypeTable {
                 Type::StringArrayJsonResult,
                 TypeKind::Result(Type::StringArray, Type::JsonError),
             ),
+            (Type::CharsetError, TypeKind::CharsetError),
+            (
+                Type::StringCharsetResult,
+                TypeKind::Result(Type::String, Type::CharsetError),
+            ),
         ] {
             table.insert_fixed(id, kind);
         }
@@ -741,6 +749,7 @@ impl TypeTable {
             | TypeKind::String
             | TypeKind::Bytes
             | TypeKind::TextError
+            | TypeKind::CharsetError
             | TypeKind::IndexError
             | TypeKind::FsError
             | TypeKind::EnvError
@@ -821,6 +830,7 @@ impl TypeTable {
             | TypeKind::String
             | TypeKind::Bytes
             | TypeKind::TextError
+            | TypeKind::CharsetError
             | TypeKind::IndexError
             | TypeKind::FsError
             | TypeKind::EnvError
@@ -881,6 +891,7 @@ impl TypeTable {
             | TypeKind::String
             | TypeKind::Bytes
             | TypeKind::TextError
+            | TypeKind::CharsetError
             | TypeKind::IndexError
             | TypeKind::FsError
             | TypeKind::EnvError
@@ -945,6 +956,7 @@ impl TypeTable {
             | TypeKind::String
             | TypeKind::Bytes
             | TypeKind::TextError
+            | TypeKind::CharsetError
             | TypeKind::IndexError => ty,
             TypeKind::FsError
             | TypeKind::EnvError
@@ -1010,6 +1022,7 @@ impl TypeTable {
             TypeKind::String => "String".to_owned(),
             TypeKind::Bytes => "Bytes".to_owned(),
             TypeKind::TextError => "TextError".to_owned(),
+            TypeKind::CharsetError => "CharsetError".to_owned(),
             TypeKind::IndexError => "IndexError".to_owned(),
             TypeKind::Resource(ResourceKind::ReadFile) => "ReadFile".to_owned(),
             TypeKind::Resource(ResourceKind::Response) => "Response".to_owned(),

@@ -259,6 +259,7 @@ struct RuntimeIds {
     text_equal: FuncId,
     text_char_count: FuncId,
     text_from_utf8: FuncId,
+    text_decode: FuncId,
     text_to_utf8: FuncId,
     text_slice: FuncId,
     array_empty: FuncId,
@@ -360,6 +361,7 @@ struct RuntimeRefs {
     text_equal: FuncRef,
     text_char_count: FuncRef,
     text_from_utf8: FuncRef,
+    text_decode: FuncRef,
     text_to_utf8: FuncRef,
     text_slice: FuncRef,
     array_empty: FuncRef,
@@ -773,6 +775,7 @@ fn define_async_poll(
             text_equal: module.declare_func_in_func(runtime_ids.text_equal, builder.func),
             text_char_count: module.declare_func_in_func(runtime_ids.text_char_count, builder.func),
             text_from_utf8: module.declare_func_in_func(runtime_ids.text_from_utf8, builder.func),
+            text_decode: module.declare_func_in_func(runtime_ids.text_decode, builder.func),
             text_to_utf8: module.declare_func_in_func(runtime_ids.text_to_utf8, builder.func),
             text_slice: module.declare_func_in_func(runtime_ids.text_slice, builder.func),
             array_empty: module.declare_func_in_func(runtime_ids.array_empty, builder.func),
@@ -1355,6 +1358,7 @@ fn collect_container_types(
         | TypeKind::String
         | TypeKind::Bytes
         | TypeKind::TextError
+        | TypeKind::CharsetError
         | TypeKind::IndexError
         | TypeKind::FsError
         | TypeKind::EnvError
@@ -1951,6 +1955,7 @@ fn instruction_result_type(
         | Inst::TestAssertEqInt { result, .. }
         | Inst::TestAssertBool { result, .. } => (*result, Type::Unit),
         Inst::TextCharCount { result, .. } => (*result, Type::Int),
+        Inst::TextDecode { result, .. } => (*result, Type::StringCharsetResult),
         Inst::TextFromUtf8 { result, .. } | Inst::TextSlice { result, .. } => {
             (*result, Type::StringTextResult)
         }
@@ -2227,6 +2232,7 @@ fn contains_managed(program: &Program, layouts: &Layouts, ty: Type) -> Result<bo
         | TypeKind::Float { .. }
         | TypeKind::NumericError
         | TypeKind::TextError
+        | TypeKind::CharsetError
         | TypeKind::IndexError
         | TypeKind::FsError
         | TypeKind::EnvError
@@ -2377,6 +2383,7 @@ fn root_descriptor_node(
         | TypeKind::Float { .. }
         | TypeKind::NumericError
         | TypeKind::TextError
+        | TypeKind::CharsetError
         | TypeKind::IndexError
         | TypeKind::FsError
         | TypeKind::EnvError
@@ -2589,6 +2596,7 @@ fn layout_descriptor_node(
         | TypeKind::Float { .. }
         | TypeKind::NumericError
         | TypeKind::TextError
+        | TypeKind::CharsetError
         | TypeKind::IndexError
         | TypeKind::FsError
         | TypeKind::EnvError
@@ -2819,6 +2827,7 @@ fn define_mir_function(
             text_equal: module.declare_func_in_func(runtime_ids.text_equal, builder.func),
             text_char_count: module.declare_func_in_func(runtime_ids.text_char_count, builder.func),
             text_from_utf8: module.declare_func_in_func(runtime_ids.text_from_utf8, builder.func),
+            text_decode: module.declare_func_in_func(runtime_ids.text_decode, builder.func),
             text_to_utf8: module.declare_func_in_func(runtime_ids.text_to_utf8, builder.func),
             text_slice: module.declare_func_in_func(runtime_ids.text_slice, builder.func),
             array_empty: module.declare_func_in_func(runtime_ids.array_empty, builder.func),
@@ -4804,6 +4813,25 @@ impl FunctionEmitter<'_, '_> {
                     *result,
                     MachineValue::Aggregate(value),
                     Type::StringTextResult,
+                )
+            }
+            Inst::TextDecode {
+                result,
+                input,
+                charset,
+            } => {
+                let input = self.scalar(*input)?;
+                let charset = self.scalar(*charset)?;
+                let slot = self.text_result_slot(Type::StringCharsetResult)?;
+                let output = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.builder
+                    .ins()
+                    .call(self.runtime_refs.text_decode, &[input, charset, output]);
+                let value = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.define(
+                    *result,
+                    MachineValue::Aggregate(value),
+                    Type::StringCharsetResult,
                 )
             }
             Inst::TextToUtf8 { result, argument } => {
@@ -7790,6 +7818,13 @@ fn declare_runtime_imports(
             &[types::I64, types::I64],
             None,
         )?,
+        text_decode: import(
+            module,
+            scatto_abi::RUNTIME_TEXT_DECODE_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I64],
+            None,
+        )?,
         text_to_utf8: import(
             module,
             scatto_abi::RUNTIME_TEXT_TO_UTF8_SYMBOL,
@@ -8570,6 +8605,7 @@ fn machine_type(program: &Program, ty: Type) -> Option<cranelift_codegen::ir::Ty
         | TypeKind::Result(_, _)
         | TypeKind::NumericError
         | TypeKind::TextError
+        | TypeKind::CharsetError
         | TypeKind::IndexError
         | TypeKind::FsError
         | TypeKind::EnvError
@@ -8591,6 +8627,7 @@ fn is_aggregate_type(program: &Program, ty: Type) -> bool {
         | TypeKind::Result(_, _)
         | TypeKind::NumericError
         | TypeKind::TextError
+        | TypeKind::CharsetError
         | TypeKind::IndexError
         | TypeKind::FsError
         | TypeKind::EnvError

@@ -965,3 +965,31 @@ fn checker_diagnostic_limit_is_bounded() {
             .any(|diagnostic| diagnostic.code == DiagnosticCode::E0004)
     );
 }
+
+#[test]
+fn charset_decode_rejects_wrong_operand_types_and_arity() {
+    for (call, code, span) in [
+        (
+            "text.decode(false, \"utf-8\")",
+            DiagnosticCode::E2001,
+            "false",
+        ),
+        ("text.decode(bytes, true)", DiagnosticCode::E2001, "true"),
+        (
+            "text.decode(bytes)",
+            DiagnosticCode::E2006,
+            "text.decode(bytes)",
+        ),
+    ] {
+        let binding = if call.contains("bytes") {
+            "bytes"
+        } else {
+            "_bytes"
+        };
+        let source = format!(
+            "import std.text\n\nfn decode({binding}: Bytes) -> Unit {{\n    let _result = {call}\n}}\n"
+        );
+        let result = check(&analyze_one(&source));
+        assert_eq!(diagnostics(&source, &result), [(code, span)]);
+    }
+}

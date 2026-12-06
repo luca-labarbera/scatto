@@ -970,3 +970,10 @@ The caller supplies the static `Array<String>` descriptor and writable 24-byte
 result storage. The existing Result layout stores either the Array pointer or
 a `JsonError`. The caller roots the document and the runtime roots the
 zero-initialized array while it copies the decoded names.
+
+## Bounded charset decoding (ABI 0.42.0, D181)
+
+`scatto_rt_text_decode(Bytes*, String*, output)` reads two rooted managed
+operands and writes the existing 16-byte String result layout. The error
+payload uses tags 0 (UnknownEncoding), 1 (InvalidSequence) and 2 (Limit).
+The caller roots both operands across the String allocation. No adapter changes.

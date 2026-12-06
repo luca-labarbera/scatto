@@ -15,6 +15,7 @@ std.num.to_i32(n: Int) -> Result<I32, NumericError>
 std.text.char_count(s: String) -> Int
 std.text.slice_bytes(s: String, start: Int, end: Int) -> Result<String, TextError>
 std.text.from_utf8(b: Bytes) -> Result<String, TextError>
+std.text.decode(input: Bytes, charset: String) -> Result<String, CharsetError>
 std.text.to_utf8(s: String) -> Bytes
 std.array.empty<T>() -> Array<T>
 std.array.len<T>(xs: Array<T>) -> Int

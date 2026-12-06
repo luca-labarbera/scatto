@@ -1,5 +1,26 @@
 # Implementation status
 
+## X3.14 bounded charset decoding (D181 / ADR 0143)
+
+`std.text.decode(Bytes, String)` decodes UTF-8, Windows-1252 and UTF-16 to a
+managed String. A supported BOM takes precedence over the declared charset.
+Input and output each have a 16 MiB limit. `CharsetError` distinguishes an
+unknown label, malformed bytes and a size limit. HTTP and HTML charset
+discovery are outside this first implementation.
+
+Local macOS arm64 checks with Rust 1.97.1 and the existing SSD target
+`/Volumes/SSD/Codex/scatto/target-d174-map-remove`:
+
+- `./scripts/cargo test --locked --offline -p scatto-runtime -p scatto-types -p scatto-cli charset`: four tests passed, including the native fixture under GC stress and checker diagnostic spans.
+- `./scripts/cargo test --locked --offline -p scatto-abi --lib runtime_symbol_inventory_matches_docs_22`: 1 passed.
+- `./scripts/cargo test --locked --offline -p scatto-runtime --test p_ticket_docs`: 3 passed.
+- `./scripts/cargo clippy --workspace --all-targets --locked --offline -- -D warnings`: exit 0.
+- `./scripts/cargo fmt --all -- --check`, `python3 scripts/check_markdown_links.py` and `git diff --check`: exit 0.
+
+ABI 0.42.0 is reserved after D180's ABI 0.41.0. Integration and the full
+workspace gate on the combined base are pending.
+
+
 ## BE-03 Map key membership proposal
 
 `std.map.contains_key<K: Hash,V>(Map<K,V>, K) -> Bool` is implemented on main

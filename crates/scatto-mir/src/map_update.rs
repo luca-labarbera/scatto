@@ -294,6 +294,7 @@ pub(crate) fn instruction_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::ConsolePrintString { result, .. }
         | Inst::TextCharCount { result, .. }
         | Inst::TextFromUtf8 { result, .. }
+        | Inst::TextDecode { result, .. }
         | Inst::TextToUtf8 { result, .. }
         | Inst::TextSlice { result, .. }
         | Inst::ArrayEmpty { result, .. }
@@ -431,6 +432,7 @@ pub(crate) fn instruction_uses(instruction: &Inst) -> Vec<ValueId> {
         | Inst::TextCharCount { argument, .. }
         | Inst::TextFromUtf8 { argument, .. }
         | Inst::TextToUtf8 { argument, .. } => vec![*argument],
+        Inst::TextDecode { input, charset, .. } => vec![*input, *charset],
         Inst::TextSlice {
             string, start, end, ..
         } => vec![*string, *start, *end],

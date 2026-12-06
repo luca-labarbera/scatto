@@ -22,6 +22,7 @@ mod task;
 mod worker;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+mod charset;
 mod json;
 mod path;
 pub mod reactor;

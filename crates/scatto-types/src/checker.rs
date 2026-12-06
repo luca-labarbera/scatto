@@ -493,6 +493,7 @@ fn type_weight(types: &TypeTable, ty: Type, depth: usize) -> usize {
         | TypeKind::String
         | TypeKind::Bytes
         | TypeKind::TextError
+        | TypeKind::CharsetError
         | TypeKind::IndexError
         | TypeKind::FsError
         | TypeKind::EnvError
@@ -623,6 +624,7 @@ impl CallInference {
             | TypeKind::String
             | TypeKind::Bytes
             | TypeKind::TextError
+            | TypeKind::CharsetError
             | TypeKind::IndexError
             | TypeKind::FsError
             | TypeKind::EnvError
@@ -663,6 +665,7 @@ fn type_is_concrete(types: &TypeTable, ty: Type) -> bool {
         | TypeKind::String
         | TypeKind::Bytes
         | TypeKind::TextError
+        | TypeKind::CharsetError
         | TypeKind::IndexError
         | TypeKind::FsError
         | TypeKind::EnvError
@@ -2441,6 +2444,31 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 }
                 self.finish_constructor(constructor, Vec::new(), Ty::Known(Type::TextError))
             }
+            Constructor::CharsetError(_) => {
+                if !arguments.is_empty() {
+                    self.constructor_arity(0, arguments.len(), span);
+                }
+                if !type_arguments.is_empty() {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E2006,
+                        "CharsetError does not accept type arguments",
+                        Some(span.clone()),
+                    ));
+                }
+                if let Some(expected) = expected
+                    && expected
+                        .public()
+                        .is_some_and(|ty| type_is_concrete(self.types, ty))
+                {
+                    self.expect_type(
+                        Ty::Known(Type::CharsetError),
+                        expected,
+                        span,
+                        "constructor result",
+                    );
+                }
+                self.finish_constructor(constructor, Vec::new(), Ty::Known(Type::CharsetError))
+            }
             Constructor::IndexError(_) => {
                 if !arguments.is_empty() {
                     self.constructor_arity(0, arguments.len(), span);
@@ -4042,6 +4070,14 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     None
                 }
             }
+            Constructor::CharsetError(_) => {
+                if matches!(self.types.kind(expected_type), TypeKind::CharsetError) {
+                    Some(Vec::new())
+                } else {
+                    self.invalid_pattern(expected, span);
+                    None
+                }
+            }
             Constructor::IndexError(_) => {
                 if matches!(self.types.kind(expected_type), TypeKind::IndexError) {
                     Some(Vec::new())
@@ -4361,6 +4397,25 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     ),
                     (
                         Constructor::TextError(scatto_hir::TextErrorVariant::OutOfRange),
+                        Vec::new(),
+                    ),
+                ],
+                rest,
+                budget,
+            ),
+            TypeKind::CharsetError => self.constructor_rows_exhaustive(
+                rows,
+                &[
+                    (
+                        Constructor::CharsetError(scatto_hir::CharsetErrorVariant::UnknownEncoding),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::CharsetError(scatto_hir::CharsetErrorVariant::InvalidSequence),
+                        Vec::new(),
+                    ),
+                    (
+                        Constructor::CharsetError(scatto_hir::CharsetErrorVariant::Limit),
                         Vec::new(),
                     ),
                 ],
@@ -6059,6 +6114,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             | TypeKind::String
             | TypeKind::Bytes
             | TypeKind::TextError
+            | TypeKind::CharsetError
             | TypeKind::IndexError
             | TypeKind::FsError
             | TypeKind::EnvError

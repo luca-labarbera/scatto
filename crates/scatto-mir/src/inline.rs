@@ -796,6 +796,7 @@ fn inst_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::ConsolePrintString { result, .. }
         | Inst::TextCharCount { result, .. }
         | Inst::TextFromUtf8 { result, .. }
+        | Inst::TextDecode { result, .. }
         | Inst::TextToUtf8 { result, .. }
         | Inst::TextSlice { result, .. }
         | Inst::ArrayEmpty { result, .. }
@@ -943,6 +944,7 @@ fn inst_uses(instruction: &Inst) -> Vec<ValueId> {
         | Inst::TextCharCount { argument, .. }
         | Inst::TextFromUtf8 { argument, .. }
         | Inst::TextToUtf8 { argument, .. } => vec![*argument],
+        Inst::TextDecode { input, charset, .. } => vec![*input, *charset],
         Inst::TextSlice {
             string, start, end, ..
         } => vec![*string, *start, *end],
@@ -1150,6 +1152,10 @@ fn remap_instruction(mut instruction: Inst, remap: &BTreeMap<ValueId, ValueId>) 
         | Inst::TextCharCount { argument, .. }
         | Inst::TextFromUtf8 { argument, .. }
         | Inst::TextToUtf8 { argument, .. } => apply(argument),
+        Inst::TextDecode { input, charset, .. } => {
+            apply(input);
+            apply(charset);
+        }
         Inst::TextSlice {
             string, start, end, ..
         } => {

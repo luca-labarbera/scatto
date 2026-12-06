@@ -1059,7 +1059,7 @@ fn version_json_is_machine_readable_and_clean() {
         ["abi", "compiler", "edition", "schema", "std", "target"]
     );
     assert_eq!(object["compiler"], "0.1.0");
-    assert_eq!(object["abi"], "0.41.0");
+    assert_eq!(object["abi"], "0.42.0");
     assert_eq!(object["std"], "0.1.0");
     assert_eq!(object["schema"], 1);
     assert_eq!(object["edition"], "2026");
@@ -3233,6 +3233,34 @@ fn native_whole_file_reads_are_bounded_and_enforce_manifest_roots() {
 }
 
 #[test]
+fn charset_decoding_builds_and_runs_natively() {
+    let project = TempProject::new("decode-charset");
+    project.write(
+        "scatto.toml",
+        "[package]\nname = \"temp_project\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n\n[permissions]\nfilesystem_read = [\"./cp1252.bin\", \"./bom.bin\", \"./utf16.bin\"]\n",
+    );
+    fs::write(project.root.join("cp1252.bin"), b"\x80\x93\xe8\x94").unwrap();
+    fs::write(project.root.join("bom.bin"), b"\xef\xbb\xbfcaf\xc3\xa9").unwrap();
+    fs::write(project.root.join("utf16.bin"), b"\xfe\xff\xd8\x3d\xde\x00").unwrap();
+    project.source(include_str!("fixtures/charset/src/main.sctt"));
+
+    let run = project.command_with_env(
+        &["run", "--allow", "filesystem_read"],
+        &[("SCATTO_GC_STRESS", "1")],
+    );
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(run.stdout).unwrap(),
+        "€“è”\ncafé\n😀\ninvalid\nunknown\n"
+    );
+    assert!(run.stderr.is_empty());
+}
+
+#[test]
 fn native_atomic_write_replaces_a_file_under_write_roots() {
     let project = TempProject::new("atomic-write");
     std::fs::create_dir_all(project.root.join("data")).unwrap();
@@ -3539,7 +3567,7 @@ fn doctor_json_reports_stable_checks_without_mutating_the_cache() {
     assert_eq!(report["schema"], 1);
     assert_eq!(report["overall"], "ok");
     assert_eq!(report["compiler"]["version"], "0.1.0");
-    assert_eq!(report["compiler"]["abi"], "0.41.0");
+    assert_eq!(report["compiler"]["abi"], "0.42.0");
     let checks = report["checks"].as_array().unwrap();
     let ids = checks
         .iter()

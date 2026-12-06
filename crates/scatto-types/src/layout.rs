@@ -204,7 +204,7 @@ fn type_layout(
         TypeKind::Task(_) => (8, 8),
         TypeKind::JsonValue => (16, 8),
         TypeKind::NumericError => tagged_layout(0, 1)?,
-        TypeKind::TextError => tagged_layout(0, 1)?,
+        TypeKind::TextError | TypeKind::CharsetError => tagged_layout(0, 1)?,
         TypeKind::IndexError => tagged_layout(0, 1)?,
         TypeKind::FsError => tagged_layout(0, 1)?,
         TypeKind::EnvError => tagged_layout(0, 1)?,

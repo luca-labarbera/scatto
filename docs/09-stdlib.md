@@ -273,6 +273,16 @@ discovery, automatic startup execution, checksum guarantee or down migration.
 See the `.sctt` integration example and [STATUS.md](../STATUS.md) for the
 verified application-owned pattern.
 
+## Bounded charset decoding (X3.14)
+
+`std.text.decode(Bytes, String) -> Result<String, CharsetError>` handles UTF-8,
+Windows-1252 and UTF-16 LE/BE. A supported BOM selects the decoder and is
+removed. Otherwise the supplied charset selects the decoder, with an empty
+label defaulting to UTF-8. Both input and UTF-8 output are capped at 16 MiB.
+The closed errors are `UnknownEncoding`, `InvalidSequence` and `Limit`.
+See [ADR 0143](../adr/0143-bounded-charset-decoding.md) for accepted labels and
+the boundary with HTTP and HTML charset discovery.
+
 ## JSON design
 
 ADR 0028 resolves G024 provisionally for this slice by implementing the more
