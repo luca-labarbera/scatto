@@ -22,7 +22,7 @@ use scatto_mir::{
     Terminator, TrapCode, Type, TypeKind, UnaryOp, ValueId,
 };
 
-mod json_decode;
+mod json_codec;
 
 use super::{CodegenError, is_supported_target};
 
@@ -311,6 +311,7 @@ struct RuntimeIds {
     json_is_null: FuncId,
     json_build: FuncId,
     json_decode: FuncId,
+    json_encode: FuncId,
     toml_parse: FuncId,
     toml_get: FuncId,
     toml_apply_schema: FuncId,
@@ -426,6 +427,7 @@ struct RuntimeRefs {
     json_is_null: FuncRef,
     json_build: FuncRef,
     json_decode: FuncRef,
+    json_encode: FuncRef,
     toml_parse: FuncRef,
     toml_get: FuncRef,
     toml_apply_schema: FuncRef,
@@ -624,25 +626,25 @@ fn emit_program_object_with_profile_and_trusted_access(
     let async_polls = collect_async_polls(program, &declared);
     let string_data = declare_string_data(&mut module, program)?;
     let root_descriptors = declare_root_descriptors(&mut module, program, &layouts)?;
-    let managed_descriptors = declare_managed_descriptors(&mut module, program, &layouts)?;
-    let json_decode_descriptors = JsonDecodeDescriptors {
-        ids: json_decode::declare_json_decode_descriptors(
+    let (json_decode_targets, json_encode_targets) = json_codec_targets(program);
+    let managed_descriptors = declare_managed_descriptors(
+        &mut module,
+        program,
+        &layouts,
+        json_decode_targets
+            .iter()
+            .chain(json_encode_targets.iter())
+            .copied(),
+    )?;
+    let json_descriptors = JsonDescriptors {
+        ids: json_codec::declare_json_descriptors(
             &mut module,
             program,
             &layouts,
             &root_descriptors,
             &managed_descriptors,
-            program.functions.iter().flat_map(|function| {
-                function.blocks.iter().flat_map(|block| {
-                    block
-                        .instructions
-                        .iter()
-                        .filter_map(|instruction| match instruction {
-                            Inst::JsonDecode { target, .. } => Some(*target),
-                            _ => None,
-                        })
-                })
-            }),
+            json_decode_targets,
+            json_encode_targets,
         )?,
     };
     let export_target = if let Some(export) = export {
@@ -675,7 +677,7 @@ fn emit_program_object_with_profile_and_trusted_access(
         string_data: &string_data,
         root_descriptors: &root_descriptors,
         managed_descriptors: &managed_descriptors,
-        json_decode_descriptors: &json_decode_descriptors,
+        json_descriptors: &json_descriptors,
         declared: &declared,
         async_polls: &async_polls,
         array_updates: &array_updates,
@@ -747,7 +749,7 @@ fn define_async_poll(
         string_data,
         root_descriptors,
         managed_descriptors,
-        json_decode_descriptors,
+        json_descriptors,
         declared,
         async_polls,
         array_updates,
@@ -887,6 +889,7 @@ fn define_async_poll(
             json_is_null: module.declare_func_in_func(runtime_ids.json_is_null, builder.func),
             json_build: module.declare_func_in_func(runtime_ids.json_build, builder.func),
             json_decode: module.declare_func_in_func(runtime_ids.json_decode, builder.func),
+            json_encode: module.declare_func_in_func(runtime_ids.json_encode, builder.func),
             toml_parse: module.declare_func_in_func(runtime_ids.toml_parse, builder.func),
             toml_get: module.declare_func_in_func(runtime_ids.toml_get, builder.func),
             toml_apply_schema: module
@@ -974,7 +977,7 @@ fn define_async_poll(
             .iter()
             .map(|(ty, data)| (*ty, module.declare_data_in_func(*data, builder.func)))
             .collect::<BTreeMap<_, _>>();
-        let json_decode_globals = json_decode_descriptors
+        let json_descriptor_globals = json_descriptors
             .ids
             .iter()
             .map(|(ty, data)| (*ty, module.declare_data_in_func(*data, builder.func)))
@@ -1046,7 +1049,7 @@ fn define_async_poll(
             runtime_refs: &runtime_refs,
             string_globals: &string_globals,
             managed_globals: &managed_globals,
-            json_decode_globals: &json_decode_globals,
+            json_descriptor_globals: &json_descriptor_globals,
             frame_globals: &frame_globals,
             frame_zero_globals: &frame_zero_globals,
             roots: &roots,
@@ -1133,7 +1136,7 @@ struct ManagedDescriptors {
     ids: BTreeMap<Type, DataId>,
 }
 
-struct JsonDecodeDescriptors {
+struct JsonDescriptors {
     ids: BTreeMap<Type, DataId>,
 }
 
@@ -1199,6 +1202,28 @@ fn declare_string_data(
         }
     }
     Ok(StringData { ids })
+}
+
+fn json_codec_targets(program: &Program) -> (Vec<Type>, Vec<Type>) {
+    let mut decode = std::collections::BTreeSet::new();
+    let mut encode = std::collections::BTreeSet::new();
+    for instruction in program
+        .functions
+        .iter()
+        .flat_map(|function| &function.blocks)
+        .flat_map(|block| &block.instructions)
+    {
+        match instruction {
+            Inst::JsonDecode { target, .. } => {
+                decode.insert(*target);
+            }
+            Inst::JsonEncode { target, .. } => {
+                encode.insert(*target);
+            }
+            _ => {}
+        }
+    }
+    (decode.into_iter().collect(), encode.into_iter().collect())
 }
 
 fn declare_root_descriptors(
@@ -1269,6 +1294,7 @@ fn declare_managed_descriptors(
     module: &mut ObjectModule,
     program: &Program,
     layouts: &Layouts,
+    additional_types: impl IntoIterator<Item = Type>,
 ) -> Result<ManagedDescriptors, CodegenError> {
     let mut all_types = std::collections::BTreeSet::new();
     for function in &program.functions {
@@ -1282,6 +1308,9 @@ fn declare_managed_descriptors(
         for ty in managed_value_types(program, layouts, function)?.into_values() {
             collect_container_types(layouts, ty, &mut all_types, 0)?;
         }
+    }
+    for ty in additional_types {
+        collect_container_types(layouts, ty, &mut all_types, 0)?;
     }
 
     let mut ids = BTreeMap::new();
@@ -2145,6 +2174,7 @@ fn instruction_result_type(
             result_type,
             ..
         } => (*result, *result_type),
+        Inst::JsonEncode { result, .. } => (*result, Type::StringJsonResult),
         Inst::JsonBuild { result, .. } => (*result, Type::JsonValueResult),
         Inst::JsonHasField { result, .. } => (*result, Type::BoolJsonResult),
         Inst::JsonStringify { result, .. } | Inst::JsonAsString { result, .. } => {
@@ -2862,7 +2892,7 @@ struct MirFunctionInputs<'a> {
     string_data: &'a StringData,
     root_descriptors: &'a RootDescriptors,
     managed_descriptors: &'a ManagedDescriptors,
-    json_decode_descriptors: &'a JsonDecodeDescriptors,
+    json_descriptors: &'a JsonDescriptors,
     declared: &'a [DeclaredFunction],
     async_polls: &'a AsyncPolls,
     array_updates: &'a scatto_mir::ArrayUpdatePlan,
@@ -2888,7 +2918,7 @@ fn define_mir_function(
         string_data,
         root_descriptors,
         managed_descriptors,
-        json_decode_descriptors,
+        json_descriptors,
         declared,
         async_polls,
         array_updates,
@@ -3018,6 +3048,7 @@ fn define_mir_function(
             json_is_null: module.declare_func_in_func(runtime_ids.json_is_null, builder.func),
             json_build: module.declare_func_in_func(runtime_ids.json_build, builder.func),
             json_decode: module.declare_func_in_func(runtime_ids.json_decode, builder.func),
+            json_encode: module.declare_func_in_func(runtime_ids.json_encode, builder.func),
             toml_parse: module.declare_func_in_func(runtime_ids.toml_parse, builder.func),
             toml_get: module.declare_func_in_func(runtime_ids.toml_get, builder.func),
             toml_apply_schema: module
@@ -3105,7 +3136,7 @@ fn define_mir_function(
             .iter()
             .map(|(ty, data)| (*ty, module.declare_data_in_func(*data, builder.func)))
             .collect::<BTreeMap<_, _>>();
-        let json_decode_globals = json_decode_descriptors
+        let json_descriptor_globals = json_descriptors
             .ids
             .iter()
             .map(|(ty, data)| (*ty, module.declare_data_in_func(*data, builder.func)))
@@ -3223,7 +3254,7 @@ fn define_mir_function(
             runtime_refs: &runtime_refs,
             string_globals: &string_globals,
             managed_globals: &managed_globals,
-            json_decode_globals: &json_decode_globals,
+            json_descriptor_globals: &json_descriptor_globals,
             frame_globals: &frame_globals,
             frame_zero_globals: &frame_zero_globals,
             roots: &roots,
@@ -3412,7 +3443,7 @@ struct FunctionEmitter<'a, 'b> {
     runtime_refs: &'a RuntimeRefs,
     string_globals: &'a BTreeMap<ValueId, GlobalValue>,
     managed_globals: &'a BTreeMap<Type, GlobalValue>,
-    json_decode_globals: &'a BTreeMap<Type, GlobalValue>,
+    json_descriptor_globals: &'a BTreeMap<Type, GlobalValue>,
     frame_globals: &'a BTreeMap<FunctionId, GlobalValue>,
     frame_zero_globals: &'a BTreeMap<FunctionId, GlobalValue>,
     roots: &'a FunctionRoots,
@@ -5617,16 +5648,16 @@ impl FunctionEmitter<'_, '_> {
                     ));
                 }
                 let input = self.scalar(*input)?;
-                let descriptor =
-                    self.json_decode_globals
-                        .get(target)
-                        .copied()
-                        .ok_or_else(|| {
-                            CodegenError::Internal(format!(
-                                "JSON decode target `{}` has no descriptor",
-                                self.program.types.name(*target)
-                            ))
-                        })?;
+                let descriptor = self
+                    .json_descriptor_globals
+                    .get(target)
+                    .copied()
+                    .ok_or_else(|| {
+                        CodegenError::Internal(format!(
+                            "JSON decode target `{}` has no descriptor",
+                            self.program.types.name(*target)
+                        ))
+                    })?;
                 let descriptor = self.builder.ins().symbol_value(types::I64, descriptor);
                 let slot = self.text_result_slot(*result_type)?;
                 let output = self.builder.ins().stack_addr(types::I64, slot, 0);
@@ -5635,6 +5666,48 @@ impl FunctionEmitter<'_, '_> {
                     .call(self.runtime_refs.json_decode, &[input, descriptor, output]);
                 let value = self.builder.ins().stack_addr(types::I64, slot, 0);
                 self.define(*result, MachineValue::Aggregate(value), *result_type)
+            }
+            Inst::JsonEncode {
+                result,
+                input,
+                target,
+            } => {
+                if self.value_type(*input)? != *target {
+                    return Err(CodegenError::Internal(
+                        "json.encode target changed from the input type after MIR verification"
+                            .to_owned(),
+                    ));
+                }
+                let input_layout = self.layouts.layout(*target).ok_or_else(|| {
+                    CodegenError::Internal("json.encode target has no native layout".to_owned())
+                })?;
+                let input = if input_layout.size() == 0 {
+                    self.builder.ins().iconst(types::I64, 0)
+                } else {
+                    self.value_address(*input)?
+                };
+                let descriptor = self
+                    .json_descriptor_globals
+                    .get(target)
+                    .copied()
+                    .ok_or_else(|| {
+                        CodegenError::Internal(format!(
+                            "JSON encode target `{}` has no descriptor",
+                            self.program.types.name(*target)
+                        ))
+                    })?;
+                let descriptor = self.builder.ins().symbol_value(types::I64, descriptor);
+                let slot = self.text_result_slot(Type::StringJsonResult)?;
+                let output = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.builder
+                    .ins()
+                    .call(self.runtime_refs.json_encode, &[input, descriptor, output]);
+                let value = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.define(
+                    *result,
+                    MachineValue::Aggregate(value),
+                    Type::StringJsonResult,
+                )
             }
             Inst::JsonBuild {
                 result,
@@ -7826,18 +7899,18 @@ impl FunctionEmitter<'_, '_> {
         if is_aggregate_type(self.program, ty) {
             return self.aggregate_address(value);
         }
-        let machine_type = machine_type(self.program, ty).ok_or_else(|| {
-            CodegenError::Internal("value has no machine type for container storage".to_owned())
-        })?;
         let layout = self.layouts.layout(ty).ok_or_else(|| {
             CodegenError::Internal("value has no layout for container storage".to_owned())
         })?;
         let slot = create_stack_slot(self.builder, layout);
         let scalar = self.scalar(value)?;
+        let address = self.builder.ins().stack_addr(types::I64, slot, 0);
+        // Cranelift lowers stack_store using its controlling type as the
+        // address width. Keep the address I64 even for Bool or narrow numbers.
         self.builder
             .ins()
-            .stack_store(machine_type, scalar, slot, 0);
-        Ok(self.builder.ins().stack_addr(types::I64, slot, 0))
+            .store(MemFlagsData::trusted(), scalar, address, 0);
+        Ok(address)
     }
 
     fn option_from_address(
@@ -8701,6 +8774,13 @@ fn declare_runtime_imports(
         json_decode: import(
             module,
             scatto_abi::RUNTIME_JSON_DECODE_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I64],
+            None,
+        )?,
+        json_encode: import(
+            module,
+            scatto_abi::RUNTIME_JSON_ENCODE_SYMBOL,
             call_conv,
             &[types::I64, types::I64, types::I64],
             None,

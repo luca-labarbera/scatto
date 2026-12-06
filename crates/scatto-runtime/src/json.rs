@@ -14,6 +14,8 @@ use crate::{
 
 mod build;
 mod decode;
+mod descriptor;
+mod encode;
 
 const JSON_MAX_DEPTH: usize = 128;
 const JSON_MAX_NODES: usize = 1_000_000;
@@ -1504,12 +1506,19 @@ fn write_escaped(
     document: &JsonDocument,
     index: u32,
 ) -> Result<(), JsonFailure> {
+    emit_escaped(bytes, |chunk| push_bytes(output, chunk, document, index))
+}
+
+fn emit_escaped(
+    bytes: &[u8],
+    mut emit: impl FnMut(&[u8]) -> Result<(), JsonFailure>,
+) -> Result<(), JsonFailure> {
     let mut chunk_start = 0;
     for (position, &byte) in bytes.iter().enumerate() {
         if !matches!(byte, b'"' | b'\\' | 0x00..=0x1f) {
             continue;
         }
-        push_bytes(output, &bytes[chunk_start..position], document, index)?;
+        emit(&bytes[chunk_start..position])?;
         let escape: &[u8] = match byte {
             b'"' => b"\\\"",
             b'\\' => b"\\\\",
@@ -1523,16 +1532,16 @@ fn write_escaped(
                 let mut escaped = *b"\\u0000";
                 escaped[4] = HEX[(byte >> 4) as usize];
                 escaped[5] = HEX[(byte & 0x0f) as usize];
-                push_bytes(output, &escaped, document, index)?;
+                emit(&escaped)?;
                 chunk_start = position + 1;
                 continue;
             }
             _ => unreachable!("escape predicate only admits JSON escape bytes"),
         };
-        push_bytes(output, escape, document, index)?;
+        emit(escape)?;
         chunk_start = position + 1;
     }
-    push_bytes(output, &bytes[chunk_start..], document, index)
+    emit(&bytes[chunk_start..])
 }
 
 #[cfg(test)]

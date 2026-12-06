@@ -256,6 +256,10 @@ impl Layouts {
                             roots.insert(*target);
                             roots.insert(*result_type);
                         }
+                        crate::Inst::JsonEncode { target, .. } => {
+                            roots.insert(*target);
+                            roots.insert(Type::StringJsonResult);
+                        }
                         crate::Inst::HttpDefaults { .. } => {
                             roots.insert(crate::Type::RequestOptions);
                         }

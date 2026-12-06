@@ -334,7 +334,9 @@ D203/ADR 0167 adds pure `json.decode<T>(String) -> Result<T, JsonError>`.
 It uses a compiler-generated descriptor for the explicit concrete target.
 The [library guide](17-library-api.md#typed-json-decoding) specifies the wire
 shapes, public field rules and path-aware errors. Use `object_keys` and `field`
-when inspecting an object dynamically. Generic encoding remains staged.
+when inspecting an object dynamically. D206/ADR 0170 adds pure `json.encode<T>`
+with the same wire profile, compact output and bounds for a typed round-trip.
+See the [encoding guide](17-library-api.md#typed-json-encoding).
 
 ## HTML
 

@@ -1,8 +1,8 @@
-use super::super::{ErrorKind, JSON_MAX_NODES};
+use super::super::ErrorKind;
 use crate::{
-    GC_MAX_ALLOCATION, KEY_KIND_STRING, OBJECT_KIND_ARRAY, OBJECT_KIND_MAP, align_up,
-    allocate_array, allocate_map, array_layout, array_payload_size, map_geometry_with_layout,
-    map_layout, map_rebuild_table, runtime_failure, table_capacity_for, validate_object_descriptor,
+    GC_MAX_ALLOCATION, KEY_KIND_STRING, OBJECT_KIND_ARRAY, OBJECT_KIND_MAP, allocate_array,
+    allocate_map, array_layout, array_payload_size, map_geometry_with_layout, map_layout,
+    map_payload_size, map_rebuild_table, runtime_failure, validate_object_descriptor,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -73,23 +73,7 @@ pub(super) fn allocate_map_parts(
         runtime_failure("scatto runtime: JSON decode Map value size mismatch\n");
     }
 
-    // At most one entry per parsed node. This also bounds the rounded table
-    // capacity below u32::MAX before asking for the common native geometry.
-    if length > JSON_MAX_NODES {
-        return Err(ErrorKind::Limit);
-    }
-    let table_capacity = table_capacity_for(length);
-    let entries_end = length
-        .checked_mul(stride)
-        .and_then(|bytes| entries_offset.checked_add(bytes))
-        .ok_or(ErrorKind::Limit)?;
-    let table_offset = align_up(entries_end, 4).ok_or(ErrorKind::Limit)?;
-    let table_bytes = table_capacity
-        .checked_mul(std::mem::size_of::<u32>())
-        .ok_or(ErrorKind::Limit)?;
-    let payload_size = table_offset
-        .checked_add(table_bytes)
-        .ok_or(ErrorKind::Limit)?;
+    let payload_size = map_payload_size(entries_offset, stride, length).ok_or(ErrorKind::Limit)?;
     if payload_size > GC_MAX_ALLOCATION.min(remaining) {
         return Err(ErrorKind::Limit);
     }

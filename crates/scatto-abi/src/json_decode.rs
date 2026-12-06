@@ -1,4 +1,7 @@
-//! Versioned little-endian decoder graph emitted with a typed `json.decode` call.
+//! Versioned little-endian graph shared by the typed JSON codec.
+//!
+//! Header bytes 16..40 are the decoder's result layout. They are unused by
+//! the encoder and zero in descriptors emitted for encode-only types.
 
 pub const MAGIC: u32 = 0x4a44_4543;
 pub const VERSION: u16 = 1;

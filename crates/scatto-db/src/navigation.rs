@@ -576,6 +576,9 @@ fn builtin_markdown(analysis: &Analysis, builtin: BuiltinFunction) -> String {
     if builtin == BuiltinFunction::JsonDecode {
         return "```scatto\nfn decode<T>(text: String) -> Result<T, JsonError>\n```".to_owned();
     }
+    if builtin == BuiltinFunction::JsonEncode {
+        return "```scatto\nfn encode<T>(value: T) -> Result<String, JsonError>\n```".to_owned();
+    }
     let parameters = builtin
         .parameter_types()
         .iter()
@@ -802,8 +805,8 @@ fn main() -> Unit {
     }
 
     #[test]
-    fn hover_shows_the_generic_json_decoder_signature() {
-        let source = "import std.json as json\nfn main() -> Unit { let _value = json.decode<Int>(\"42\") }\n";
+    fn hover_shows_the_generic_json_codec_signatures() {
+        let source = "import std.json as json\nfn main() -> Unit {\n    let _value = json.decode<Int>(\"42\")\n    let _text = json.encode(42)\n}\n";
         let analysis = analyze([scatto_hir::ModuleSource::new("src/main.sctt", source)]);
         let checked = check(&analysis);
         assert!(checked.program.is_some(), "{:?}", checked.diagnostics);
@@ -812,6 +815,12 @@ fn main() -> Unit {
         assert!(
             info.markdown
                 .contains("fn decode<T>(text: String) -> Result<T, JsonError>")
+        );
+        let offset = source.find("encode").unwrap() + 2;
+        let info = hover(&analysis, Some(&checked), "src/main.sctt", source, offset).unwrap();
+        assert!(
+            info.markdown
+                .contains("fn encode<T>(value: T) -> Result<String, JsonError>")
         );
     }
 

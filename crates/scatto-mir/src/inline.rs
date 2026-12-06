@@ -749,6 +749,7 @@ fn infer_value_types(
             Inst::TomlApplySchema { .. } => Some(Type::TomlSchemaResult),
             Inst::JsonBuild { .. } => Some(Type::JsonValueResult),
             Inst::JsonDecode { result_type, .. } => Some(*result_type),
+            Inst::JsonEncode { .. } => Some(Type::StringJsonResult),
             _ => None,
         };
         if let (Some(result), Some(ty)) = (inst_result(instruction), inferred) {
@@ -852,6 +853,7 @@ fn inst_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::RandomSecureBytes { result, .. }
         | Inst::JsonParse { result, .. }
         | Inst::JsonDecode { result, .. }
+        | Inst::JsonEncode { result, .. }
         | Inst::JsonStringify { result, .. }
         | Inst::JsonField { result, .. }
         | Inst::JsonHasField { result, .. }
@@ -1022,7 +1024,7 @@ fn inst_uses(instruction: &Inst) -> Vec<ValueId> {
         Inst::EnvGet { name, .. } => vec![*name],
         Inst::RandomSecureBytes { length, .. } => vec![*length],
         Inst::JsonParse { input, .. } => vec![*input],
-        Inst::JsonDecode { input, .. } => vec![*input],
+        Inst::JsonDecode { input, .. } | Inst::JsonEncode { input, .. } => vec![*input],
         Inst::JsonBuild { arguments, .. } => arguments.clone(),
         Inst::TomlParse { input, .. } => vec![*input],
         Inst::TomlGetString { document, path, .. }
@@ -1284,7 +1286,9 @@ fn remap_instruction(mut instruction: Inst, remap: &BTreeMap<ValueId, ValueId>) 
         }
         Inst::EnvGet { name, .. } => apply(name),
         Inst::RandomSecureBytes { length, .. } => apply(length),
-        Inst::JsonParse { input, .. } | Inst::JsonDecode { input, .. } => apply(input),
+        Inst::JsonParse { input, .. }
+        | Inst::JsonDecode { input, .. }
+        | Inst::JsonEncode { input, .. } => apply(input),
         Inst::TomlParse { input, .. } => apply(input),
         Inst::TomlGetString { document, path, .. }
         | Inst::TomlGetInt { document, path, .. }

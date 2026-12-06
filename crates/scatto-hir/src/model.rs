@@ -1040,6 +1040,7 @@ pub enum BuiltinFunction {
     RandomSecureBytes,
     JsonParse,
     JsonDecode,
+    JsonEncode,
     JsonStringify,
     JsonField,
     JsonHasField,
@@ -1221,6 +1222,7 @@ impl BuiltinFunction {
         Self::RandomSecureBytes,
         Self::JsonParse,
         Self::JsonDecode,
+        Self::JsonEncode,
         Self::JsonStringify,
         Self::JsonField,
         Self::JsonHasField,
@@ -1398,6 +1400,7 @@ impl BuiltinFunction {
             Self::RandomSecureBytes => "secure_bytes",
             Self::JsonParse => "parse",
             Self::JsonDecode => "decode",
+            Self::JsonEncode => "encode",
             Self::JsonStringify => "stringify",
             Self::JsonField => "field",
             Self::JsonHasField => "has_field",
@@ -1572,6 +1575,7 @@ impl BuiltinFunction {
             Self::RandomSecureBytes => BuiltinModule::StdRandom,
             Self::JsonParse
             | Self::JsonDecode
+            | Self::JsonEncode
             | Self::JsonStringify
             | Self::JsonField
             | Self::JsonHasField
@@ -1765,6 +1769,9 @@ impl BuiltinFunction {
             Self::TimeSleep => &[Type::Int],
             Self::RandomSecureBytes => &[Type::Int],
             Self::JsonParse | Self::JsonDecode => &[Type::String],
+            // `encode`'s real parameter type is inferred from its value or
+            // supplied as a type argument by the checker.
+            Self::JsonEncode => &[Type::Error],
             Self::JsonNull | Self::JsonArray | Self::JsonObject => &[],
             Self::JsonBoolValue => &[Type::Bool],
             Self::JsonIntValue => &[Type::Int],
@@ -1977,7 +1984,7 @@ impl BuiltinFunction {
             Self::RegexReplaceAll => Type::RegexStringResult,
             Self::JsonHasField => Type::BoolJsonResult,
             Self::JsonObjectKeys => Type::StringArrayJsonResult,
-            Self::JsonStringify | Self::JsonAsString => Type::StringJsonResult,
+            Self::JsonEncode | Self::JsonStringify | Self::JsonAsString => Type::StringJsonResult,
             Self::JsonAsInt | Self::JsonArrayLen | Self::JsonObjectLen => Type::IntJsonResult,
             Self::JsonAsBool => Type::BoolJsonResult,
             Self::JsonAsFloat => Type::FloatJsonResult,
@@ -2152,6 +2159,7 @@ impl BuiltinFunction {
             Self::RandomSecureBytes => &[Effect::Random],
             Self::JsonParse
             | Self::JsonDecode
+            | Self::JsonEncode
             | Self::JsonStringify
             | Self::JsonField
             | Self::JsonHasField
@@ -2359,6 +2367,7 @@ impl BuiltinFunction {
             (BuiltinModule::StdRandom, "secure_bytes") => Some(Self::RandomSecureBytes),
             (BuiltinModule::StdJson, "parse") => Some(Self::JsonParse),
             (BuiltinModule::StdJson, "decode") => Some(Self::JsonDecode),
+            (BuiltinModule::StdJson, "encode") => Some(Self::JsonEncode),
             (BuiltinModule::StdJson, "stringify") => Some(Self::JsonStringify),
             (BuiltinModule::StdJson, "field") => Some(Self::JsonField),
             (BuiltinModule::StdJson, "has_field") => Some(Self::JsonHasField),

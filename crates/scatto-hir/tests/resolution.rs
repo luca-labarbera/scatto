@@ -767,6 +767,46 @@ fn main(text: String) -> Result<Int, JsonError> {
 }
 
 #[test]
+fn std_json_encode_resolves_to_a_pure_inferable_generic_builtin() {
+    let analysis = analyze_sources(&[(
+        "src/main.sctt",
+        r#"import std.json
+
+fn main(value: Int) -> Unit {
+    let _explicit = json.encode<Int>(value)
+    let _inferred = json.encode(value)
+}
+"#,
+    )]);
+
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:?}",
+        analysis.diagnostics
+    );
+    let main = function(&analysis, "src/main.sctt", "main");
+    assert_eq!(
+        calls(main),
+        [
+            CallTarget::Builtin(BuiltinFunction::JsonEncode),
+            CallTarget::Builtin(BuiltinFunction::JsonEncode),
+        ]
+    );
+    assert_eq!(BuiltinFunction::JsonEncode.module(), BuiltinModule::StdJson);
+    assert_eq!(BuiltinFunction::JsonEncode.name(), "encode");
+    assert_eq!(
+        BuiltinFunction::JsonEncode.parameter_types(),
+        &[Type::Error]
+    );
+    assert_eq!(
+        BuiltinFunction::JsonEncode.return_type(),
+        Type::StringJsonResult
+    );
+    assert_eq!(BuiltinFunction::JsonEncode.effects(), &[]);
+    assert_eq!(BuiltinFunction::JsonEncode.parameter_modes(), &[]);
+}
+
+#[test]
 fn std_json_constructors_resolve_to_pure_json_value_results() {
     let analysis = analyze_sources(&[(
         "src/main.sctt",

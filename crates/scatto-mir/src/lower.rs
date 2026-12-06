@@ -1657,6 +1657,32 @@ impl<'a> FunctionLowerer<'a> {
                             result_type: expression.ty,
                         })
                     }
+                    CallTarget::Builtin(BuiltinFunction::JsonEncode) => {
+                        let [input] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "json.encode requires exactly one checked argument",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let [argument] = arguments.as_slice() else {
+                            return Err(self.invalid(
+                                "json.encode requires exactly one checked argument",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        if expression.ty != Type::StringJsonResult {
+                            return Err(self.invalid(
+                                "json.encode result must be Result<String, JsonError>",
+                                Some(expression.span.clone()),
+                            ));
+                        }
+                        let result = self.new_value();
+                        self.emit_value(Inst::JsonEncode {
+                            result,
+                            input: *input,
+                            target: argument.ty,
+                        })
+                    }
                     CallTarget::Builtin(BuiltinFunction::TomlParse) => {
                         let [input] = values.as_slice() else {
                             return Err(self.invalid(
@@ -3494,6 +3520,7 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::RandomSecureBytes { result, .. }
             | Inst::JsonParse { result, .. }
             | Inst::JsonDecode { result, .. }
+            | Inst::JsonEncode { result, .. }
             | Inst::JsonStringify { result, .. }
             | Inst::JsonField { result, .. }
             | Inst::JsonHasField { result, .. }

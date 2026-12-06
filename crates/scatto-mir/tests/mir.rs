@@ -399,6 +399,7 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
                 | Inst::RandomSecureBytes { result, .. }
                 | Inst::JsonParse { result, .. }
                 | Inst::JsonDecode { result, .. }
+                | Inst::JsonEncode { result, .. }
                 | Inst::JsonBuild { result, .. }
                 | Inst::JsonStringify { result, .. }
                 | Inst::JsonField { result, .. }
@@ -1221,6 +1222,114 @@ fn decode_box(text: String) -> Result<Box<Int>, JsonError> {
 }
 
 #[test]
+fn json_encode_lowers_the_exact_input_type_and_roots_nested_target_layouts() {
+    let program = lower_source(
+        "\
+import std.json
+
+pub struct Envelope<T> {
+    pub items: Array<T>,
+    pub labels: Map<String, T>,
+}
+
+fn encode_int(value: Int) -> Result<String, JsonError> {
+    return json.encode<Int>(value)
+}
+
+fn encode_envelope(value: Envelope<Int>) -> Result<String, JsonError> {
+    return json.encode<Envelope<Int>>(value)
+}
+",
+    );
+
+    for (name, expected_target) in [
+        ("encode_int", Type::Int),
+        (
+            "encode_envelope",
+            function(&program, "encode_envelope").signature.parameters[0],
+        ),
+    ] {
+        let lowered = function(&program, name);
+        let target = lowered
+            .blocks
+            .iter()
+            .flat_map(|block| &block.instructions)
+            .find_map(|instruction| match instruction {
+                Inst::JsonEncode { target, .. } => Some(*target),
+                _ => None,
+            })
+            .expect("json.encode lowered to a typed MIR instruction");
+        assert_eq!(target, expected_target);
+        assert_eq!(lowered.signature.parameters[0], target);
+    }
+    assert_eq!(
+        function(&program, "encode_int").signature.return_type,
+        Type::StringJsonResult
+    );
+    assert_eq!(
+        function(&program, "encode_envelope").signature.return_type,
+        Type::StringJsonResult
+    );
+}
+
+#[test]
+fn verifier_rejects_malformed_json_encode_operands_and_wire_types() {
+    let wrong_input = single_function(
+        Signature {
+            parameters: Vec::new(),
+            return_type: Type::Unit,
+        },
+        Vec::new(),
+        vec![
+            Inst::Const {
+                result: ValueId::new(0),
+                value: Constant::Integer {
+                    value: 1,
+                    ty: Type::Int,
+                },
+            },
+            Inst::JsonEncode {
+                result: ValueId::new(1),
+                input: ValueId::new(0),
+                target: Type::String,
+            },
+        ],
+        Terminator::Return(None),
+    );
+    assert!(
+        verify(&wrong_input)
+            .unwrap_err()
+            .to_string()
+            .contains("json.encode input type must match target")
+    );
+
+    let unsupported_target = single_function(
+        Signature {
+            parameters: Vec::new(),
+            return_type: Type::Unit,
+        },
+        Vec::new(),
+        vec![
+            Inst::HttpDefaults {
+                result: ValueId::new(0),
+            },
+            Inst::JsonEncode {
+                result: ValueId::new(1),
+                input: ValueId::new(0),
+                target: Type::RequestOptions,
+            },
+        ],
+        Terminator::Return(None),
+    );
+    let error = verify(&unsupported_target).unwrap_err().to_string();
+    assert!(error.contains("json.encode target"), "{error}");
+    assert!(
+        error.contains("no supported JSON representation"),
+        "{error}"
+    );
+}
+
+#[test]
 fn verifier_rejects_malformed_json_decode_operands_and_wire_types() {
     let missing_input = single_function(
         Signature {
@@ -1504,6 +1613,40 @@ fn lowering_rejects_non_unary_checked_json_decode_call() {
     let error = lower(&checked).unwrap_err().to_string();
     assert!(
         error.contains("json.decode requires exactly one checked argument"),
+        "{error}"
+    );
+}
+
+#[test]
+fn lowering_rejects_non_unary_checked_json_encode_call() {
+    let analysis = analyze([ModuleSource::new(
+        "src/main.sctt",
+        "import std.json\nfn main(value: Int) -> Unit { let _text = json.encode<Int>(value) }\n",
+    )]);
+    let mut checked = check(&analysis)
+        .program
+        .expect("valid checked JSON encode call");
+    let statement = &mut checked.modules[0].functions[0].body.statements[0];
+    let CheckedStmt::Let { value, .. } = statement else {
+        panic!("expected a local initialized by json.encode");
+    };
+    let span = value.span.clone();
+    let CheckedExprKind::Call { target, arguments } = &mut value.kind else {
+        panic!("expected a checked builtin call");
+    };
+    assert_eq!(
+        *target,
+        scatto_hir::CallTarget::Builtin(scatto_hir::BuiltinFunction::JsonEncode)
+    );
+    arguments.push(CheckedExpr {
+        kind: CheckedExprKind::Int(0),
+        ty: Type::Int,
+        span,
+    });
+
+    let error = lower(&checked).unwrap_err().to_string();
+    assert!(
+        error.contains("json.encode requires exactly one checked argument"),
         "{error}"
     );
 }

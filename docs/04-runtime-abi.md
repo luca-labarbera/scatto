@@ -1102,3 +1102,19 @@ recursive child allocation. On error the native result is cleared before a
 path allocation, and the only published result is `Err(JsonError)`. The
 decoder descriptor and managed payload have separate bounds. This entry is
 part of the base runtime. See [ADR 0167](../adr/0167-json-typed-decoding.md).
+
+## Typed JSON encoding (ABI 0.52.0, D206)
+
+```text
+scatto_rt_json_encode(input: *const u8, descriptor: *const u8, output: *mut u8)
+```
+
+`input` is the address of the initialized native `T`. It may be null for a
+zero-sized layout. Managed values inside it remain rooted across the call.
+`output` points to a separate 24-byte `Result<String, JsonError>` slot. The
+encoder walks the same typed graph as the decoder, reading only scalar leaves,
+discriminants and selected fields. Bytes 16 through 39 of the header contain
+the optional decoder result layout and are zero for encode-only types.
+Traversal uses Rust-owned scratch memory. The final managed allocation
+produces the complete JSON String or the error path. See
+[ADR 0170](../adr/0170-json-typed-encoding.md).

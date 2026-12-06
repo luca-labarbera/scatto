@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use cranelift_module::{DataDescription, DataId, Linkage, Module};
 use cranelift_object::ObjectModule;
@@ -8,55 +8,72 @@ use scatto_mir::{
 
 use super::{CodegenError, ManagedDescriptors, RootDescriptors, as_u32, write_u16, write_u32};
 
-pub(super) fn declare_json_decode_descriptors(
+pub(super) fn declare_json_descriptors(
     module: &mut ObjectModule,
     program: &Program,
     layouts: &Layouts,
     root_descriptors: &RootDescriptors,
     managed_descriptors: &ManagedDescriptors,
-    targets: impl IntoIterator<Item = Type>,
+    decode_targets: impl IntoIterator<Item = Type>,
+    encode_targets: impl IntoIterator<Item = Type>,
 ) -> Result<BTreeMap<Type, DataId>, CodegenError> {
     let mut ids = BTreeMap::new();
-    let targets = targets.into_iter().collect::<BTreeSet<_>>();
+    let mut targets = BTreeMap::<Type, bool>::new();
+    for target in decode_targets {
+        targets.insert(target, true);
+    }
+    for target in encode_targets {
+        targets.entry(target).or_insert(false);
+    }
 
-    for (index, target) in targets.into_iter().enumerate() {
-        let result_type = program
-            .types
-            .result_type(target, Type::JsonError)
-            .ok_or_else(|| decode_error("decode target has no Result<T, JsonError> type"))?;
-        let result_layout = layouts
-            .layout(result_type)
-            .ok_or_else(|| decode_error("decode result type has no native layout"))?;
-        if result_layout.size() > scatto_abi::json_decode::MAX_SIZE {
-            return Err(decode_error(
-                "decode result exceeds the 1 MiB native layout limit",
-            ));
-        }
-        if !result_layout.align().is_power_of_two() || result_layout.align() > 16 {
-            return Err(decode_error(
-                "decode result alignment exceeds the runtime root descriptor limit",
-            ));
-        }
-        let root_id = root_descriptors
-            .ids
-            .get(&result_type)
-            .copied()
-            .ok_or_else(|| decode_error("decode result has no managed root descriptor"))?;
+    for (index, (target, decode_enabled)) in targets.into_iter().enumerate() {
+        let decode_result = if decode_enabled {
+            let result_type = program
+                .types
+                .result_type(target, Type::JsonError)
+                .ok_or_else(|| decode_error("decode target has no Result<T, JsonError> type"))?;
+            let result_layout = layouts
+                .layout(result_type)
+                .ok_or_else(|| decode_error("decode result type has no native layout"))?;
+            if result_layout.size() > scatto_abi::json_decode::MAX_SIZE {
+                return Err(decode_error(
+                    "decode result exceeds the 1 MiB native layout limit",
+                ));
+            }
+            if !result_layout.align().is_power_of_two() || result_layout.align() > 16 {
+                return Err(decode_error(
+                    "decode result alignment exceeds the runtime root descriptor limit",
+                ));
+            }
+            let root_id = root_descriptors
+                .ids
+                .get(&result_type)
+                .copied()
+                .ok_or_else(|| decode_error("decode result has no managed root descriptor"))?;
 
-        let ok_payload_offset = layouts
-            .variant_field_offset(result_type, 1, 0)
-            .ok_or_else(|| decode_error("decode success payload has no native offset"))?;
-        let err_payload_offset = layouts
-            .variant_field_offset(result_type, 0, 0)
-            .ok_or_else(|| decode_error("decode error payload has no native offset"))?;
-        if ok_payload_offset < std::mem::size_of::<u32>()
-            || err_payload_offset < std::mem::size_of::<u32>()
-            || err_payload_offset % 8 != 0
-        {
-            return Err(decode_error(
-                "decode result payload offsets violate the native enum layout",
-            ));
-        }
+            let ok_payload_offset = layouts
+                .variant_field_offset(result_type, 1, 0)
+                .ok_or_else(|| decode_error("decode success payload has no native offset"))?;
+            let err_payload_offset = layouts
+                .variant_field_offset(result_type, 0, 0)
+                .ok_or_else(|| decode_error("decode error payload has no native offset"))?;
+            if ok_payload_offset < std::mem::size_of::<u32>()
+                || err_payload_offset < std::mem::size_of::<u32>()
+                || err_payload_offset % 8 != 0
+            {
+                return Err(decode_error(
+                    "decode result payload offsets violate the native enum layout",
+                ));
+            }
+            Some((
+                result_layout,
+                ok_payload_offset,
+                err_payload_offset,
+                root_id,
+            ))
+        } else {
+            None
+        };
 
         let mut graph = DescriptorGraph::new(program, layouts, managed_descriptors);
         let root_node_offset = graph.append_node(target, 0)?;
@@ -67,21 +84,27 @@ pub(super) fn declare_json_decode_descriptors(
         write_u16(&mut graph.bytes, 6, 0)?;
         write_u32(&mut graph.bytes, 8, total_size_u32)?;
         write_u32(&mut graph.bytes, 12, as_u32(root_node_offset)?)?;
-        // The root descriptor pointer at offset 16 is emitted as a linker relocation below.
-        write_u32(&mut graph.bytes, 24, as_u32(result_layout.size())?)?;
-        write_u32(&mut graph.bytes, 28, as_u32(result_layout.align())?)?;
-        write_u32(&mut graph.bytes, 32, as_u32(ok_payload_offset)?)?;
-        write_u32(&mut graph.bytes, 36, as_u32(err_payload_offset)?)?;
+        if let Some((result_layout, ok_payload_offset, err_payload_offset, _)) = decode_result {
+            // Offset 16 and the remaining Result layout metadata are decode-only. Encode-only
+            // descriptors intentionally retain zeroes in bytes 16..40; the runtime encoder
+            // reads only the common header and graph.
+            write_u32(&mut graph.bytes, 24, as_u32(result_layout.size())?)?;
+            write_u32(&mut graph.bytes, 28, as_u32(result_layout.align())?)?;
+            write_u32(&mut graph.bytes, 32, as_u32(ok_payload_offset)?)?;
+            write_u32(&mut graph.bytes, 36, as_u32(err_payload_offset)?)?;
+        }
 
-        let symbol = format!("scatto_json_decode_descriptor_{index}");
+        let symbol = format!("scatto_json_codec_descriptor_{index}");
         let data_id = module
             .declare_data(&symbol, Linkage::Local, false, false)
             .map_err(|error| CodegenError::Module(error.to_string()))?;
         let mut description = DataDescription::new();
         description.define(graph.bytes.into_boxed_slice());
         description.set_align(8);
-        let root_global = module.declare_data_in_data(root_id, &mut description);
-        description.write_data_addr(16, root_global, 0);
+        if let Some((_, _, _, root_id)) = decode_result {
+            let root_global = module.declare_data_in_data(root_id, &mut description);
+            description.write_data_addr(16, root_global, 0);
+        }
         for relocation in graph.relocations {
             let target_global = module.declare_data_in_data(relocation.data, &mut description);
             description.write_data_addr(

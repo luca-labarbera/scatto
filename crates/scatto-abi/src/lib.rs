@@ -3,7 +3,7 @@ pub mod json;
 pub mod json_decode;
 pub mod sqlite;
 
-pub const ABI_VERSION: &str = "0.51.0";
+pub const ABI_VERSION: &str = "0.52.0";
 
 /// Opt-in network adapter archive resolved beside the compiler when a checked
 /// program uses the `Network` effect (ADR 0067, packaging option 2). The base
@@ -138,6 +138,7 @@ pub const RUNTIME_HTTP_SERVER_COMPLETE_SYMBOL: &str = "scatto_rt_http_server_com
 pub const RUNTIME_JSON_PARSE_SYMBOL: &str = "scatto_rt_json_parse";
 pub const RUNTIME_JSON_BUILD_SYMBOL: &str = "scatto_rt_json_build";
 pub const RUNTIME_JSON_DECODE_SYMBOL: &str = "scatto_rt_json_decode";
+pub const RUNTIME_JSON_ENCODE_SYMBOL: &str = "scatto_rt_json_encode";
 pub const RUNTIME_JSON_STRINGIFY_SYMBOL: &str = "scatto_rt_json_stringify";
 pub const RUNTIME_JSON_FIELD_SYMBOL: &str = "scatto_rt_json_field";
 pub const RUNTIME_JSON_HAS_FIELD_SYMBOL: &str = "scatto_rt_json_has_field";
@@ -448,7 +449,7 @@ pub struct TaskJoinSpec {
     pub error_output_size: u64,
 }
 
-/// Complete native runtime entry-point inventory for ABI `0.51.0`.
+/// Complete native runtime entry-point inventory for ABI `0.52.0`.
 ///
 /// This list is checked against `docs/22-native-adapter-inventory.md`. It
 /// intentionally covers internal and test-only symbols too; generated code may
@@ -530,6 +531,7 @@ pub const ALL_RUNTIME_SYMBOLS: &[&str] = &[
     RUNTIME_JSON_PARSE_SYMBOL,
     RUNTIME_JSON_BUILD_SYMBOL,
     RUNTIME_JSON_DECODE_SYMBOL,
+    RUNTIME_JSON_ENCODE_SYMBOL,
     RUNTIME_JSON_STRINGIFY_SYMBOL,
     RUNTIME_MAP_EMPTY_SYMBOL,
     RUNTIME_MAP_GET_SYMBOL,
@@ -726,6 +728,7 @@ pub const M3_RUNTIME_SYMBOLS: &[&str] = &[
     RUNTIME_JSON_PARSE_SYMBOL,
     RUNTIME_JSON_BUILD_SYMBOL,
     RUNTIME_JSON_DECODE_SYMBOL,
+    RUNTIME_JSON_ENCODE_SYMBOL,
     RUNTIME_JSON_STRINGIFY_SYMBOL,
     RUNTIME_JSON_FIELD_SYMBOL,
     RUNTIME_JSON_HAS_FIELD_SYMBOL,

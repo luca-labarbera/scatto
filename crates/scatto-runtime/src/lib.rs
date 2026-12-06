@@ -2832,20 +2832,32 @@ fn random_map_seed() -> u64 {
 }
 
 fn table_capacity_for(length: usize) -> usize {
-    let needed = length
-        .checked_mul(2)
-        .unwrap_or_else(|| runtime_failure("scatto runtime: map table capacity overflow\n"))
-        .max(4);
-    let mut capacity = 4usize;
-    while capacity < needed {
-        capacity = capacity
-            .checked_mul(2)
-            .unwrap_or_else(|| runtime_failure("scatto runtime: map table capacity overflow\n"));
-    }
-    if capacity > u32::MAX as usize {
-        runtime_failure("scatto runtime: map table capacity exceeds u32\n");
-    }
-    capacity
+    checked_table_capacity(length)
+        .unwrap_or_else(|| runtime_failure("scatto runtime: map table capacity exceeds u32\n"))
+}
+
+fn checked_table_capacity(length: usize) -> Option<usize> {
+    let capacity = length.checked_mul(2)?.max(4).checked_next_power_of_two()?;
+    (capacity <= u32::MAX as usize).then_some(capacity)
+}
+
+fn map_storage(
+    entries_offset: usize,
+    stride: usize,
+    entry_capacity: usize,
+) -> Option<(usize, usize, usize)> {
+    let capacity = checked_table_capacity(entry_capacity)?;
+    let entries_end = entry_capacity
+        .checked_mul(stride)?
+        .checked_add(entries_offset)?;
+    let table_offset = align_up(entries_end, 4)?;
+    let payload_size =
+        table_offset.checked_add(capacity.checked_mul(std::mem::size_of::<u32>())?)?;
+    Some((capacity, table_offset, payload_size))
+}
+
+fn map_payload_size(entries_offset: usize, stride: usize, entry_capacity: usize) -> Option<usize> {
+    map_storage(entries_offset, stride, entry_capacity).map(|(_, _, payload_size)| payload_size)
 }
 
 type MapLayout = (usize, usize, usize, u32, usize);
@@ -3409,19 +3421,9 @@ fn allocate_map_with_capacity(
 ) -> usize {
     let (entries_offset, _, stride, _, _) = map_layout(descriptor);
     let entry_capacity = entry_capacity.max(length);
-    let capacity = table_capacity_for(entry_capacity);
-    let entries_end = entry_capacity
-        .checked_mul(stride)
-        .and_then(|bytes| bytes.checked_add(entries_offset))
-        .unwrap_or_else(|| runtime_failure("scatto runtime: map entries size overflow\n"));
-    let table_offset = align_up(entries_end, 4)
-        .unwrap_or_else(|| runtime_failure("scatto runtime: map table offset overflow\n"));
-    let table_bytes = capacity
-        .checked_mul(std::mem::size_of::<u32>())
-        .unwrap_or_else(|| runtime_failure("scatto runtime: map table size overflow\n"));
-    let payload_size = table_offset
-        .checked_add(table_bytes)
-        .unwrap_or_else(|| runtime_failure("scatto runtime: map allocation size overflow\n"));
+    let (capacity, table_offset, payload_size) =
+        map_storage(entries_offset, stride, entry_capacity)
+            .unwrap_or_else(|| runtime_failure("scatto runtime: map allocation size overflow\n"));
     let payload = alloc_raw(descriptor as *const ObjectDescriptor as usize, payload_size);
     let header = MapHeader {
         length,

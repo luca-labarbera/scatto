@@ -131,6 +131,7 @@ await std.time.sleep(delay_ms: Int) -> Result<Unit, TaskError> effects [Clock, T
 std.random.secure_bytes(n: Int) -> Result<Bytes, RandomError> effects [Random]
 std.json.parse(input: String) -> Result<Value, JsonError>
 std.json.decode<T>(text: String) -> Result<T, JsonError>
+std.json.encode<T>(value: T) -> Result<String, JsonError>
 std.json.null_value() -> Result<Value, JsonError>
 std.json.bool_value(value: Bool) -> Result<Value, JsonError>
 std.json.int_value(value: Int) -> Result<Value, JsonError>
@@ -250,6 +251,23 @@ insertion order. Enums use case-sensitive tags and positional value arrays.
 are checked exactly, refinements enforce their predicates, and `Bytes` uses
 standard Base64 with required padding. See [ADR 0167](../adr/0167-json-typed-decoding.md)
 for the exact representations, type limits and error paths.
+
+### Typed JSON encoding
+
+`encode` writes compact JSON for the same types that `decode` accepts. It can
+infer the type from a concrete value, or you can pass it explicitly. Records
+use declaration order, maps retain insertion order and a nullary enum encodes
+as `{"tag":"Case"}`. A non-finite Float returns `Range` with its wire path.
+The output follows the decoder's bounds.
+
+```scatto
+fn round_trip(user: User) -> Result<User, JsonError> {
+    let text = json.encode(user)?
+    return json.decode<User>(text)
+}
+```
+
+See [ADR 0170](../adr/0170-json-typed-encoding.md) for the encoding contract.
 
 ## Crawler packages (X3.19)
 

@@ -1,0 +1,241 @@
+import std.array as array
+import std.io
+import std.json as json
+import std.map as map
+import std.text as text
+import std.time as time
+
+pub type UserId = distinct U64
+pub type Port = Int where self in 1..=65535
+
+pub enum Choice < T > {
+    Empty,
+    Pair(T, Int),
+}
+
+pub struct Wire < T > {
+    pub id: UserId,
+    pub port: Port,
+    pub enabled: Bool,
+    pub signed: I64,
+    pub unsigned: U64,
+    pub fraction: F64,
+    pub label: String,
+    pub text_number: String,
+    pub bytes: Bytes,
+    pub pair: (String, U8),
+    pub unit: Unit,
+    pub units: Array < Unit >,
+    pub items: Array < T >,
+    pub values: Map < String, Int >,
+    pub maybe: Option < T >,
+    pub result: Result < T, String >,
+    pub choice: Choice < T >,
+    pub empty: Choice < T >,
+    pub raw: Value,
+}
+
+pub struct Inner {
+    pub amount: F64,
+}
+
+pub struct Outer {
+    pub inner: Inner,
+}
+
+pub struct EmptyRecord {}
+
+fn generic_round_trip < T > (value: T) -> Result < T, JsonError > {
+    let encoded = json.encode < T > (value)?
+    return json.decode < T > (encoded)
+}
+
+fn make_wire() -> Result < Wire < String >, JsonError > {
+    let signed: I64 = json.decode < I64 > ("-9223372036854775808")?
+    let unsigned: U64 = json.decode < U64 > ("18446744073709551615")?
+    let port: Port = json.decode < Port > ("8080")?
+    let id = UserId(unsigned)
+
+    let unit_values_empty: Array < Unit > = array.empty < Unit > ()
+    let unit_values_one = array.push(unit_values_empty, ())
+    let unit_values = array.push(unit_values_one, ())
+
+    let items_empty: Array < String > = array.empty()
+    let items_one = array.push(items_empty, "one")
+    let items = array.push(items_one, "deux")
+
+    let values_empty: Map < String, Int > = map.empty < String, Int > ()
+    let values_z = map.insert(values_empty, "z", 7)
+    let values = map.insert(values_z, "a", 2)
+
+    let raw = json.parse("{\"n\":1e+02,\"zero\":-0}")?
+    let present: Option < String > = Some("present")
+    let done: Result < String, String > = Ok("done")
+    let choice: Choice < String > = Choice.Pair("generic", 3)
+    let empty: Choice < String > = Choice.Empty
+    let wire = Wire {
+        id: id,
+        port: port,
+        enabled: true,
+        signed: signed,
+        unsigned: unsigned,
+        fraction: 1.5,
+        label: "café\n\"quote\"\\slash\t🧪",
+        text_number: "42",
+        bytes: text.to_utf8("café\n🧪"),
+        pair: ("tuple", 255),
+        unit: (),
+        units: unit_values,
+        items: items,
+        values: values,
+        maybe: present,
+        result: done,
+        choice: choice,
+        empty: empty,
+        raw: raw,
+    }
+    return Ok(wire)
+}
+
+fn encode_wire() -> Result < String, JsonError > {
+    let wire = make_wire()?
+    return json.encode < Wire < String > > (wire)
+}
+
+fn verify(encoded: String) -> Result < Unit, JsonError > effects [Console] {
+    let decoded: Wire < String > = json.decode < Wire < String > > (encoded)?
+    let wire = generic_round_trip(decoded)?
+    let encoded_again = json.encode(wire)?
+    if encoded_again != encoded {
+        return Err(JsonError.WrongType("/roundtrip"))
+    }
+    io.print(encoded_again)
+
+    let first_item = match array.get(wire.items, 0) {
+        Some(value) => value,
+        None => "missing",
+    }
+    let map_z = match map.get(wire.values, "z") {
+        Some(value) => value,
+        None => -1,
+    }
+    let map_a = match map.get(wire.values, "a") {
+        Some(value) => value,
+        None => -1,
+    }
+    let optional_ok = match wire.maybe {
+        Some(value) => value == "present",
+        None => false,
+    }
+    let result_ok = match wire.result {
+        Ok(value) => value == "done",
+        Err(_) => false,
+    }
+    let choice_ok = match wire.choice {
+        Choice.Empty => false,
+        Choice.Pair(value, number) => value == "generic" && number == 3,
+    }
+    let empty_ok = match wire.empty {
+        Choice.Empty => true,
+        Choice.Pair(_, _) => false,
+    }
+    let bytes_text = match text.from_utf8(wire.bytes) {
+        Ok(value) => value,
+        Err(_) => "invalid-bytes",
+    }
+    let raw_text = json.stringify(wire.raw)?
+    if wire.id.value == wire.unsigned && wire.port.value == 8080 && wire.enabled && wire.signed < 0 && wire.fraction == 1.5 && wire.label == "café\n\"quote\"\\slash\t🧪" && wire.text_number == "42" && bytes_text == "café\n🧪" && wire.pair.0 == "tuple" && wire.pair.1 == 255 && array.len(wire.units) == 2 && first_item == "one" && map_z == 7 && map_a == 2 && optional_ok && result_ok && choice_ok && empty_ok && raw_text == "{\"n\":1e+02,\"zero\":-0}" {
+        io.print("roundtrip-ok")
+    } else {
+        return Err(JsonError.WrongType("/decoded"))
+    }
+
+    let none: Option < String > = None
+    let encoded_none = json.encode(none)?
+    let decoded_none = json.decode < Option < String > > (encoded_none)?
+    let none_ok = match decoded_none {
+        None => true,
+        Some(_) => false,
+    }
+    if !none_ok {
+        return Err(JsonError.WrongType("/none"))
+    }
+    io.print(encoded_none)
+
+    let failure: Result < Int, String > = Err("denied")
+    let encoded_failure = json.encode < Result < Int, String > > (failure)?
+    let decoded_failure = json.decode < Result < Int, String > > (encoded_failure)?
+    let error_ok = match decoded_failure {
+        Err(message) => message == "denied",
+        Ok(_) => false,
+    }
+    if !error_ok {
+        return Err(JsonError.WrongType("/error"))
+    }
+    io.print(encoded_failure)
+
+    let empty: Choice < String > = Choice.Empty
+    io.print(json.encode(empty)?)
+    let payload: Choice < String > = Choice.Pair("payload", 4)
+    io.print(json.encode < Choice < String > > (payload)?)
+
+    let unit: Unit = ()
+    io.print(json.encode(unit)?)
+    let units_empty: Array < Unit > = array.empty()
+    let units_one = array.push(units_empty, ())
+    let units = array.push(units_one, ())
+    io.print(json.encode(units)?)
+    io.print(json.encode(true)?)
+    io.print(json.encode < U8 > (255)?)
+    let _empty: EmptyRecord = generic_round_trip(EmptyRecord {})?
+    let float32: F32 = json.decode < F32 > ("0.1")?
+    io.print(json.encode(generic_round_trip(float32)?)?)
+    let negative_zero: F64 = json.decode < F64 > ("-0.0")?
+    io.print(json.encode(generic_round_trip(negative_zero)?)?)
+
+    let overflow: F64 = 1e308 * 1e308
+    let outer = Outer {inner: Inner {amount: overflow}}
+    let nonfinite_path = match json.encode(outer) {
+        Ok(_) => "nonfinite-missed",
+        Err(JsonError.Range(path)) => path,
+        Err(_) => "wrong-json-error",
+    }
+    io.print(nonfinite_path)
+    return Ok(())
+}
+
+fn print_json_error(error: JsonError) -> Unit effects [Console] {
+    let _printed = match error {
+        JsonError.Syntax(path) => print_error(1, path),
+        JsonError.MissingField(path) => print_error(2, path),
+        JsonError.WrongType(path) => print_error(3, path),
+        JsonError.Range(path) => print_error(4, path),
+        JsonError.Limit(path) => print_error(5, path),
+        JsonError.DuplicateKey(path) => print_error(6, path),
+    }
+}
+
+fn print_error(code: Int, path: String) -> Unit effects [Console] {
+    io.print_int(code)
+    io.print(path)
+}
+
+fn finish(encoded_result: Result < String, JsonError >) -> Unit effects [Console] {
+    let _reported = match encoded_result {
+        Ok(encoded) => report_verification(verify(encoded)),
+        Err(error) => print_json_error(error),
+    }
+}
+
+fn report_verification(result: Result < Unit, JsonError >) -> Unit effects [Console] {
+    let _reported = match result {
+        Ok(_) => io.print("json-encode-ok"),
+        Err(error) => print_json_error(error),
+    }
+}
+
+async fn main() -> Unit effects [Clock, Console, Task] {
+    let encoded_result = encode_wire()
+    let _elapsed = await time.sleep(1)
+    let _reported = finish(encoded_result)
+}

@@ -14,11 +14,10 @@ use super::{
 use crate::OBJECT_KIND_BYTES;
 
 mod containers;
-mod descriptor;
 mod fields;
 mod scalars;
 
-use descriptor::{Descriptor, Node, fits, invalid};
+use super::descriptor::{DecodeDescriptor, Descriptor, Node, fits, invalid};
 
 struct Output {
     address: usize,
@@ -449,18 +448,25 @@ pub unsafe extern "C" fn scatto_rt_json_decode(
 ) {
     // SAFETY: the compiler supplies a live, complete descriptor for the result.
     let descriptor = unsafe { Descriptor::read(descriptor) };
-    if output.is_null() || !(output as usize).is_multiple_of(descriptor.align) {
+    let DecodeDescriptor {
+        root_descriptor,
+        size,
+        align,
+        ok_offset,
+        error_offset,
+    } = descriptor.decode_result();
+    if output.is_null() || !(output as usize).is_multiple_of(align) {
         invalid();
     }
     let output = Output {
         address: output as usize,
-        size: descriptor.size,
+        size,
     };
     output.clear();
     let document_pointer = match parse_document(input) {
         Ok(pointer) => pointer,
         Err(failure) => {
-            write_error(&output, descriptor.error_offset, failure);
+            write_error(&output, error_offset, failure);
             return;
         }
     };
@@ -471,7 +477,7 @@ pub unsafe extern "C" fn scatto_rt_json_decode(
         },
         RootEntry {
             address: output.address,
-            descriptor: descriptor.root_descriptor,
+            descriptor: root_descriptor,
         },
     ];
     // SAFETY: both entries and the initialized source and result storage live
@@ -479,7 +485,7 @@ pub unsafe extern "C" fn scatto_rt_json_decode(
     unsafe { scatto_rt_roots_push(entries.as_mut_ptr(), entries.len()) };
     let _roots = Roots;
     let document = JsonDocument::open(document_pointer);
-    let value = output.part(descriptor.ok_offset, descriptor.node(descriptor.root).size);
+    let value = output.part(ok_offset, descriptor.node(descriptor.root).size);
     output.tag(JSON_RESULT_OK);
     let mut decoder = Decoder {
         descriptor,
@@ -487,6 +493,6 @@ pub unsafe extern "C" fn scatto_rt_json_decode(
         remaining: GC_MAX_ALLOCATION,
     };
     if let Err(failure) = decoder.write_value(0, descriptor.root, value, 0) {
-        write_error(&output, descriptor.error_offset, failure);
+        write_error(&output, error_offset, failure);
     }
 }

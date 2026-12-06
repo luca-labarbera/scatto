@@ -268,6 +268,13 @@ impl DiagnosticSink {
             .any(|diagnostic| diagnostic.severity == Severity::Error)
     }
 
+    fn error_count(&self) -> usize {
+        self.items
+            .iter()
+            .filter(|diagnostic| diagnostic.severity == Severity::Error)
+            .count()
+    }
+
     fn sort(&mut self) {
         self.items
             .sort_by(|left, right| diagnostic_key(left).cmp(&diagnostic_key(right)));
@@ -5821,6 +5828,9 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 if *function == BuiltinFunction::JsonDecode {
                     return self.check_json_decode(type_arguments, arguments, reachable, span);
                 }
+                if *function == BuiltinFunction::JsonEncode {
+                    return self.check_json_encode(type_arguments, arguments, reachable, span);
+                }
                 if function.is_generic_container() {
                     return self.check_container_builtin(
                         *function,
@@ -5876,28 +5886,137 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             return ExprKindDraft::Invalid;
         }
 
-        // TypeTable::substitute is the canonical specialization operation but
-        // is recursive without an internal limit. Preflight its input first,
-        // then inspect the substituted shape as well because a type parameter
-        // may expand to a deeply nested concrete type at an instantiation.
+        let Some(target) = self.resolve_json_codec_target(type_arguments[0], "decode", span) else {
+            return ExprKindDraft::Invalid;
+        };
+        self.check_json_decode_call(target, arguments, reachable, span)
+    }
+
+    fn check_json_encode(
+        &mut self,
+        type_arguments: &[Type],
+        arguments: &[HirExpr],
+        reachable: bool,
+        span: &Span,
+    ) -> ExprKindDraft {
+        if type_arguments.len() > 1 {
+            let mut diagnostic = Diagnostic::error(
+                DiagnosticCode::E2006,
+                format!(
+                    "built-in `encode` accepts at most one type argument, found {}",
+                    type_arguments.len()
+                ),
+                Some(span.clone()),
+            );
+            diagnostic.expected = Some("0 or 1".to_owned());
+            diagnostic.actual = Some(type_arguments.len().to_string());
+            self.diagnostics.push(diagnostic);
+            return ExprKindDraft::Invalid;
+        }
+
+        let expected_target = if let Some(target) = type_arguments.first().copied() {
+            let Some(target) = self.resolve_json_codec_target(target, "encode", span) else {
+                return ExprKindDraft::Invalid;
+            };
+            Some(target)
+        } else {
+            None
+        };
+
+        let errors_before_arguments = self.diagnostics.error_count();
+        let mut checked_arguments = Vec::with_capacity(arguments.len());
+        for (index, argument) in arguments.iter().enumerate() {
+            let expected = if index == 0 {
+                expected_target.map(Ty::Known)
+            } else {
+                None
+            };
+            checked_arguments.push(self.check_expression_expected(argument, reachable, expected));
+        }
+
+        if checked_arguments.len() != 1 {
+            let mut diagnostic = Diagnostic::error(
+                DiagnosticCode::E2006,
+                format!(
+                    "built-in `encode` expects 1 argument, found {}",
+                    arguments.len()
+                ),
+                Some(span.clone()),
+            );
+            diagnostic.expected = Some("1".to_owned());
+            diagnostic.actual = Some(arguments.len().to_string());
+            self.diagnostics.push(diagnostic);
+            return ExprKindDraft::Invalid;
+        }
+
+        let target = match expected_target {
+            Some(target) => {
+                self.expect_type(
+                    checked_arguments[0].ty,
+                    Ty::Known(target),
+                    &checked_arguments[0].span,
+                    "JSON value to encode",
+                );
+                target
+            }
+            None => match checked_arguments[0].ty.public() {
+                Some(target) => target,
+                None => {
+                    // Constructors such as `None` already report E2002 at
+                    // their own span. Avoid obscuring that useful diagnostic;
+                    // add the generic inference error only when checking the
+                    // value produced no more specific error.
+                    if self.diagnostics.error_count() == errors_before_arguments {
+                        self.diagnostics.push(Diagnostic::error(
+                            DiagnosticCode::E2002,
+                            "cannot infer the type argument for `std.json.encode<T>`",
+                            Some(span.clone()),
+                        ));
+                    }
+                    return ExprKindDraft::Invalid;
+                }
+            },
+        };
+
+        if expected_target.is_none() {
+            let Some(_target) = self.resolve_json_codec_target(target, "encode", span) else {
+                return ExprKindDraft::Invalid;
+            };
+        }
+
+        ExprKindDraft::Call {
+            target: CallTarget::Builtin(BuiltinFunction::JsonEncode),
+            arguments: checked_arguments,
+            return_type: Ty::Known(Type::StringJsonResult),
+        }
+    }
+
+    fn resolve_json_codec_target(
+        &mut self,
+        type_argument: Type,
+        builtin: &str,
+        span: &Span,
+    ) -> Option<Type> {
+        // TypeTable::substitute is recursive without an internal limit. Apply
+        // the same preflight and descriptor validation used by decode before
+        // accepting either an explicit or inferred encode target.
         let mut work = JsonCodecWork {
             descriptor_bytes: JSON_CODEC_RESULT_ROOT_BYTES,
             ..JsonCodecWork::default()
         };
-        if let Err(reason) = work.guard_substitution_input(self.types, type_arguments[0], 0) {
+        if let Err(reason) = work.guard_substitution_input(self.types, type_argument, 0) {
             self.diagnostics.push(Diagnostic::error(
                 DiagnosticCode::E2001,
-                format!("`std.json.decode<T>` cannot describe this target: {reason}"),
+                format!("`std.json.{builtin}<T>` cannot describe this target: {reason}"),
                 Some(span.clone()),
             ));
-            return ExprKindDraft::Invalid;
+            return None;
         }
-        let target = self
-            .types
-            .substitute(type_arguments[0], &self.substitutions);
+        let target = self.types.substitute(type_argument, &self.substitutions);
         if target == Type::Error {
-            return ExprKindDraft::Invalid;
+            return None;
         }
+
         let mut type_nodes = 0;
         let has_open_parameter =
             match preflight_json_codec_type(self.types, target, 0, &mut type_nodes) {
@@ -5905,25 +6024,24 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 Err(reason) => {
                     self.diagnostics.push(Diagnostic::error(
                         DiagnosticCode::E2001,
-                        format!("`std.json.decode<T>` cannot describe this target: {reason}"),
+                        format!("`std.json.{builtin}<T>` cannot describe this target: {reason}"),
                         Some(span.clone()),
                     ));
-                    return ExprKindDraft::Invalid;
+                    return None;
                 }
             };
         if has_open_parameter {
-            // Generic function templates are checked once before their call
-            // sites are known. Defer only open target types in that pass; an
-            // emitted specialization is checked again with concrete types.
+            // Defer only the uninstantiated generic template, as for decode.
+            // Every concrete generic specialization is validated again.
             if !self.request_instances {
-                return self.check_json_decode_call(target, arguments, reachable, span);
+                return Some(target);
             }
             self.diagnostics.push(Diagnostic::error(
                 DiagnosticCode::E2001,
-                "`std.json.decode<T>` requires a concrete target type",
+                format!("`std.json.{builtin}<T>` requires a concrete target type"),
                 Some(span.clone()),
             ));
-            return ExprKindDraft::Invalid;
+            return None;
         }
 
         if let Err(reason) =
@@ -5931,16 +6049,23 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
         {
             let mut diagnostic = Diagnostic::error(
                 DiagnosticCode::E2001,
-                format!("`std.json.decode<T>` does not support this target: {reason}"),
+                format!("`std.json.{builtin}<T>` does not support this target: {reason}"),
                 Some(span.clone()),
             );
-            diagnostic.expected = Some("a finite, public JSON-decodable type".to_owned());
+            diagnostic.expected = Some(
+                if builtin == "decode" {
+                    "a finite, public JSON-decodable type"
+                } else {
+                    "a finite, public JSON-encodable type"
+                }
+                .to_owned(),
+            );
             diagnostic.actual = Some(reason);
             self.diagnostics.push(diagnostic);
-            return ExprKindDraft::Invalid;
+            return None;
         }
 
-        self.check_json_decode_call(target, arguments, reachable, span)
+        Some(target)
     }
 
     fn check_json_decode_call(

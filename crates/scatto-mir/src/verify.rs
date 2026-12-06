@@ -2532,6 +2532,33 @@ fn verify_instruction(
             verify_json_decode_target(program, layouts, function, block, *target)?;
             define_value(function, block, *result, *result_type, values, seen_values)
         }
+        Inst::JsonEncode {
+            result,
+            input,
+            target,
+        } => {
+            let actual = value_type(function, block, *input, values)?;
+            if actual != *target {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    format!(
+                        "json.encode input type must match target `{}`, found `{}`",
+                        layouts.name(*target),
+                        layouts.name(actual)
+                    ),
+                ));
+            }
+            verify_json_encode_target(program, layouts, function, block, *target)?;
+            define_value(
+                function,
+                block,
+                *result,
+                Type::StringJsonResult,
+                values,
+                seen_values,
+            )
+        }
         Inst::JsonBuild {
             result,
             operation,
@@ -4090,6 +4117,21 @@ fn verify_json_decode_target(
         &mut BTreeMap::new(),
     )?;
     Ok(())
+}
+
+fn verify_json_encode_target(
+    program: &Program,
+    layouts: &Layouts,
+    function: &Function,
+    block: BlockId,
+    target: Type,
+) -> Result<(), VerifyError> {
+    verify_json_decode_target(program, layouts, function, block, target).map_err(|mut error| {
+        error.message = error
+            .message
+            .replace("json.decode target", "json.encode target");
+        error
+    })
 }
 
 fn verify_json_decode_type(

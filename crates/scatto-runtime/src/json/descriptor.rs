@@ -32,6 +32,9 @@ pub(super) struct Variant<'a> {
 pub(super) struct Descriptor<'a> {
     bytes: &'a [u8],
     pub root: usize,
+}
+
+pub(super) struct DecodeDescriptor {
     pub root_descriptor: usize,
     pub size: usize,
     pub align: usize,
@@ -61,16 +64,21 @@ impl<'a> Descriptor<'a> {
         // SAFETY: the caller guarantees the complete blob is readable. Its
         // checked length fits the supported descriptor format.
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
-        let descriptor = Self {
+        Self {
             bytes,
             root: word(header, 12),
-            root_descriptor: address(header, 16),
-            size: word(header, 24),
-            align: word(header, 28),
-            ok_offset: word(header, 32),
-            error_offset: word(header, 36),
+        }
+    }
+
+    pub fn decode_result(self) -> DecodeDescriptor {
+        let descriptor = DecodeDescriptor {
+            root_descriptor: address(self.bytes, 16),
+            size: word(self.bytes, 24),
+            align: word(self.bytes, 28),
+            ok_offset: word(self.bytes, 32),
+            error_offset: word(self.bytes, 36),
         };
-        let root = descriptor.node(descriptor.root);
+        let root = self.node(self.root);
         if descriptor.size > abi::MAX_SIZE
             || !descriptor.align.is_power_of_two()
             || descriptor.align > 16
@@ -186,7 +194,7 @@ pub(super) fn fits(size: usize, offset: usize, length: usize) -> bool {
 }
 
 pub(super) fn invalid() -> ! {
-    runtime_failure("scatto runtime: malformed JSON decode descriptor\n")
+    runtime_failure("scatto runtime: malformed typed JSON descriptor\n")
 }
 
 fn word(bytes: &[u8], offset: usize) -> usize {
