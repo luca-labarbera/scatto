@@ -1,14 +1,17 @@
 //! Whole-word matching for a repeated ASCII word character class.
 
-use regex_syntax::hir::{Class, Hir, HirKind, Look};
-
-use crate::ascii_count;
+use regex_syntax::{
+    hir::{Class, Hir, HirKind, Look},
+    is_word_character,
+};
 
 #[derive(Debug)]
 pub(super) struct AsciiWordPattern {
     members: [bool; 256],
     min_len: usize,
     max_len: usize,
+    unicode_left: bool,
+    unicode_right: bool,
 }
 
 impl AsciiWordPattern {
@@ -19,15 +22,8 @@ impl AsciiWordPattern {
         let [left, body, right] = parts.as_slice() else {
             return None;
         };
-        if !matches!(
-            left.kind(),
-            HirKind::Look(Look::WordAscii | Look::WordUnicode)
-        ) || !matches!(
-            right.kind(),
-            HirKind::Look(Look::WordAscii | Look::WordUnicode)
-        ) {
-            return None;
-        }
+        let unicode_left = boundary_mode(left)?;
+        let unicode_right = boundary_mode(right)?;
         let HirKind::Repetition(repeat) = body.kind() else {
             return None;
         };
@@ -60,22 +56,22 @@ impl AsciiWordPattern {
             members,
             min_len,
             max_len,
+            unicode_left,
+            unicode_right,
         })
     }
 
     pub(super) fn spans<'p, 'h>(
         &'p self,
         input: &'h str,
-    ) -> Option<impl Iterator<Item = (usize, usize)> + use<'p, 'h>> {
+    ) -> impl Iterator<Item = (usize, usize)> + use<'p, 'h> {
         let bytes = input.as_bytes();
-        if !ascii_count::is_ascii(bytes) {
-            return None;
-        }
-        // Both boundaries require a whole word, since the class contains
-        // only word bytes. There is only one possible length at a start, so
-        // greedy and lazy repetitions produce the same span here.
+        // Both boundaries rule out endpoints inside an ASCII word run.
+        // If a run ends at non-ASCII text, the corresponding Unicode
+        // boundary needs a separate check. An ASCII run always begins and
+        // ends on UTF-8 scalar boundaries.
         let mut cursor = 0;
-        Some(std::iter::from_fn(move || {
+        std::iter::from_fn(move || {
             while cursor < bytes.len() {
                 let byte = bytes[cursor];
                 let start = cursor;
@@ -88,13 +84,44 @@ impl AsciiWordPattern {
                     valid &= self.members[usize::from(bytes[cursor])];
                     cursor += 1;
                 }
-                if valid && (self.min_len..=self.max_len).contains(&(cursor - start)) {
+                if valid
+                    && (self.min_len..=self.max_len).contains(&(cursor - start))
+                    && (!self.unicode_left || unicode_boundary_before(input, start))
+                    && (!self.unicode_right || unicode_boundary_after(input, cursor))
+                {
                     return Some((start, cursor));
                 }
             }
             None
-        }))
+        })
     }
+}
+
+fn boundary_mode(hir: &Hir) -> Option<bool> {
+    match hir.kind() {
+        HirKind::Look(Look::WordUnicode) => Some(true),
+        HirKind::Look(Look::WordAscii) => Some(false),
+        _ => None,
+    }
+}
+
+#[inline]
+fn unicode_boundary_before(input: &str, start: usize) -> bool {
+    if start == 0 || input.as_bytes()[start - 1].is_ascii() {
+        return true;
+    }
+    !input[..start]
+        .chars()
+        .next_back()
+        .is_some_and(is_word_character)
+}
+
+#[inline]
+fn unicode_boundary_after(input: &str, end: usize) -> bool {
+    if end == input.len() || input.as_bytes()[end].is_ascii() {
+        return true;
+    }
+    !input[end..].chars().next().is_some_and(is_word_character)
 }
 
 fn insert_range(members: &mut [bool; 256], start: u8, end: u8) -> Option<()> {

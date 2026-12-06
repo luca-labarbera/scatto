@@ -305,3 +305,49 @@ platform, archive and Rust executable hashes, timings, scores and profile counts
 After the runtime moved to ABI 0.47.0, nine more samples with `df2fcac`
 as the baseline measured 350 ms before and 136 ms after on the same redaction
 fixture. Rust measured 333.5 ms and Python 1,727.3 ms.
+
+## Whole-word substitutions with Unicode boundaries on 2026-12-06
+
+Apple M4 Pro, macOS 27.3 arm64, Scatto 0.2.0 with runtime ABI 0.47.0,
+Rust 1.97.1 and Python 3.14.7. Both Release builds used the same Scatto
+compiler, with `adff018` as the baseline runtime. Two series used 15
+rotated samples on the existing `\b[0-9a-f]{11,13}\b` fixture, with
+`é` before one ID in every four records. The other workloads used nine
+rotated samples. All samples verified the expected output and score.
+
+| Workload | Scatto before | Scatto after | Rust | Python |
+|---|---:|---:|---:|---:|
+| Mixed UTF-8 redaction, first series | 1,495 | 165 | 1,421.9 | 1,757 |
+| Mixed UTF-8 redaction, second series | 1,486 | 170 | 1,430.6 | 1,770.6 |
+| Unicode-boundary replacement and output count | 1,462 | 148 | 1,435.2 | 1,713.8 |
+| Unicode letters and punctuation on both sides | 2,935 | 305 | 2,810.1 | 2,263.5 |
+
+Median loop times are in milliseconds per 24,000 iterations. The full loop
+runs `is_match`, `find`, `replace_all` and character counts. The both-edges
+fixture places letters, emoji or punctuation adjacent to the ID on both
+sides. It uses characters for which the three engines agree on `\b` in
+these positions. The runtime tests compare more Unicode boundary cases
+against Rust, including combining marks and join controls.
+
+| Workload | Scatto before | Scatto after | Rust | Python |
+|---|---:|---:|---:|---:|
+| Match and first-match count on mixed UTF-8 | 16 | 16 | 2.1 | 22.5 |
+| Unprefixed ASCII redaction | 143 | 149 | 340.5 | 1,774.2 |
+| Uppercase ASCII word tokens | 136 | 136 | 278.9 | 1,423.2 |
+| Variable-width redaction with a prefix | 125 | 125 | 166.7 | 328 |
+| Original fixed-width redaction | 124 | 125 | 164.7 | 317.7 |
+
+The baseline profile recorded 932 bounded-backtracking and 404 Unicode
+boundary leaf samples out of 2,439 main-thread samples. The updated
+profile recorded fewer than five of each out of 2,452. Both captures
+sampled for three seconds at one-millisecond intervals, with the original
+fixture and 960,000 iterations. The scanner uses the engine's exact Unicode
+word classification for candidates next to non-ASCII text at a Unicode
+endpoint.
+
+A focused Scatto A/B repeat on the unprefixed ASCII fixture measured 140 ms
+before and 143 ms after, with 21 alternating samples per build. The
+separate match and first-match operations on mixed UTF-8 stayed at 16 ms.
+The speedup is in replacement for the documented word-class shape.
+[Raw measurements](../raw/regex-unicode-boundary-ab-2026-12-06.json) include
+platform, archive and Rust executable hashes, timings, scores and profile counts.

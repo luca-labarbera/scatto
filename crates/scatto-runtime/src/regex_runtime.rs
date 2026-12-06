@@ -422,12 +422,8 @@ fn bounded_replace_all(
         .minimum_match_len
         .and_then(|len| replacement_work_bound(input.len(), replacement.len(), len))
     {
-        let output = if let Some(spans) = regex
-            .ascii_word
-            .as_ref()
-            .and_then(|pattern| pattern.spans(input))
-        {
-            replace_with_spans(input, replacement, spans)
+        let output = if let Some(pattern) = &regex.ascii_word {
+            replace_with_spans(input, replacement, pattern.spans(input))
         } else if let Some(width) = regex.fixed_match_len {
             replace_with_spans(
                 input,
@@ -768,11 +764,16 @@ mod tests {
     #[test]
     fn ascii_whole_word_replacement_matches_the_unicode_engine() {
         let ascii = " ab ac abc ABC 123x 123 12 1234 abcde _abc abc_ a abababab z\0ab!";
-        let unicode = "éab abé a\u{301}ab ab\u{301} (ab) 🦀abc ab\u{200c} _abc ab_";
+        let unicode = concat!(
+            "éab abé βab abβ \u{301}ab ab\u{301} ab\u{203f} \u{203f}ab ",
+            "\u{200c}ab ab\u{200d} ١ab ab١ 🦀abc abc🦀 a—ab—b ab\0ab _abc ab_"
+        );
         for pattern in [
             r"\b[a-c]{2,4}\b",
             r"\b[ab]{1,3}?\b",
             r"(?-u:\b[0-9]{2,4}\b)",
+            r"(?-u:\b)[ab]{1,3}\b",
+            r"\b[ab]{1,3}(?-u:\b)",
             r"(?i:\b[ab]{1,3}\b)",
             r"\b[a-z_]{1,5}\b",
             r"\b[0-9]{2,4}\b",
@@ -780,17 +781,16 @@ mod tests {
             let compiled = compile(pattern.as_bytes()).unwrap();
             let words = compiled.ascii_word.as_ref().unwrap();
             let reference = regex::Regex::new(pattern).unwrap();
-            let expected: Vec<_> = reference
-                .find_iter(ascii)
-                .map(|m| (m.start(), m.end()))
-                .collect();
-            assert_eq!(
-                words.spans(ascii).unwrap().collect::<Vec<_>>(),
-                expected,
-                "{pattern}"
-            );
-            assert!(words.spans(unicode).is_none());
             for input in ["", ascii, unicode] {
+                let expected: Vec<_> = reference
+                    .find_iter(input)
+                    .map(|found| (found.start(), found.end()))
+                    .collect();
+                assert_eq!(
+                    words.spans(input).collect::<Vec<_>>(),
+                    expected,
+                    "{pattern:?} on {input:?}"
+                );
                 assert_eq!(
                     bounded_replace_all(&compiled, input, "é$1")
                         .unwrap()
@@ -825,10 +825,12 @@ mod tests {
             Err(RegexError::WorkLimit)
         );
         let replacement = "x".repeat(MAX_TEXT_BYTES);
-        assert_eq!(
-            bounded_replace_all(&compiled, "ab!", &replacement),
-            Err(RegexError::OutputLimit)
-        );
+        for input in ["ab!", "ab🦀"] {
+            assert_eq!(
+                bounded_replace_all(&compiled, input, &replacement),
+                Err(RegexError::OutputLimit)
+            );
+        }
         assert_eq!(
             bounded_replace_all(&compiled, "ab", &replacement)
                 .unwrap()

@@ -111,6 +111,17 @@ The totals were 5 native CLI tests, 11 checker tests and 13 runtime tests.
 The native timer fixture covers timer expiry and cancellation under GC stress.
 No hosted CI or release workflow was started.
 
+## Whole-word regex substitution with Unicode boundaries (D195 / ADR 0157)
+
+The runtime scans eligible ASCII word classes on valid UTF-8 input. It
+checks adjacent Unicode scalars through the engine's word-character table
+at the corresponding boundaries. Two macOS Release comparisons measured
+1495 to 165 ms and 1486 to 170 ms per 24,000
+loops for mixed UTF-8 redaction. The runtime suite and native CLI fixture
+under GC stress passed on macOS, as did formatting and runtime Clippy.
+The 19 regex tests also passed on local emulated Linux x86_64. See the
+[benchmark record](benches/regex/README.md).
+
 ## ASCII whole-word regex substitution (D194 / ADR 0156)
 
 The runtime scans whole words for eligible ASCII substitutions after

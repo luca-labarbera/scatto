@@ -21,7 +21,7 @@ fn exercise() -> Result<Unit, RegexError> effects [Console] {
     io.print(regex.replace_all(fixed, "xéêêéy", "$1")?)
     let words = regex.compile("\\b[ab]{2,3}\\b")?
     io.print(regex.replace_all(words, "ab abb abba _ab", "$1")?)
-    io.print(regex.replace_all(words, "éab abé (abb)", "$1")?)
+    io.print(regex.replace_all(words, "éab abé (abb) áab ab́ 🦀ab", "$1")?)
     let empty = regex.compile("")?
     let _ = match regex.find(empty, "é")? {
         Some(value) => io.print(value),
