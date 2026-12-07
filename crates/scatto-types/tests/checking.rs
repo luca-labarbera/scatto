@@ -995,38 +995,32 @@ fn charset_decode_rejects_wrong_operand_types_and_arity() {
 }
 
 #[test]
-fn http_charset_decode_requires_bytes_and_string_array() {
-    for (call, code, span) in [
-        (
-            "text.decode_http(false, headers)",
-            DiagnosticCode::E2001,
-            "false",
-        ),
-        (
-            "text.decode_http(bytes, \"text/plain\")",
-            DiagnosticCode::E2001,
-            "\"text/plain\"",
-        ),
-        (
-            "text.decode_http(bytes)",
-            DiagnosticCode::E2006,
-            "text.decode_http(bytes)",
-        ),
-    ] {
-        let bytes = if call.contains("bytes") {
-            "bytes"
-        } else {
-            "_bytes"
-        };
-        let headers = if call.contains("headers") {
-            "headers"
-        } else {
-            "_headers"
-        };
-        let source = format!(
-            "import std.text\n\nfn decode({bytes}: Bytes, {headers}: Array<String>) -> Unit {{\n    let _result = {call}\n}}\n"
-        );
-        let result = check(&analyze_one(&source));
-        assert_eq!(diagnostics(&source, &result), [(code, span)]);
+fn web_charset_decoders_require_bytes_and_string_array() {
+    for decoder in ["text.decode_http", "text.decode_html"] {
+        for (arguments, code, span) in [
+            ("false, headers", DiagnosticCode::E2001, "false".to_owned()),
+            (
+                "bytes, \"text/plain\"",
+                DiagnosticCode::E2001,
+                "\"text/plain\"".to_owned(),
+            ),
+            ("bytes", DiagnosticCode::E2006, format!("{decoder}(bytes)")),
+        ] {
+            let bytes = if arguments.contains("bytes") {
+                "bytes"
+            } else {
+                "_bytes"
+            };
+            let headers = if arguments.contains("headers") {
+                "headers"
+            } else {
+                "_headers"
+            };
+            let source = format!(
+                "import std.text\n\nfn decode({bytes}: Bytes, {headers}: Array<String>) -> Unit {{\n    let _result = {decoder}({arguments})\n}}\n"
+            );
+            let result = check(&analyze_one(&source));
+            assert_eq!(diagnostics(&source, &result), [(code, span.as_str())]);
+        }
     }
 }

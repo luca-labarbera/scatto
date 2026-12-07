@@ -1934,7 +1934,7 @@ fn verify_instruction(
             }
             let encoding_type = match mode {
                 TextDecodeMode::Charset => Type::String,
-                TextDecodeMode::HttpContentType => Type::StringArray,
+                TextDecodeMode::HttpContentType | TextDecodeMode::Html => Type::StringArray,
             };
             if value_type(function, block, *encoding, values)? != encoding_type {
                 return Err(function_error(

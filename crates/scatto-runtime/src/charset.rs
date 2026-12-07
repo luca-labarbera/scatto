@@ -29,6 +29,12 @@ enum Encoding {
     Utf16Be,
 }
 
+#[derive(Clone, Copy)]
+enum WebDecodeMode {
+    Http,
+    Html,
+}
+
 impl Encoding {
     fn from_label(label: &[u8]) -> Result<Self, CharsetError> {
         let label = label.trim_ascii();
@@ -55,30 +61,45 @@ fn decode<'a>(input: &'a [u8], label: &[u8], limit: usize) -> Result<Cow<'a, str
     if input.len() > limit {
         return Err(CharsetError::Limit);
     }
-    let (encoding, bytes) = if let Some(bytes) = input.strip_prefix(b"\xef\xbb\xbf") {
-        (Encoding::Utf8, bytes)
-    } else if let Some(bytes) = input.strip_prefix(b"\xff\xfe") {
-        (Encoding::Utf16Le, bytes)
-    } else if let Some(bytes) = input.strip_prefix(b"\xfe\xff") {
-        (Encoding::Utf16Be, bytes)
-    } else {
-        (Encoding::from_label(label)?, input)
+    let (encoding, bytes) = match bom_encoding(input) {
+        Some(bom) => bom,
+        None => (Encoding::from_label(label)?, input),
     };
+    decode_bytes(bytes, encoding, limit)
+}
+
+fn bom_encoding(input: &[u8]) -> Option<(Encoding, &[u8])> {
+    if let Some(bytes) = input.strip_prefix(b"\xef\xbb\xbf") {
+        Some((Encoding::Utf8, bytes))
+    } else if let Some(bytes) = input.strip_prefix(b"\xff\xfe") {
+        Some((Encoding::Utf16Le, bytes))
+    } else {
+        input
+            .strip_prefix(b"\xfe\xff")
+            .map(|bytes| (Encoding::Utf16Be, bytes))
+    }
+}
+
+fn decode_bytes(
+    input: &[u8],
+    encoding: Encoding,
+    limit: usize,
+) -> Result<Cow<'_, str>, CharsetError> {
     match encoding {
-        Encoding::Utf8 => std::str::from_utf8(bytes)
+        Encoding::Utf8 => std::str::from_utf8(input)
             .map(Cow::Borrowed)
             .map_err(|_| CharsetError::InvalidSequence),
         Encoding::Windows1252 => {
-            let chars = bytes.iter().map(|&byte| {
+            let chars = input.iter().map(|&byte| {
                 Ok(match byte {
                     0x80..=0x9f => WINDOWS_1252_C1[usize::from(byte - 0x80)],
                     _ => char::from(byte),
                 })
             });
-            collect_bounded(chars, bytes.len(), limit).map(Cow::Owned)
+            collect_bounded(chars, input.len(), limit).map(Cow::Owned)
         }
         Encoding::Utf16Le | Encoding::Utf16Be => {
-            let (pairs, remainder) = bytes.as_chunks::<2>();
+            let (pairs, remainder) = input.as_chunks::<2>();
             if !remainder.is_empty() {
                 return Err(CharsetError::InvalidSequence);
             }
@@ -109,22 +130,68 @@ fn collect_bounded(
     Ok(output)
 }
 
-fn decode_http<'a>(
+fn decode_web<'a>(
     input: &'a [u8],
     content_type: Option<&[u8]>,
     limit: usize,
+    mode: WebDecodeMode,
 ) -> Result<Cow<'a, str>, CharsetError> {
     if input.len() > limit {
         return Err(CharsetError::Limit);
     }
     let label = match content_type {
         Some(value) => content_type_charset(value)?,
-        None => Cow::Borrowed(&[][..]),
+        None => None,
     };
-    decode(input, &label, limit)
+    if let Some((encoding, bytes)) = bom_encoding(input) {
+        return decode_bytes(bytes, encoding, limit);
+    }
+    let encoding = match (label, mode) {
+        (Some(label), WebDecodeMode::Http) => Encoding::from_label(&label)?,
+        (Some(label), WebDecodeMode::Html) => html_encoding_from_label(&label)?,
+        (None, WebDecodeMode::Html) => html_meta_encoding(input)?,
+        (None, WebDecodeMode::Http) => Encoding::Utf8,
+    };
+    decode_bytes(input, encoding, limit)
 }
 
-fn content_type_charset(value: &[u8]) -> Result<Cow<'_, [u8]>, CharsetError> {
+fn html_meta_encoding(input: &[u8]) -> Result<Encoding, CharsetError> {
+    use scatto_html::CharsetDeclaration;
+
+    for declaration in scatto_html::charset_declarations(input).map_err(|_| CharsetError::Limit)? {
+        let label = match &declaration {
+            CharsetDeclaration::Charset(label) => Cow::Borrowed(label.as_bytes()),
+            CharsetDeclaration::ContentType(value) => {
+                let Ok(Some(label)) = content_type_charset(value.as_bytes()) else {
+                    continue;
+                };
+                label
+            }
+        };
+        let label = label.trim_ascii();
+        if label.is_empty() || !label.iter().copied().all(is_token_byte) {
+            continue;
+        }
+        return html_encoding_from_label(label).map(|encoding| match encoding {
+            Encoding::Utf16Le | Encoding::Utf16Be => Encoding::Utf8,
+            other => other,
+        });
+    }
+    Ok(Encoding::Utf8)
+}
+
+fn html_encoding_from_label(label: &[u8]) -> Result<Encoding, CharsetError> {
+    if [b"iso-8859-1".as_slice(), b"latin1", b"us-ascii", b"ascii"]
+        .iter()
+        .any(|alias| label.eq_ignore_ascii_case(alias))
+    {
+        Ok(Encoding::Windows1252)
+    } else {
+        Encoding::from_label(label)
+    }
+}
+
+fn content_type_charset(value: &[u8]) -> Result<Option<Cow<'_, [u8]>>, CharsetError> {
     if value.len() > MAX_CONTENT_TYPE_BYTES {
         return Err(CharsetError::Limit);
     }
@@ -140,7 +207,7 @@ fn content_type_charset(value: &[u8]) -> Result<Cow<'_, [u8]>, CharsetError> {
     loop {
         rest = skip_http_whitespace(rest);
         if rest.is_empty() {
-            return Ok(charset.unwrap_or(Cow::Borrowed(b"")));
+            return Ok(charset);
         }
         rest = skip_http_whitespace(
             rest.strip_prefix(b";")
@@ -286,6 +353,29 @@ pub unsafe extern "C" fn scatto_rt_text_decode_http(
     content_types: *const u8,
     output: *mut u8,
 ) {
+    decode_web_managed(input, content_types, output, WebDecodeMode::Http);
+}
+
+/// Decodes managed HTML bytes using Content-Type and a bounded HTML prescan.
+///
+/// # Safety
+/// `input` and `content_types` must be live, rooted managed Bytes and
+/// Array<String>. `output` must point to a distinct writable 16-byte result slot.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn scatto_rt_text_decode_html(
+    input: *const u8,
+    content_types: *const u8,
+    output: *mut u8,
+) {
+    decode_web_managed(input, content_types, output, WebDecodeMode::Html);
+}
+
+fn decode_web_managed(
+    input: *const u8,
+    content_types: *const u8,
+    output: *mut u8,
+    mode: WebDecodeMode,
+) {
     let input = validate_text_object(input as usize, OBJECT_KIND_BYTES);
     if input.len() > MAX_DECODE_BYTES {
         write_decoded(output, Err(CharsetError::Limit));
@@ -294,13 +384,21 @@ pub unsafe extern "C" fn scatto_rt_text_decode_http(
     write_decoded(
         output,
         http_content_type(content_types as usize)
-            .and_then(|value| decode_http(input, value, MAX_DECODE_BYTES)),
+            .and_then(|value| decode_web(input, value, MAX_DECODE_BYTES, mode)),
     );
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn decode_http<'a>(
+        input: &'a [u8],
+        content_type: Option<&[u8]>,
+        limit: usize,
+    ) -> Result<Cow<'a, str>, CharsetError> {
+        decode_web(input, content_type, limit, WebDecodeMode::Http)
+    }
 
     #[test]
     fn charset_decodes_labels_and_boms() {
@@ -342,15 +440,18 @@ mod tests {
         for (content_type, expected) in [
             (
                 &b"text/plain; ChArSeT=windows-1252"[..],
-                &b"windows-1252"[..],
+                Some(&b"windows-1252"[..]),
             ),
             (
                 &br#" Text/HTML; note="x;charset=other"; CHARSET="CP\1252" ;; "#[..],
-                &b"CP1252"[..],
+                Some(&b"CP1252"[..]),
             ),
-            (&br#"text/html; note="a, b; \"quoted\"""#[..], &b""[..]),
+            (&br#"text/html; note="a, b; \"quoted\"""#[..], None),
         ] {
-            assert_eq!(content_type_charset(content_type).unwrap(), expected);
+            assert_eq!(
+                content_type_charset(content_type).unwrap().as_deref(),
+                expected
+            );
         }
         assert_eq!(decode_http(b"plain", None, 32).unwrap(), "plain");
         assert_eq!(
@@ -399,7 +500,7 @@ mod tests {
         }
         let mut content_type = b"text/plain; padding=".to_vec();
         content_type.resize(MAX_CONTENT_TYPE_BYTES, b'x');
-        assert_eq!(content_type_charset(&content_type).unwrap(), b"".as_slice());
+        assert_eq!(content_type_charset(&content_type), Ok(None));
         content_type.push(b'x');
         assert_eq!(
             content_type_charset(&content_type),
@@ -417,5 +518,95 @@ mod tests {
             decode_http(b"\xef\xbb\xbftext", Some(b"text/plain, text/html"), 32),
             Err(CharsetError::InvalidSequence)
         );
+    }
+
+    #[test]
+    fn html_charset_uses_bom_then_transport_then_first_head_declaration() {
+        let body = b"<meta charset=windows-1252><p>caf\xc3\xa9";
+        assert_eq!(
+            decode_web(
+                body,
+                Some(b"text/html; charset=UTF-8"),
+                128,
+                WebDecodeMode::Html
+            )
+            .unwrap(),
+            "<meta charset=windows-1252><p>café"
+        );
+        let mut bom = b"\xef\xbb\xbf".to_vec();
+        bom.extend_from_slice(body);
+        assert_eq!(
+            decode_web(
+                &bom,
+                Some(b"text/html; charset=cp1252"),
+                128,
+                WebDecodeMode::Html
+            )
+            .unwrap(),
+            "<meta charset=windows-1252><p>café"
+        );
+        let body = b"<META content='text/html; charset=latin1' HTTP-EQUIV=Content-Type><meta charset=utf8><p>caf\xe9 \x80";
+        assert!(
+            decode_web(body, Some(b"text/html"), 256, WebDecodeMode::Html)
+                .unwrap()
+                .ends_with("café €")
+        );
+        assert_eq!(
+            decode_web(
+                b"<meta charset=UTF-16BE>caf\xc3\xa9",
+                None,
+                128,
+                WebDecodeMode::Html
+            )
+            .unwrap(),
+            "<meta charset=UTF-16BE>café"
+        );
+        assert_eq!(
+            decode_web(b"<meta charset=koi8-r>test", None, 128, WebDecodeMode::Html),
+            Err(CharsetError::UnknownEncoding)
+        );
+        assert_eq!(
+            decode_web(
+                b"test",
+                Some(b"text/html, text/plain"),
+                128,
+                WebDecodeMode::Html
+            ),
+            Err(CharsetError::InvalidSequence)
+        );
+    }
+
+    #[test]
+    fn html_charset_limits_prescan_and_ignores_inert_declarations() {
+        let long = (b' ', b"<meta charset=cp1252>");
+        let mut body = vec![long.0; 1_024 - long.1.len()];
+        body.extend_from_slice(long.1);
+        body.extend_from_slice(b"<p>\x80");
+        assert!(
+            decode_web(&body, None, 2_048, WebDecodeMode::Html)
+                .unwrap()
+                .ends_with("<p>€")
+        );
+        body.insert(0, b' ');
+        assert_eq!(
+            decode_web(&body, None, 2_048, WebDecodeMode::Html),
+            Err(CharsetError::InvalidSequence)
+        );
+        for prefix in [
+            &b"<!-- <meta charset=cp1252> -->"[..],
+            b"<script>const text = '<meta charset=cp1252>';</script>",
+            b"<title><meta charset=cp1252></title>",
+            b"<template><meta charset=cp1252></template>",
+            b"<body><meta charset=cp1252>",
+            b"<meta name=description content='text/html; charset=cp1252'>",
+        ] {
+            let mut input = prefix.to_vec();
+            input.extend_from_slice(b"<p>\x80");
+            assert_eq!(
+                decode_web(&input, None, 256, WebDecodeMode::Html),
+                Err(CharsetError::InvalidSequence),
+                "{prefix:?}"
+            );
+        }
     }
 }

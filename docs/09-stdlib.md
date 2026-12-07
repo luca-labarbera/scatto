@@ -291,6 +291,11 @@ accepts all the values of an HTTP response's `Content-Type` header. It uses
 the same decoder with a UTF-8 default when the header has no charset. A
 malformed or repeated declaration yields `InvalidSequence`. See [ADR 0174](../adr/0174-http-content-type-charset.md).
 
+`std.text.decode_html(Bytes, Array<String>) -> Result<String, CharsetError>`
+also inspects the initial HTML head when a BOM and transport charset are
+absent. It scans at most 1,024 bytes. Pass an empty array for a local file.
+Use the decoded String with `std.html.parse`. See [ADR 0177](../adr/0177-bounded-html-charset-discovery.md).
+
 ## JSON design
 
 ADR 0028 resolves G024 provisionally for this slice by implementing the more

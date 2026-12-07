@@ -221,6 +221,7 @@ pub enum JsonDecodeProfile {
 pub enum TextDecodeMode {
     Charset,
     HttpContentType,
+    Html,
 }
 
 impl JsonBuildOperation {

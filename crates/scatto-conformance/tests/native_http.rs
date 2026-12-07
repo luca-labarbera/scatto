@@ -1468,6 +1468,41 @@ async fn main() -> Unit effects [Console, Network, Task] {{
 }
 
 #[test]
+fn native_html_charset_meta_decodes_a_real_response_for_html_extraction() {
+    let Some(adapter) = adapter_or_skip() else {
+        return;
+    };
+    let directory = test_directory("html-charset");
+    let server = TlsServer::start(
+        &directory,
+        ServerMode::RespondWithHeaders(
+            b"<!doctype html><!-- <meta charset=utf8> --><meta charset=iso-8859-1><p>caf\xe9 \x80</p>",
+            &[("Content-Type", "text/html")],
+        ),
+    );
+    let source =
+        include_str!("fixtures/http-html-charset.sctt").replace("__TEST_URL__", &server.url);
+    for profile in [CodegenProfile::Debug, CodegenProfile::Release] {
+        let output = compile_and_run_with_profile(
+            &source,
+            &directory,
+            &adapter,
+            &server.ca_path,
+            &[("SCATTO_GC_STRESS", "1")],
+            profile,
+        );
+        assert_success_with_status(&output, '0', None);
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "café €\n0\n",
+            "{profile:?}"
+        );
+    }
+    drop(server);
+    fs::remove_dir_all(directory).expect("remove HTML charset test directory");
+}
+
+#[test]
 fn local_tls_program_runs_through_get_and_body_bytes() {
     let Some(adapter) = adapter_or_skip() else {
         return;

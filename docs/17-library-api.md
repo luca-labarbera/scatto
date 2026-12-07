@@ -17,6 +17,7 @@ std.text.slice_bytes(s: String, start: Int, end: Int) -> Result<String, TextErro
 std.text.from_utf8(b: Bytes) -> Result<String, TextError>
 std.text.decode(input: Bytes, charset: String) -> Result<String, CharsetError>
 std.text.decode_http(input: Bytes, content_types: Array<String>) -> Result<String, CharsetError>
+std.text.decode_html(input: Bytes, content_types: Array<String>) -> Result<String, CharsetError>
 std.text.to_utf8(s: String) -> Bytes
 std.array.empty<T>() -> Array<T>
 std.array.len<T>(xs: Array<T>) -> Int
@@ -42,6 +43,11 @@ D210 adds `decode_http`. Copy the values with
 metadata, a supported BOM takes precedence. Malformed or repeated declarations
 return `CharsetError.InvalidSequence`. The field limit is 4,096 bytes. The
 body and decoded output limits are each 16 MiB. See [ADR 0174](../adr/0174-http-content-type-charset.md).
+
+D213 adds `decode_html`. With valid header metadata, it tries a supported BOM,
+the HTTP charset, then `meta charset` or `meta http-equiv="content-type"` in
+the initial head. The scan is limited to 1,024 original bytes. Pass an empty
+array for bytes without an HTTP header. See [ADR 0177](../adr/0177-bounded-html-charset-discovery.md).
 
 Status (2026-12-01): the five `std.num` signatures above are implemented as
 compiler builtins under ADR 0015. `NumericError` is a fixed prelude algebraic

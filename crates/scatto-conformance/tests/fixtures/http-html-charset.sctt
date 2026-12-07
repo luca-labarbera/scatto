@@ -1,0 +1,37 @@
+import std.array
+import std.html
+import std.http
+import std.io
+import std.text
+
+fn extract(decoded: String) -> Result < String, HtmlError > {
+    let document = html.parse(decoded)?
+    let nodes = html.select(document, "p")?
+    return match array.get(nodes, 0) {
+        Some(node) => html.text(node),
+        None => Ok("missing paragraph"),
+    }
+}
+
+async fn load() -> Result < Unit, HttpError > effects [Console, Network, Task] {
+    let response = (await http.get("__TEST_URL__", http.defaults()))?
+    let types = http.response_header_values(response, "content-type")
+    let bytes = (await http.body_bytes(response, 1024))?
+    let result = match text.decode_html(bytes, types) {
+        Ok(decoded) => match extract(decoded) {
+            Ok(value) => value,
+            Err(_) => "parse error",
+        },
+        Err(_) => "decode error",
+    }
+    io.print(result)
+    return Ok(())
+}
+
+async fn main() -> Unit effects [Console, Network, Task] {
+    let output = await load()
+    let _status = match output {
+        Ok(_) => io.print_int(0),
+        Err(_) => io.print_int(1),
+    }
+}

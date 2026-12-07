@@ -2,9 +2,12 @@
 
 //! Bounded HTML parsing and extraction for the Scatto HTML adapter.
 
+mod charset;
 mod parse;
 mod selector;
 pub mod snapshot;
+
+pub use charset::{CharsetDeclaration, charset_declarations};
 
 use std::fmt;
 

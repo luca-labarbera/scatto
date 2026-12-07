@@ -1236,7 +1236,9 @@ impl<'a> FunctionLowerer<'a> {
                         })
                     }
                     CallTarget::Builtin(
-                        builtin @ (BuiltinFunction::TextDecode | BuiltinFunction::TextDecodeHttp),
+                        builtin @ (BuiltinFunction::TextDecode
+                        | BuiltinFunction::TextDecodeHttp
+                        | BuiltinFunction::TextDecodeHtml),
                     ) => {
                         let [input, encoding] = values.as_slice() else {
                             return Err(self.invalid(
@@ -1244,10 +1246,10 @@ impl<'a> FunctionLowerer<'a> {
                                 Some(expression.span.clone()),
                             ));
                         };
-                        let mode = if *builtin == BuiltinFunction::TextDecodeHttp {
-                            TextDecodeMode::HttpContentType
-                        } else {
-                            TextDecodeMode::Charset
+                        let mode = match builtin {
+                            BuiltinFunction::TextDecodeHttp => TextDecodeMode::HttpContentType,
+                            BuiltinFunction::TextDecodeHtml => TextDecodeMode::Html,
+                            _ => TextDecodeMode::Charset,
                         };
                         let result = self.new_value();
                         self.emit_value(Inst::TextDecode {

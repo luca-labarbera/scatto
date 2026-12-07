@@ -1012,6 +1012,13 @@ managed bytes and a rooted array of response field values. It writes the same
 The caller keeps both operands live across allocation. This entry point adds
 no network capability or adapter requirement.
 
+## Bounded HTML charset discovery (ABI 0.56.0, D213)
+
+`scatto_rt_text_decode_html(Bytes*, Array<String>*, output)` has the same
+rooted operand and String result layout as `scatto_rt_text_decode_http`.
+Without a BOM or transport charset, the runtime searches the initial HTML
+head within a 1,024-byte prefix using the existing inert parser.
+
 ## Managed HTML (ABI 0.43.0, D183)
 
 The compiler roots managed input operands and emits these calls:

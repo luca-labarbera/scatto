@@ -264,6 +264,7 @@ struct RuntimeIds {
     text_from_utf8: FuncId,
     text_decode: FuncId,
     text_decode_http: FuncId,
+    text_decode_html: FuncId,
     text_to_utf8: FuncId,
     text_slice: FuncId,
     array_empty: FuncId,
@@ -384,6 +385,7 @@ struct RuntimeRefs {
     text_from_utf8: FuncRef,
     text_decode: FuncRef,
     text_decode_http: FuncRef,
+    text_decode_html: FuncRef,
     text_to_utf8: FuncRef,
     text_slice: FuncRef,
     array_empty: FuncRef,
@@ -839,6 +841,8 @@ fn define_async_poll(
             text_decode: module.declare_func_in_func(runtime_ids.text_decode, builder.func),
             text_decode_http: module
                 .declare_func_in_func(runtime_ids.text_decode_http, builder.func),
+            text_decode_html: module
+                .declare_func_in_func(runtime_ids.text_decode_html, builder.func),
             text_to_utf8: module.declare_func_in_func(runtime_ids.text_to_utf8, builder.func),
             text_slice: module.declare_func_in_func(runtime_ids.text_slice, builder.func),
             array_empty: module.declare_func_in_func(runtime_ids.array_empty, builder.func),
@@ -3014,6 +3018,8 @@ fn define_mir_function(
             text_decode: module.declare_func_in_func(runtime_ids.text_decode, builder.func),
             text_decode_http: module
                 .declare_func_in_func(runtime_ids.text_decode_http, builder.func),
+            text_decode_html: module
+                .declare_func_in_func(runtime_ids.text_decode_html, builder.func),
             text_to_utf8: module.declare_func_in_func(runtime_ids.text_to_utf8, builder.func),
             text_slice: module.declare_func_in_func(runtime_ids.text_slice, builder.func),
             array_empty: module.declare_func_in_func(runtime_ids.array_empty, builder.func),
@@ -5075,6 +5081,7 @@ impl FunctionEmitter<'_, '_> {
                 let callee = match mode {
                     TextDecodeMode::Charset => self.runtime_refs.text_decode,
                     TextDecodeMode::HttpContentType => self.runtime_refs.text_decode_http,
+                    TextDecodeMode::Html => self.runtime_refs.text_decode_html,
                 };
                 let slot = self.text_result_slot(Type::StringCharsetResult)?;
                 let output = self.builder.ins().stack_addr(types::I64, slot, 0);
@@ -8514,6 +8521,13 @@ fn declare_runtime_imports(
         text_decode_http: import(
             module,
             scatto_abi::RUNTIME_TEXT_DECODE_HTTP_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I64],
+            None,
+        )?,
+        text_decode_html: import(
+            module,
+            scatto_abi::RUNTIME_TEXT_DECODE_HTML_SYMBOL,
             call_conv,
             &[types::I64, types::I64, types::I64],
             None,

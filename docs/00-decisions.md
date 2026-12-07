@@ -210,6 +210,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D210 | IMPLEMENTED | [ADR 0174](../adr/0174-http-content-type-charset.md) adds `std.text.decode_http` for bounded HTTP Content-Type charset decoding with typed errors and explicit handling of repeated metadata. Runtime ABI 0.55.0 adds one entry. |
 | D211 | IMPLEMENTED | [ADR 0175](../adr/0175-regex-without-one-pass-dfa.md) records the initial whole-match implementation without the optional one-pass DFA. D212 supersedes that engine policy. Lazy DFA and bounded fallback search preserve the existing syntax, validation, limits and ABI. |
 | D212 | IMPLEMENTED | [ADR 0176](../adr/0176-resident-memory-and-unicode-regex.md) restores one-pass regex for Unicode word boundaries, sizes the encrypted TCP input buffer separately from HTTP framing, and collects managed allocations before long timed waits. It preserves the validation, ownership and ABI contracts. |
+| D213 | IMPLEMENTED | [ADR 0177](../adr/0177-bounded-html-charset-discovery.md) adds `std.text.decode_html` with bounded initial HTML head discovery after BOM and transport charset. Runtime ABI 0.56.0 adds one entry. |
 
 D064 implementation note: the first slice now also rejects live `using`
 resources across `await`, rejects resource-bearing async payloads, validates
