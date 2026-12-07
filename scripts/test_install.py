@@ -91,6 +91,10 @@ class InstallerTests(unittest.TestCase):
             "[ -n \"$out\" ] && [ -n \"$url\" ] || exit 2\n"
             "printf '%s\\n' \"$url\" >>\"$SCATTO_INSTALL_TEST_REQUESTS\"\n"
             f"if [ \"$url\" = '{RELEASES}/latest' ]; then\n"
+            "  if [ \"${SCATTO_INSTALL_TEST_LATEST_TIMEOUT:-0}\" = 1 ]; then\n"
+            "    attempt=$(awk -v url=\"$url\" '$0 == url {count++} END {print count + 0}' \"$SCATTO_INSTALL_TEST_REQUESTS\")\n"
+            "    if [ \"$attempt\" -eq 1 ]; then printf '%s' \"$url\"; exit 28; fi\n"
+            "  fi\n"
             "  printf '%s' \"$SCATTO_INSTALL_TEST_LATEST\"; exit 0\n"
             "fi\n"
             "asset=${url##*/}\n"
@@ -238,6 +242,26 @@ class InstallerTests(unittest.TestCase):
         result = self.run_command([str(self.launcher), "update"])
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.active_version(), new_version)
+
+    def test_update_retries_latest_lookup_after_a_timeout(self) -> None:
+        self.publish()
+        self.assertEqual(self.install(SCATTO_VERSION=VERSION).returncode, 0)
+        new_version = "0.3.0"
+        archive = self.publish(new_version)
+        self.latest = f"{RELEASES}/tag/v{new_version}"
+        self.requests.write_text("")
+
+        result = self.run_command(
+            [str(self.launcher), "update"], SCATTO_INSTALL_TEST_LATEST_TIMEOUT="1"
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.active_version(), new_version)
+        asset_url = f"{RELEASES}/download/v{new_version}/{archive.name}"
+        self.assertEqual(
+            self.requests.read_text().splitlines(),
+            [f"{RELEASES}/latest", f"{RELEASES}/latest", f"{asset_url}.sha256", asset_url],
+        )
 
     def test_rejects_unexpected_release_redirect(self) -> None:
         self.latest = "https://example.invalid/scatto/releases/tag/v0.2.0"

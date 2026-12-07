@@ -39,10 +39,26 @@ newer_version() {
     }'
 }
 
-fetch() {
-    curl -q --proto '=https' --proto-redir '=https' --tlsv1.2 \
-        --connect-timeout 15 --max-time 300 -fSsL "$@"
-}
+fetch() (
+    time_limit=$1
+    shift
+    for delay in 1 2 0; do
+        # A failed curl attempt can still print its --write-out value.
+        if response=$(curl -q --proto '=https' --proto-redir '=https' --tlsv1.2 \
+            --connect-timeout 15 --max-time "$time_limit" -fSsL "$@"); then
+            printf '%s' "$response"
+            return 0
+        else
+            status=$?
+        fi
+        case "$status" in
+            5|6|7|18|28|52|55|56) ;;
+            *) return "$status" ;;
+        esac
+        [ "$delay" -gt 0 ] || return "$status"
+        sleep "$delay"
+    done
+)
 
 if [ "${mode:-install}" = update ]; then
     [ "$#" -eq 0 ] || fail "usage: scatto update"
@@ -111,7 +127,7 @@ fi
 if [ -n "$requested" ]; then
     version=$requested
 else
-    latest=$(fetch --head -o /dev/null -w '%{url_effective}' "$RELEASES/latest") ||
+    latest=$(fetch 30 --head -o /dev/null -w '%{url_effective}' "$RELEASES/latest") ||
         fail "cannot find the latest Scatto release"
     case "$latest" in
         "$RELEASES/tag/v"*) version=${latest#"$RELEASES/tag/v"} ;;
@@ -144,7 +160,7 @@ download_dir=$(mktemp -d "${TMPDIR:-/tmp}/scatto-install.XXXXXX") || fail "canno
 
 archive="$download_dir/$archive_name"
 checksum="$archive.sha256"
-fetch -o "$checksum" "$archive_url.sha256" || fail "cannot download the SHA-256 sidecar"
+fetch 30 -o "$checksum" "$archive_url.sha256" || fail "cannot download the SHA-256 sidecar"
 
 expected=$(awk 'NR == 1 { print $1 }' "$checksum")
 case "$expected" in
@@ -190,7 +206,7 @@ if [ -e "$install_root" ] || [ -L "$install_root" ]; then
     installed=$(cat "$marker")
     [ "$installed" = "$expected" ] || fail "version $version is already installed from a different archive"
 else
-    fetch -o "$archive" "$archive_url" || fail "cannot download $archive_name"
+    fetch 300 -o "$archive" "$archive_url" || fail "cannot download $archive_name"
     actual=$(hash_file "$archive")
     [ "$actual" = "$expected" ] || fail "SHA-256 mismatch for $archive_name"
     validate_archive
