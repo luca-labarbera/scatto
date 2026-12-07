@@ -15,6 +15,7 @@ use url::Url;
 
 mod cookie_scope;
 mod suffix_table;
+mod transport;
 use cookie_scope::ScopedCookieStore;
 use suffix_table::domain_is_public_suffix;
 
@@ -491,7 +492,7 @@ impl Client {
         #[cfg(not(any(test, feature = "test-support")))]
         let _ = &trust;
         Ok(Self {
-            agent: builder.build().into(),
+            agent: transport::agent(builder.build()),
             redirects: config.redirects.clone(),
             cookie_jar: config.cookie_jar.then(|| {
                 Arc::new(Mutex::new(CookieJar {
@@ -575,7 +576,7 @@ impl Client {
     /// cookie jar.
     pub fn stream_client(&self) -> StreamClient {
         StreamClient {
-            agent: self.agent.config().new_agent(),
+            agent: transport::agent(self.agent.config().clone()),
             redirects: self.redirects.clone(),
             cookie_jar: self.cookie_jar.clone(),
             closed: Arc::new(AtomicBool::new(self.is_closed())),
