@@ -204,6 +204,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D204 | IMPLEMENTED | ADR 0168 measures the bounded HTML snapshot and writes it directly to the final managed allocation using the existing format. HTML limits, inert parsing, validation and GC ownership are unchanged. |
 | D205 | IMPLEMENTED | ADR 0169 sizes both HTTPS write buffers at 16 KiB while preserving the bounded request and response contracts, TLS verification and pool policy. |
 | D206 | IMPLEMENTED | ADR 0170 omits the optional one-pass DFA for whole-match regex operations. Lazy DFA and bounded fallback search preserve the existing syntax, validation, limits and ABI. |
+| D207 | IMPLEMENTED | ADR 0171 restores one-pass regex for Unicode word boundaries, sizes the encrypted TCP input buffer separately from HTTP framing, and collects managed allocations before long timed waits. It preserves the validation, ownership and ABI contracts. |
 
 D064 implementation note: the first slice now also rejects live `using`
 resources across `await`, rejects resource-bearing async payloads, validates
