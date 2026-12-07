@@ -138,15 +138,33 @@ fn adapter_validate_checks_offline_manifest_and_artifact_integrity() {
     let schema: serde_json::Value =
         serde_json::from_slice(&fs::read(schema_path).unwrap()).unwrap();
     let validator = jsonschema::validator_for(&schema).unwrap();
+    type InvalidManifestCase = (&'static str, fn(&mut Value));
+    let assert_invalid_manifests = |base: &Value, bridge_abi, cases: &[InvalidManifestCase]| {
+        let path = package.root.join("schema-rejected.json");
+        let mut disagreements = Vec::new();
+        for (name, mutate) in cases {
+            let mut candidate = base.clone();
+            mutate(&mut candidate);
+            package.write("schema-rejected.json", &candidate.to_string());
+            let schema_accepts = validator.is_valid(&candidate);
+            let adapter_accepts = scatto_build::validate_native_adapter_manifest(
+                &path,
+                &package.root,
+                target,
+                bridge_abi,
+            )
+            .is_ok();
+            if schema_accepts || adapter_accepts {
+                disagreements.push(format!(
+                    "{name}: schema accepted={schema_accepts}, adapter accepted={adapter_accepts}"
+                ));
+            }
+        }
+        assert!(disagreements.is_empty(), "{}", disagreements.join("\n"));
+    };
     assert!(
         validator.is_valid(&manifest),
         "C-ABI manifest matches schema"
-    );
-    let mut dot_path = manifest.clone();
-    dot_path["artifact"] = serde_json::Value::String("artifacts/./libadapter.a".to_owned());
-    assert!(
-        !validator.is_valid(&dot_path),
-        "non-normalized artifact path is rejected by schema"
     );
     package.write("adapter.json", &manifest.to_string());
 
@@ -168,6 +186,49 @@ fn adapter_validate_checks_offline_manifest_and_artifact_integrity() {
     );
     assert!(
         String::from_utf8_lossy(&valid.stdout).contains("validated adapter fixture-adapter@1.2.3")
+    );
+
+    let mut infallible = manifest.clone();
+    infallible["symbols"][0]["error_convention"] = serde_json::json!("none");
+    infallible["symbols"][0]["error_tags"] = serde_json::json!([]);
+    assert!(validator.is_valid(&infallible));
+    package.write("infallible-adapter.json", &infallible.to_string());
+    scatto_build::validate_native_adapter_manifest(
+        &package.root.join("infallible-adapter.json"),
+        &package.root,
+        target,
+        Some(7),
+    )
+    .expect("an infallible symbol accepts an empty error tag list");
+
+    assert_invalid_manifests(
+        &manifest,
+        Some(7),
+        &[
+            ("null process field", |item| item["process"] = Value::Null),
+            ("empty symbol list", |item| {
+                item["symbols"] = serde_json::json!([])
+            }),
+            ("ABI number exceeds u32", |item| {
+                item["bridge_abi"] = serde_json::json!(4_294_967_296_u64)
+            }),
+            ("error tags with no error convention", |item| {
+                item["symbols"][0]["error_convention"] = serde_json::json!("none")
+            }),
+            ("status32 without error tags", |item| {
+                item["symbols"][0]["error_tags"] = serde_json::json!([])
+            }),
+            ("tagged result without error tags", |item| {
+                item["symbols"][0]["error_convention"] = serde_json::json!("tagged-result");
+                item["symbols"][0]["error_tags"] = serde_json::json!([]);
+            }),
+            ("symbol input limit above 64 MiB", |item| {
+                item["symbols"][0]["max_input_bytes"] = serde_json::json!(67_108_865)
+            }),
+            ("non-normalized artifact path", |item| {
+                item["artifact"] = serde_json::json!("artifacts/./libadapter.a")
+            }),
+        ],
     );
 
     let wrong_abi = package.command(&[
@@ -309,6 +370,31 @@ fn adapter_validate_checks_offline_manifest_and_artifact_integrity() {
         process.status.success(),
         "valid process adapter manifest should pass: {}",
         String::from_utf8_lossy(&process.stderr)
+    );
+    assert_invalid_manifests(
+        &process_manifest,
+        None,
+        &[
+            ("null ABI on process bridge", |item| {
+                item["bridge_abi"] = Value::Null
+            }),
+            ("null symbols on process bridge", |item| {
+                item["symbols"] = Value::Null
+            }),
+            ("null process config", |item| item["process"] = Value::Null),
+            ("missing Process effect", |item| {
+                item["effects"] = serde_json::json!([])
+            }),
+            ("missing process.exec permission", |item| {
+                item["permissions"] = serde_json::json!([])
+            }),
+            ("zero process timeout", |item| {
+                item["process"]["timeout_ms"] = serde_json::json!(0)
+            }),
+            ("process stderr limit above 16 MiB", |item| {
+                item["process"]["max_stderr_bytes"] = serde_json::json!(16_777_217)
+            }),
+        ],
     );
 }
 

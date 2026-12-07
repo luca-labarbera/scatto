@@ -7963,7 +7963,27 @@ passed
 passed
 ```
 
-Remaining gates: broader JSON-Schema/validator conformance matrix, C ABI
+The bridge-field parity test checks 15 invalid manifests against both the
+published schema and the validator using valid C-ABI and process artifacts.
+The loader rejects explicit JSON null on the optional bridge fields.
+The schema checks the `u32` ABI-number range, nonempty C-ABI symbol lists
+and error-tag cardinality for each error convention. The positive fixtures
+include a C-ABI symbol with an empty tag list and a `none` error convention.
+SemVer parsing, byte limits, logical identifier uniqueness, target and ABI
+expectations and artifact verification are separate loader checks.
+
+On macOS arm64, four focused adapter CLI tests passed alongside
+1,480 workspace unit and integration tests, with 45 ignored and no
+failures in the workspace run. Scoped Clippy with warnings denied,
+formatting and Markdown checks passed.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-cli --test cli adapter
+./scripts/cargo clippy --locked --offline -p scatto-build -p scatto-cli --all-targets -- -D warnings
+./scripts/cargo test --locked --offline --workspace --lib --tests --no-fail-fast
+```
+
+Remaining gates: broader manifest coverage, C ABI
 signature/layout probes, dependency resolution, release-packager/project-linker
 integration, and extracted macOS arm64/Linux x86_64 package smokes. The current
 probe verifies target format/architecture and global symbol presence but cannot

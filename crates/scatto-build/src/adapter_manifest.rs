@@ -12,7 +12,7 @@ use object::read::{Object, ObjectSymbol};
 use object::{Architecture, BinaryFormat, ObjectKind};
 use scatto_effects::Effect;
 use semver::Version;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use sha2::{Digest, Sha256};
 
 pub const MAX_NATIVE_ADAPTER_MANIFEST_SCHEMA: u32 = 1;
@@ -285,7 +285,7 @@ struct RawManifest {
     id: String,
     version: String,
     bridge: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_present")]
     bridge_abi: Option<u32>,
     target: String,
     artifact: String,
@@ -295,10 +295,19 @@ struct RawManifest {
     dependencies: Vec<RawDependency>,
     effects: Vec<String>,
     permissions: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_present")]
     symbols: Option<Vec<RawSymbol>>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_present")]
     process: Option<RawProcess>,
+}
+
+// Omitted fields use the default. An explicit field must have its declared type.
+fn deserialize_present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
 }
 
 #[derive(Deserialize)]
