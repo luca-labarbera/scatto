@@ -103,7 +103,7 @@
       ],
       "ownership": "core-runtime-lease",
       "spec": "03-LINGUAGGIO.md",
-      "status": "proposed"
+      "status": "implemented"
     },
     {
       "id": "BE-09",

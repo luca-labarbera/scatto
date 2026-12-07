@@ -1,5 +1,63 @@
 # Implementation status
 
+## BE-08 ServiceContract v1 typed JSON (D209 / ADR 0173)
+
+`261b286` connects native Scatto's typed JSON codec to the
+[ServiceContract v1 wire profile](adr/0173-service-contract-json-codecs.md).
+`encode_service<T>` emits the service format, `decode_service_request<T>`
+enforces exact request fields and `decode_service_response<T>` accepts new
+response fields while checking the known ones. Runtime ABI 0.54.0 adds two
+entries and reuses the typed codec graph.
+
+`scripts/check-service-codecs` generates the TypeScript SDK from the checked
+`WireInterop` contract, verifies the generated bundle and type-checks it
+with TypeScript 5.9.3. The generated Fetch client invokes the compiled
+Scatto fixture through an injected transport. It passes the SDK's actual
+serialized request to Scatto's strict decoder and feeds Scatto's encoded
+reply back into the SDK response decoder. The harness also exercises the
+Scatto response decoder with SDK-produced data and additive members. Each
+run checks signed extrema and values beyond exact JavaScript `Number` range,
+refinement bounds, tagged enum payloads, Base64, nested arrays/maps, nullable
+fields, exact I32 spellings and RFC 6901 error paths.
+
+Both platforms ran the generated SDK and native Scatto in Debug and Release
+with `SCATTO_GC_STRESS=1`. The macOS arm64 host used Rust 1.97.1 and Node
+26.7.0. Linux x86_64 was emulated by OrbStack on SSD using the read-only
+`261b286` source archive, Rust 1.97.1 and Node 22.16.0. The Docker run used
+`--platform linux/amd64 --network none` and an SSD-backed target and scratch.
+
+```sh
+cargo build --locked --offline -p scatto-cli -p scatto-runtime
+./scripts/check-service-codecs
+cargo test --locked --offline -p scatto-types -p scatto-hir -p scatto-mir -p scatto-db -p scatto-abi -p scatto-contracts --lib --tests
+cargo test --locked --offline -p scatto-runtime --lib json
+cargo test --locked --offline -p scatto-runtime --test p_ticket_docs
+cargo test --locked --offline -p scatto-contracts --test contracts generates_a_strict_typescript_sdk_and_exercises_real_http -- --ignored --exact
+cargo build --locked --offline -p scatto-net-adapter --features test-support
+cargo build --locked --offline -p scatto-http-server-adapter -p scatto-compress-adapter
+cargo test --locked --offline -p scatto-conformance --all-targets --no-fail-fast -- --test-threads=1
+```
+
+The focused Rust runs passed 537 tests each, with four ignored entries in the
+aggregate summaries. The generated SDK also passed its real HTTP loopback
+test. macOS ran the Cargo commands above through `scripts/cargo`. Workspace
+Clippy with `-D warnings` passed on macOS, and Linux Clippy passed for CLI,
+contracts, types, MIR, runtime and Cranelift. Rust and Scatto fixture
+formatting, Markdown links and release asset staging checks passed.
+Serial conformance passed 61 tests on macOS and 59 on Linux, with one
+manual benchmark ignored on each. All 20 native HTTP tests passed on both.
+The macOS checks for CLI version, contract SDK publication and the original
+native JSON encoders and decoders passed as well.
+
+An earlier parallel macOS workspace run on `bb2c5ff` passed 1,511 tests, with
+46 ignored entries and one failure. The TLS stream-timeout fixture
+observed an available chunk instead of the expected timeout. It passed
+in the serial conformance run on `261b286`.
+
+Matching the DTO or its hash to an operation is BE-09 work. Native nominal
+string length refinements stay staged under ADR 0088. No hosted CI or
+release workflow was started for BE-08.
+
 ## Scatto 0.3.0 candidate, outbox (D207) and gzip/zlib (X3.20 / D208)
 
 `scatto-labs/scatto-outbox@0.1.0` is an optional offline source package. It
@@ -141,8 +199,8 @@ Debug and Release GC-stress runs.
 
 The [API guide](docs/17-library-api.md#typed-json-encoding) and
 [ADR 0170](adr/0170-json-typed-encoding.md) describe the wire format. The
-X3.13 HTTPS application fixture is recorded above. The ServiceContract
-profile remains separate work. No hosted CI or release workflow was started.
+X3.13 HTTPS application fixture is recorded above. BE-08/D209 adds the
+ServiceContract wire profile. No hosted CI or release workflow was started.
 
 ## HTTPS write buffers (D205 / ADR 0169)
 
@@ -292,7 +350,7 @@ python3 scripts/test_prepare_release_assets.py
 ```
 
 D206/ADR 0170 covers generic encoding. The X3.13 HTTPS application fixture
-is recorded above. The ServiceContract wire profile remains separate work.
+is recorded above. BE-08/D209 adds the ServiceContract wire profile.
 See the [API guide](docs/17-library-api.md#typed-json-decoding) and
 [ADR 0167](adr/0167-json-typed-decoding.md). No hosted CI or release workflow
 was started for this slice.

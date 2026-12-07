@@ -13,7 +13,7 @@ Le dipendenze M/P/X sono predicati di gate esistente, non numeri da saltare. Qua
 | BE-06 | First-class functions e closure | nessuno | core/runtime con lease | sync/async closures reali |
 | BE-07 | Interfacce statiche | 06 | core con lease | nominal conformity + static dispatch |
 | BE-05 | Ergonomia/error context | 03,06,07 | core con lease | destructuring, update, format, G026 |
-| BE-08 | Codec tipizzati | 01 | core/runtime con lease | JSON codec e profile wire verificati |
+| BE-08 | Codec tipizzati | 01 | core/runtime con lease | Profilo ServiceContract v1 e round-trip con SDK TypeScript generato ([D209](../../adr/0173-service-contract-json-codecs.md)) |
 | BE-10 | Framework HTTP | 01,06,07,08 | pacchetto web + ABI lease | service REST compilato realmente |
 | BE-09 | Export API dal compilatore | 01,02,08,10 | semantic/CLI lease | codice Scatto -> contratto -> SDK |
 | BE-11 | Typed SQL, DB e migrazioni | 07,08 | pacchetto/semantic lease | SQLite, PostgreSQL e Redis reali |
