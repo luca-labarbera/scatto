@@ -7983,11 +7983,33 @@ formatting and Markdown checks passed.
 ./scripts/cargo test --locked --offline --workspace --lib --tests --no-fail-fast
 ```
 
-Remaining gates: broader manifest coverage, C ABI
-signature/layout probes, dependency resolution, release-packager/project-linker
-integration, and extracted macOS arm64/Linux x86_64 package smokes. The current
-probe verifies target format/architecture and global symbol presence but cannot
-prove that declared signatures match machine layouts. X3.9 remains open.
+The [native ABI probe suite](docs/implementation/09-native-ecosystem-ticket-plan.md#x39-native-c-abi-probes)
+validates one archive each for C, a Rust `repr(C)` shim and a C++ facade.
+Its C consumer compares 15 size, alignment and offset values per archive,
+then verifies by-value calls with mixed scalar and aggregate values.
+All three compilers reject the deliberately wrong signature. The C
+consumer rejects a Rust record with reordered fields before calling the
+adapter, even though its size and alignment match.
+
+On macOS arm64 with Apple Clang 21 and Rust 1.97.1, the native
+probe and all 61 `scatto-build` tests passed. Scoped Clippy with
+warnings denied passed.
+
+The same native probe passed on Linux x86_64 emulated through
+OrbStack with GCC/G++ 12.2.0 and Rust 1.97.1. The container used
+`--network none`, read-only source and Cargo output on the Mac
+SSD. The probe creates its temporary files in Cargo's test directory.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-build --test native_adapter_abi -- --nocapture
+./scripts/cargo test --locked --offline -p scatto-build --lib --tests
+./scripts/cargo clippy --locked --offline -p scatto-build --all-targets -- -D warnings
+```
+
+Remaining gates: broader manifest coverage, descriptor-bound ABI evidence
+for adapter packages, dependency resolution, release-packager/project-linker
+integration, and extracted macOS arm64/Linux x86_64 package smokes.
+X3.9 remains open.
 
 ## X3.13 JSON arrays and scalar decoding — IN PROGRESS
 
