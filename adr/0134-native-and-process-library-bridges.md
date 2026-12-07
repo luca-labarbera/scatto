@@ -12,9 +12,9 @@ standard library and as a typed core that can reuse mature libraries and tools
 written in Rust, C, C++, and other languages. Existing HTTP and SQLite adapters
 prove that optional native components can be separated from the compiler and
 base runtime. X3.3 already plans a framed process bridge, but currently scopes
-its first generated SDK to Go. The agency-bot port also needs bounded HTML
-parsing, character-set decoding, richer JSON, TOML configuration and timer
-support.
+its first generated SDK to Go. The separately maintained Datastampa watcher
+provides a reference workload for bounded HTML parsing, character-set
+decoding, richer JSON, TOML configuration and timers.
 
 The bridge must preserve Scatto's type/effect checks, explicit permissions,
 offline builds and target-specific release artifacts. Directly exposing foreign

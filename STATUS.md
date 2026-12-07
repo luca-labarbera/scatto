@@ -7927,9 +7927,9 @@ exit 0.
 ADR 0134 records the owner-directed two-mode integration model: reviewed
 versioned C-ABI packages for in-process libraries, and bounded framed-process
 packages for external tools or runtimes. D172 records that direction. Tickets
-X3.9–X3.23 now separate manifest validation, package linking, bind tooling,
-process adapters, standard library gaps, the curated native catalog and the
-Datastampa agency-bot port.
+X3.9–X3.23 separate manifest validation, package linking, bind tooling,
+process adapters, standard library gaps and the curated native catalog.
+Datastampa is a separate application for a later parity check.
 
 The v1 JSON Schema is
 `schemas/extensions/native-adapter-manifest.schema.json`. The offline

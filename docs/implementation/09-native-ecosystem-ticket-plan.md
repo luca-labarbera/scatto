@@ -1,4 +1,4 @@
-# Native library ecosystem and agency-bot tickets
+# Native library ecosystem tickets
 
 This ticket plan turns owner direction in ADR 0134 into small, ordered
 implementation slices. Existing benchmarks and adapter-specific support are
@@ -31,8 +31,8 @@ future gates unless STATUS.md records implementation evidence.
 | X3.18 — cancellable task timers | M4.2 | IMPLEMENTED (N=1) | ADR 0153 adds `await std.time.sleep` with Clock and Task effects, bounded monotonic timers and structured cancellation. |
 | X3.19 — crawler resilience package | X3.12, X3.13, X3.15, X3.18 | IMPLEMENTED (local crawler package) | D196/ADR 0158 implements sequential HTTPS GET retry with timer backoff, jitter, `Retry-After` and caller-owned per-host pacing in [`scatto_crawler`](../../packages/scatto-crawler/README.md). D197/ADR 0159 adds same-origin pagination and atomic SQLite checkpoints. D198/ADR 0160 adds keyed local writes with byte-exact replay. |
 | X3.20 — first-party native package catalog | X3.9, X3.10 | PLANNED | Ship a maintained catalog with a Rust-backed HTML parser/regex where appropriate, SQLite and compression; add image/audio/video packages by family with target, license, size and update-owner records. FFmpeg starts through X3.12 process isolation; in-process libav bindings require a separate package gate. |
-| X3.21 — polyglot adapter examples | X3.10, X3.11, X3.12 | PLANNED | Offline examples prove C, Rust-through-C-ABI and C++-through-C-facade adapters. Additional languages use the process protocol unless they provide a reviewed C ABI shim. Add FFmpeg process and a Rust async-client adapter sample; WhatsApp remains an integration example, not part of the agency-bot port. |
-| X3.22 — agency-bot port in Scatto | M6.4, X3.13–X3.19 | PLANNED | Port the watcher without WhatsApp: Datastampa session/cookie fetch via ADR 0163, charset decoding, HTML/JSON extraction, relevance API, deduplication, SQLite checkpoints, scheduling, rate limits and bounded retries. Persist selected batches to a durable delivery outbox; compare saved fixtures and outputs against Rust. Keep external delivery and deployment outside this ticket. |
+| X3.21 — polyglot adapter examples | X3.10, X3.11, X3.12 | PLANNED | Offline examples prove C, Rust-through-C-ABI and C++-through-C-facade adapters. Additional languages use the process protocol unless they provide a reviewed C ABI shim. Add an FFmpeg process adapter and a Rust async-client adapter example. |
+| X3.22 — external parity check | M6.4, X3.13–X3.19 | EXTERNAL VALIDATION | After the Scatto ticket work, the separately maintained Datastampa watcher can be compared with its Rust implementation using saved fixtures and outputs. |
 | X3.23 — broader native library families | X3.10, X3.20 | PLANNED | Add reviewed adapters for cryptography/TLS, image/audio/video codecs, archives and database drivers from explicit sub-tickets. Each package has independent API, license, security-update and target gates; no undifferentiated “supports all libraries” claim. |
 
 ### X3.10 verification on macOS arm64
@@ -71,18 +71,17 @@ The [Datastampa example](../../examples/extensions/datastampa-http/README.md)
 uses the application HTTP methods, form encoding and response metadata from
 [ADR 0163](../../adr/0163-http-client-requests.md). It exercises credential and
 SAML forms, agency listing and article detail with the same service requests
-as the Rust client. X3.22 retains the watcher, checkpoint, classification and
-outbox requirements.
+as the Rust client. This example provides evidence for the HTTPS API.
 
 ## Sequencing
 
 1. Finish X3.9's descriptor contract and implementation before exposing new
    foreign symbols.
 2. Implement X3.10 and X3.12 as the two reusable integration paths.
-3. Grow Scatto's own JSON, text, HTML, regex, TOML and timer APIs; use those as
-   the agency port's substrate and as evidence for package ergonomics.
-4. Build X3.20–X3.23 by small reviewed library-family tickets, then do the
-   agency-bot parity port.
+3. Grow Scatto's own JSON, text, HTML, regex, TOML and timer APIs and
+   verify them through package and integration fixtures.
+4. Build the native catalog and polyglot examples through reviewed
+   library-family tickets.
 
 The in-process adapter path is for narrow, high-performance native APIs. The
 process path is the default for complex tools such as FFmpeg or libraries with

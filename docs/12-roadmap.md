@@ -126,8 +126,8 @@ full acceptance criteria and safety boundaries live in
 | X3.18 | M4.2 | IMPLEMENTED (N=1) | D191/ADR 0153 adds await-only `std.time.sleep` with Clock and Task effects, a monotonic timer, idle parking and structured cancellation. |
 | X3.19 | X3.12–X3.18 + M6.4 | IMPLEMENTED (local crawler package) | D196/ADR 0158 adds a [source package](../packages/scatto-crawler/README.md) for sequential HTTPS GET with timer backoff, jitter and per-host pacing. D197/ADR 0159 adds bounded pagination and atomic SQLite checkpoints. D198/ADR 0160 adds byte-exact replay of keyed local writes. Remote delivery is a separate effect. |
 | X3.20 | X3.9 + X3.10 | PLANNED | Curated native package catalog: HTML/regex, SQLite/compression, then image/audio/video families with per-target license, size and update gates. |
-| X3.21 | X3.10–X3.12 | PLANNED | Offline C, Rust-shim, C++-facade and process-adapter examples; FFmpeg starts as a process package. WhatsApp is an interop example, not part of the agency-bot port. |
-| X3.22 | M6.4 + X3.13–X3.19 | PLANNED | Scatto port of the agency watcher without WhatsApp: Datastampa session/fetch, decode, HTML/JSON extraction, relevance API, dedupe, SQLite checkpoints, scheduling and bounded retries; fixture parity before deployment. |
+| X3.21 | X3.10–X3.12 | PLANNED | Offline C, Rust-shim, C++-facade and process-adapter examples. FFmpeg starts as a process package. |
+| X3.22 | M6.4 + X3.13–X3.19 | EXTERNAL VALIDATION | The separately maintained Datastampa watcher can later serve as a parity check against its Rust implementation. |
 | X3.23 | X3.10 + X3.20 | PLANNED | Additional reviewed cryptography, image/audio/video, archive and database adapter families; each gets an independent API/security/license/target ticket. |
 | X4.1 | M3.3-M4.5 | IN PROGRESS | M3.3 supplies restricted class preflight; sandbox planning, adapter resource enforcement and capability reporting remain open. No isolation label before verification. |
 | X4.2 | M4.5 + X4.1 | PLANNED | Linux OS-isolated backend and adversarial tests. |
