@@ -153,9 +153,10 @@ fn compile(pattern: &[u8]) -> Result<Rc<CompiledRegex>, RegexError> {
                 meta::Config::new()
                     .match_kind(MatchKind::LeftmostFirst)
                     .utf8_empty(true)
-                    // Whole-match operations can use the existing lazy DFA
-                    // and bounded fallback without retaining a one-pass DFA.
-                    .onepass(false)
+                    // A Unicode word boundary can send the lazy DFA to a
+                    // fallback on non-ASCII input. Keep the one-pass engine
+                    // available there, including for whole-match searches.
+                    .onepass(hir.properties().look_set().contains_word_unicode())
                     .nfa_size_limit(Some(MAX_COMPILED_BYTES))
                     .hybrid_cache_capacity(MAX_DFA_BYTES),
             )
@@ -690,15 +691,17 @@ mod tests {
 
     #[test]
     fn anchored_capture_patterns_keep_whole_matches_and_literal_replacements() {
-        for (pattern, inputs) in [
+        for (pattern, use_onepass, inputs) in [
             (
                 r"^(?P<word>\b\p{L}+\b)[?!]?$",
+                true,
                 ["élan!", "x_2", "è ?", "ciao"],
             ),
-            (r"(?m)^(?P<first>ab|a)", ["ab\na", "xa\nab", "b", ""]),
+            (r"(?m)^(?P<first>ab|a)", false, ["ab\na", "xa\nab", "b", ""]),
         ] {
             let expected = regex::Regex::new(pattern).unwrap();
             let compiled = compile(pattern.as_bytes()).unwrap();
+            assert_eq!(compiled.regex.get_config().get_onepass(), use_onepass);
             for input in inputs {
                 assert_eq!(
                     bounded_find(&compiled, input).unwrap(),
