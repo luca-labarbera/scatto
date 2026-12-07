@@ -25,8 +25,9 @@ Package `libscatto_compress_adapter.a` in the toolchain and target kit. Validate
 that every archive member is relocatable for the compiler target and that the
 ABI marker and call symbols are global definitions. The extracted toolchain
 smoke links the adapter from the bundle and runs a round trip through both
-formats. Source conformance also exercises output limits, malformed streams,
-GC stress and a missing adapter. Rebuild compiler and runtime together for
-ABI 0.53.0. The archive follows the current pre-1.0 release and SBOM policy.
+formats. Runtime and adapter tests exercise output limits and malformed streams.
+Source conformance exercises GC stress and a missing adapter. Rebuild the
+compiler and runtime together for ABI 0.53.0. The archive follows the current
+pre-1.0 release and SBOM policy.
 
 See the [library API](../docs/17-library-api.md#gzip-and-zlib-compression).

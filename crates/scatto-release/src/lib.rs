@@ -642,7 +642,16 @@ pub fn smoke(archive: &Path, work_dir: &Path) -> Result<SmokeOutcome, ReleaseErr
     .map_err(|error| ReleaseError::io("write smoke manifest", &project, error))?;
     fs::write(
         project.join("src/main.sctt"),
-        "import std.io\n\nfn main() -> Unit effects [Console] {\n    io.print_int(42)\n}\n",
+        r#"import std.io
+import std.json
+
+fn main() -> Unit effects [Console] {
+    let _ = match json.encode<Int>(42) {
+        Ok(encoded) => io.print(encoded),
+        Err(_) => io.print("encode-failed"),
+    }
+}
+"#,
     )
     .map_err(|error| ReleaseError::io("write smoke source", &project, error))?;
     create_directory(&work_dir.join("home"))?;
@@ -1995,7 +2004,7 @@ fn write_archive_to<W: Write>(writer: W, entries: &[ArchiveEntry]) -> Result<W, 
         .write(writer, Compression::default());
     let mut builder = tar::Builder::new(encoder);
     builder.mode(tar::HeaderMode::Deterministic);
-    let mut sorted = entries.to_vec();
+    let mut sorted: Vec<_> = entries.iter().collect();
     sorted.sort_by(|left, right| left.name.cmp(&right.name));
     for entry in sorted {
         let mut header = tar::Header::new_gnu();
@@ -2010,9 +2019,9 @@ fn write_archive_to<W: Write>(writer: W, entries: &[ArchiveEntry]) -> Result<W, 
                 .set_path(&entry.name)
                 .map_err(|error| ReleaseError::new(format!("set tar path: {error}")))?;
             header.set_cksum();
-            builder
-                .append(&header, io::empty())
-                .map_err(|error| ReleaseError::io("append tar directory", path, error))?;
+            builder.append(&header, io::empty()).map_err(|error| {
+                ReleaseError::io("append tar directory", Path::new(&entry.name), error)
+            })?;
         } else {
             header.set_entry_type(tar::EntryType::Regular);
             header.set_size(entry.data.len() as u64);
@@ -2022,7 +2031,9 @@ fn write_archive_to<W: Write>(writer: W, entries: &[ArchiveEntry]) -> Result<W, 
             header.set_cksum();
             builder
                 .append(&header, Cursor::new(&entry.data))
-                .map_err(|error| ReleaseError::io("append tar file", path, error))?;
+                .map_err(|error| {
+                    ReleaseError::io("append tar file", Path::new(&entry.name), error)
+                })?;
         }
     }
     let encoder = builder

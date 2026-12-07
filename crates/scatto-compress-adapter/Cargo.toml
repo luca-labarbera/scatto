@@ -13,4 +13,3 @@ crate-type = ["staticlib", "rlib"]
 [dependencies]
 flate2.workspace = true
 scatto-abi.workspace = true
-

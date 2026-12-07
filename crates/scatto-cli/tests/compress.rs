@@ -92,6 +92,7 @@ fn scatto(args: &[&str], project: &Path) -> Output {
     Command::new(env!("CARGO_BIN_EXE_scatto"))
         .args(args)
         .current_dir(project)
+        .env("SCATTO_HOME", project.join(".scatto-home"))
         .env("SCATTO_RUNTIME_ARCHIVE", runtime_archive())
         .env(
             "SCATTO_COMPRESS_ADAPTER_ARCHIVE",
@@ -151,13 +152,17 @@ fn gzip_and_zlib_source_api_round_trips_under_gc_stress() {
 }
 
 #[test]
-fn missing_compression_archive_is_reported_only_for_std_compress() {
+fn missing_explicit_compression_archive_explains_configuration() {
     let project = TempProject::new();
     let output = Command::new(env!("CARGO_BIN_EXE_scatto"))
         .args(["build"])
         .current_dir(&project.0)
+        .env("SCATTO_HOME", project.0.join(".scatto-home"))
         .env("SCATTO_RUNTIME_ARCHIVE", runtime_archive())
-        .env("SCATTO_COMPRESS_ADAPTER_ARCHIVE", project.0.join("missing-compress-adapter.a"))
+        .env(
+            "SCATTO_COMPRESS_ADAPTER_ARCHIVE",
+            project.0.join("missing-compress-adapter.a"),
+        )
         .output()
         .expect("Scatto process starts");
     assert!(!output.status.success());

@@ -4,7 +4,7 @@ pub mod json;
 pub mod json_decode;
 pub mod sqlite;
 
-pub const ABI_VERSION: &str = "0.52.0";
+pub const ABI_VERSION: &str = "0.53.0";
 
 /// Opt-in network adapter archive resolved beside the compiler when a checked
 /// program uses the `Network` effect (ADR 0067, packaging option 2). The base
@@ -451,7 +451,7 @@ pub struct TaskJoinSpec {
     pub error_output_size: u64,
 }
 
-/// Complete native runtime entry-point inventory for ABI `0.52.0`.
+/// Complete native runtime entry-point inventory for ABI `0.53.0`.
 ///
 /// This list is checked against `docs/22-native-adapter-inventory.md`. It
 /// intentionally covers internal and test-only symbols too; generated code may

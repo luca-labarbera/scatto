@@ -652,9 +652,16 @@ impl Project {
             }
         }
 
+        let mut adapters = options.first_party_adapter_archives(&checked_program)?;
         let cache_started = Instant::now();
         let cache = Cache::open(resolve_cache_root(options)).map_err(BuildError::Cache)?;
-        let cache_key = build_cache_key(options, &revision, &interfaces, &native_adapter_archives)?;
+        let cache_key = build_cache_key(
+            options,
+            &revision,
+            &interfaces,
+            &native_adapter_archives,
+            adapters.compression,
+        )?;
         let _cache_lock = cache
             .lock_key(CACHE_NAMESPACE, &cache_key)
             .map_err(BuildError::Cache)?;
@@ -679,7 +686,6 @@ impl Project {
             });
         }
 
-        let mut adapters = options.first_party_adapter_archives(&checked_program)?;
         let mir_started = Instant::now();
         let mir = lower_owned(checked_program).map_err(BuildError::Lower)?;
         timings.mir = Some(mir_started.elapsed());
@@ -844,6 +850,7 @@ fn build_cache_key(
     revision: &str,
     interfaces: &PackageInterface,
     native_adapter_archives: &[PinnedNativeArchive],
+    compress_adapter: Option<&Path>,
 ) -> Result<String, BuildError> {
     let compiler = std::env::current_exe().map_err(|source| BuildError::Io {
         operation: "locate compiler for cache identity",
@@ -870,9 +877,7 @@ fn build_cache_key(
         .as_deref()
         .map(|path| hash_file(path, "hash SQLite adapter for cache identity"))
         .transpose()?;
-    let compress_adapter_hash = options
-        .compress_adapter_archive
-        .as_deref()
+    let compress_adapter_hash = compress_adapter
         .map(|path| hash_file(path, "hash compression adapter for cache identity"))
         .transpose()?;
     let linker = linker_identity(&options.linker)?;

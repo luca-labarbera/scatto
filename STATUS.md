@@ -1,5 +1,34 @@
 # Implementation status
 
+## Scatto 0.3.0 candidate, outbox (D207) and gzip/zlib (X3.20 / D208)
+
+`scatto-labs/scatto-outbox@0.1.0` is an optional offline source package. It
+atomically commits messages and source checkpoints in SQLite, handles exact
+replay, and keeps acknowledged keys for deduplication. Applications own
+delivery, receiver idempotency and retention. The release registry contains
+the generic package, and the Datastampa example is excluded from Git archives.
+
+`std.compress` provides bounded synchronous gzip and zlib operations through
+an optional static adapter. Runtime ABI 0.53.0 adds its single managed call
+entry; the adapter has ABI 1. See [ADR 0171](adr/0171-generic-sqlite-outbox.md)
+and [ADR 0172](adr/0172-bounded-compression-adapter.md).
+
+On macOS arm64 with Rust 1.97.1, the following checks passed using rebuilt
+runtime, SQLite and test-support network archives from the SSD:
+
+```sh
+./scripts/cargo test --locked --offline --no-fail-fast -p scatto-cli --test scatto_outbox --test compress --test json_encode -p scatto-conformance --test native_http
+./scripts/cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+./scripts/cargo fmt --all -- --check
+python3 scripts/test_prepare_release_assets.py
+python3 scripts/test_install.py
+```
+
+The focused run passed 24 tests, including 20 real loopback TLS checks and
+the outbox persistence, replay, acknowledgement and concurrent writers test.
+The GitHub release workflow packages the compression adapter and offline outbox
+for both supported targets and runs their smoke checks from each extracted toolchain.
+
 ## X3.13 typed JSON POST over loopback HTTPS
 
 `6d240d5` closes the X3.13 application gate. The

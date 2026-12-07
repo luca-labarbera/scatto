@@ -1,6 +1,6 @@
 # Scatto Outbox
 
-`scatto_outbox` is an generic local SQLite outbox package. It
+`scatto_outbox` is a generic local SQLite outbox package. It
 stores immutable payloads under a `(stream, key)` idempotency identity and
 stores a monotonically increasing source checkpoint atomically with each newly
 queued message using SQLite's statement and trigger guarantees. Callers can read
@@ -49,6 +49,8 @@ The SQLite database and its directory must be protected by the application’s
 normal filesystem policy. Keep payloads bounded; this package caps each BLOB
 at 1 MiB, identifiers at 256 Unicode scalar values and cursors at 4,096.
 SQLite rejects NUL in identifiers and cursors.
+If a page exceeds the SQLite adapter's transfer limit, `pending` returns
+`OutboxError.Storage(DbError.Limit)`. Request a smaller page to read it.
 
 Acknowledged rows remain stored so their idempotency identities cannot be
 reused. Retention and database compaction are currently the application's
