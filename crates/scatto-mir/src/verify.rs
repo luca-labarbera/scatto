@@ -10,8 +10,8 @@ use scatto_hir::{
 use crate::layout::Layouts;
 use crate::model::{
     ASYNC_FRAME_MAX_ALIGN, BinaryOp, BlockId, Constant, Function, FunctionId, HttpBodyMode,
-    HttpServerValueOp, Inst, LocalId, NumericOp, Program, TaskCombinator, Terminator, UnaryOp,
-    ValueId,
+    HttpServerValueOp, Inst, JsonDecodeProfile, JsonEncodeProfile, LocalId, NumericOp, Program,
+    TaskCombinator, Terminator, UnaryOp, ValueId,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2511,6 +2511,7 @@ fn verify_instruction(
             input,
             target,
             result_type,
+            profile,
         } => {
             if value_type(function, block, *input, values)? != Type::String {
                 return Err(function_error(
@@ -2529,13 +2530,14 @@ fn verify_instruction(
                     "json.decode result type must be Result<target, JsonError>",
                 ));
             }
-            verify_json_decode_target(program, layouts, function, block, *target)?;
+            verify_json_decode_target(program, layouts, function, block, *target, *profile)?;
             define_value(function, block, *result, *result_type, values, seen_values)
         }
         Inst::JsonEncode {
             result,
             input,
             target,
+            profile,
         } => {
             let actual = value_type(function, block, *input, values)?;
             if actual != *target {
@@ -2549,7 +2551,7 @@ fn verify_instruction(
                     ),
                 ));
             }
-            verify_json_encode_target(program, layouts, function, block, *target)?;
+            verify_json_encode_target(program, layouts, function, block, *target, *profile)?;
             define_value(
                 function,
                 block,
@@ -4146,21 +4148,48 @@ fn is_equality_capable(program: &Program, layouts: &Layouts, ty: Type, depth: us
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum JsonTargetProfile {
+    Scatto,
+    ServiceContract,
+}
+
+impl From<JsonDecodeProfile> for JsonTargetProfile {
+    fn from(profile: JsonDecodeProfile) -> Self {
+        match profile {
+            JsonDecodeProfile::Scatto => Self::Scatto,
+            JsonDecodeProfile::ServiceRequest | JsonDecodeProfile::ServiceResponse => {
+                Self::ServiceContract
+            }
+        }
+    }
+}
+
+impl From<JsonEncodeProfile> for JsonTargetProfile {
+    fn from(profile: JsonEncodeProfile) -> Self {
+        match profile {
+            JsonEncodeProfile::Scatto => Self::Scatto,
+            JsonEncodeProfile::ServiceContract => Self::ServiceContract,
+        }
+    }
+}
+
 fn verify_json_decode_target(
     program: &Program,
     layouts: &Layouts,
     function: &Function,
     block: BlockId,
     target: Type,
+    profile: JsonDecodeProfile,
 ) -> Result<(), VerifyError> {
     verify_json_decode_type(
         program,
         layouts,
         (function, block),
         target,
+        profile.into(),
         0,
-        &mut BTreeSet::new(),
-        &mut BTreeMap::new(),
+        &mut JsonTypeVerification::default(),
     )?;
     Ok(())
 }
@@ -4171,8 +4200,19 @@ fn verify_json_encode_target(
     function: &Function,
     block: BlockId,
     target: Type,
+    profile: JsonEncodeProfile,
 ) -> Result<(), VerifyError> {
-    verify_json_decode_target(program, layouts, function, block, target).map_err(|mut error| {
+    verify_json_decode_type(
+        program,
+        layouts,
+        (function, block),
+        target,
+        profile.into(),
+        0,
+        &mut JsonTypeVerification::default(),
+    )
+    .map(|_| ())
+    .map_err(|mut error| {
         error.message = error
             .message
             .replace("json.decode target", "json.encode target");
@@ -4180,59 +4220,74 @@ fn verify_json_encode_target(
     })
 }
 
+#[derive(Default)]
+struct JsonTypeVerification {
+    visiting: BTreeSet<Type>,
+    heights: BTreeMap<Type, usize>,
+}
+
 fn verify_json_decode_type(
     program: &Program,
     layouts: &Layouts,
     location: (&Function, BlockId),
     ty: Type,
+    profile: JsonTargetProfile,
     depth: usize,
-    visiting: &mut BTreeSet<Type>,
-    verified: &mut BTreeMap<Type, usize>,
+    state: &mut JsonTypeVerification,
 ) -> Result<usize, VerifyError> {
     let (function, block) = location;
-    if let Some(height) = verified.get(&ty).copied() {
-        if depth.saturating_add(height) >= MAX_TARGET_DEPTH {
+    let depth_limit = match profile {
+        JsonTargetProfile::Scatto => MAX_TARGET_DEPTH - 1,
+        JsonTargetProfile::ServiceContract => scatto_abi::json_service::MAX_DEPTH,
+    };
+    if let Some(height) = state.heights.get(&ty).copied() {
+        if depth.saturating_add(height) > depth_limit {
             return Err(json_decode_type_error(
                 layouts,
                 function,
                 block,
                 ty,
+                profile,
                 "exceeds the descriptor depth limit",
             ));
         }
         return Ok(height);
     }
-    if depth >= MAX_TARGET_DEPTH {
+    if depth > depth_limit {
         return Err(json_decode_type_error(
             layouts,
             function,
             block,
             ty,
+            profile,
             "exceeds the descriptor depth limit",
         ));
     }
-    if !visiting.insert(ty) {
+    if !state.visiting.insert(ty) {
         return Err(json_decode_type_error(
             layouts,
             function,
             block,
             ty,
+            profile,
             "contains a recursive type graph",
         ));
     }
 
     let mut children = Vec::new();
     match layouts.kind(ty) {
-        TypeKind::Unit
-        | TypeKind::Bool
-        | TypeKind::String
-        | TypeKind::Bytes
-        | TypeKind::JsonValue
-        | TypeKind::Integer {
-            bits: 8 | 16 | 32 | 64,
-            ..
-        }
-        | TypeKind::Float { bits: 32 | 64 } => {}
+        TypeKind::Bool | TypeKind::String | TypeKind::Bytes => {}
+        TypeKind::Unit | TypeKind::JsonValue if profile == JsonTargetProfile::Scatto => {}
+        TypeKind::Integer { bits, signed }
+            if match profile {
+                JsonTargetProfile::Scatto => matches!(*bits, 8 | 16 | 32 | 64),
+                JsonTargetProfile::ServiceContract => *signed && matches!(*bits, 32 | 64),
+            } => {}
+        TypeKind::Float { bits }
+            if match profile {
+                JsonTargetProfile::Scatto => matches!(*bits, 32 | 64),
+                JsonTargetProfile::ServiceContract => *bits == 64,
+            } => {}
         TypeKind::Array(element) => children.push(*element),
         TypeKind::Map(key, value) => {
             if *key != Type::String {
@@ -4241,12 +4296,15 @@ fn verify_json_decode_type(
                     function,
                     block,
                     ty,
+                    profile,
                     "requires Map keys to be String",
                 ));
             }
             children.push(*value);
         }
-        TypeKind::Tuple(elements) => children.extend(elements.iter().copied()),
+        TypeKind::Tuple(elements) if profile == JsonTargetProfile::Scatto => {
+            children.extend(elements.iter().copied())
+        }
         TypeKind::Option(payload) => {
             let wire_payload = json_decode_transparent_type(program, layouts, *payload);
             if matches!(
@@ -4258,12 +4316,15 @@ fn verify_json_decode_type(
                     function,
                     block,
                     ty,
+                    profile,
                     "has a wire-ambiguous Option payload",
                 ));
             }
             children.push(*payload);
         }
-        TypeKind::Result(ok, error) => children.extend([*ok, *error]),
+        TypeKind::Result(ok, error) if profile == JsonTargetProfile::Scatto => {
+            children.extend([*ok, *error])
+        }
         TypeKind::Nominal { declaration, .. } => {
             let source = program
                 .type_declarations
@@ -4275,6 +4336,7 @@ fn verify_json_decode_type(
                         function,
                         block,
                         ty,
+                        profile,
                         "references a missing nominal declaration",
                     )
                 })?;
@@ -4284,6 +4346,7 @@ fn verify_json_decode_type(
                     function,
                     block,
                     ty,
+                    profile,
                     "must be a public nominal type",
                 ));
             }
@@ -4299,6 +4362,7 @@ fn verify_json_decode_type(
                             function,
                             block,
                             ty,
+                            profile,
                             "must have only public fields",
                         ));
                     }
@@ -4308,6 +4372,7 @@ fn verify_json_decode_type(
                             function,
                             block,
                             ty,
+                            profile,
                             "has no concrete struct field layout",
                         )
                     })?);
@@ -4319,6 +4384,7 @@ fn verify_json_decode_type(
                             function,
                             block,
                             ty,
+                            profile,
                             "has no concrete enum variant layout",
                         )
                     })?;
@@ -4328,7 +4394,20 @@ fn verify_json_decode_type(
                             function,
                             block,
                             ty,
+                            profile,
                             "must have at least one variant",
+                        ));
+                    }
+                    if profile == JsonTargetProfile::ServiceContract
+                        && variants.iter().any(|payload| payload.len() > 1)
+                    {
+                        return Err(json_decode_type_error(
+                            layouts,
+                            function,
+                            block,
+                            ty,
+                            profile,
+                            "must have at most one payload field per enum variant in the ServiceContract profile",
                         ));
                     }
                     children.extend(variants.into_iter().flatten());
@@ -4340,16 +4419,48 @@ fn verify_json_decode_type(
                             function,
                             block,
                             ty,
+                            profile,
                             "has no distinct underlying type",
                         )
                     })?;
+                    if profile == JsonTargetProfile::ServiceContract
+                        && !matches!(
+                            layouts.kind(underlying),
+                            TypeKind::String
+                                | TypeKind::Integer {
+                                    bits: 32 | 64,
+                                    signed: true
+                                }
+                        )
+                    {
+                        return Err(json_decode_type_error(
+                            layouts,
+                            function,
+                            block,
+                            ty,
+                            profile,
+                            "must be a distinct String, I32, I64, or an integer refinement over I32/I64 in the ServiceContract profile",
+                        ));
+                    }
                     if let Some(refinement) = &source.refinement {
-                        if !matches!(layouts.kind(underlying), TypeKind::Integer { .. }) {
+                        let supported_integer = matches!(
+                            (profile, layouts.kind(underlying)),
+                            (JsonTargetProfile::Scatto, TypeKind::Integer { .. })
+                                | (
+                                    JsonTargetProfile::ServiceContract,
+                                    TypeKind::Integer {
+                                        bits: 32 | 64,
+                                        signed: true,
+                                    }
+                                )
+                        );
+                        if !supported_integer {
                             return Err(json_decode_type_error(
                                 layouts,
                                 function,
                                 block,
                                 ty,
+                                profile,
                                 "has a refinement over a non-integer type",
                             ));
                         }
@@ -4363,6 +4474,7 @@ fn verify_json_decode_type(
                                 function,
                                 block,
                                 ty,
+                                profile,
                                 "has unsupported refinement constraints",
                             ));
                         }
@@ -4375,6 +4487,7 @@ fn verify_json_decode_type(
                         function,
                         block,
                         ty,
+                        profile,
                         "must be resolved before MIR lowering",
                     ));
                 }
@@ -4386,6 +4499,7 @@ fn verify_json_decode_type(
                 function,
                 block,
                 ty,
+                profile,
                 "uses a type that has no supported JSON representation",
             ));
         }
@@ -4393,28 +4507,22 @@ fn verify_json_decode_type(
 
     let mut height = 0;
     for child in children {
-        let child_height = verify_json_decode_type(
-            program,
-            layouts,
-            location,
-            child,
-            depth + 1,
-            visiting,
-            verified,
-        )?;
+        let child_height =
+            verify_json_decode_type(program, layouts, location, child, profile, depth + 1, state)?;
         height = height.max(child_height.saturating_add(1));
     }
-    if depth.saturating_add(height) >= MAX_TARGET_DEPTH {
+    if depth.saturating_add(height) > depth_limit {
         return Err(json_decode_type_error(
             layouts,
             function,
             block,
             ty,
+            profile,
             "exceeds the descriptor depth limit",
         ));
     }
-    visiting.remove(&ty);
-    verified.insert(ty, height);
+    state.visiting.remove(&ty);
+    state.heights.insert(ty, height);
     Ok(height)
 }
 
@@ -4456,12 +4564,21 @@ fn json_decode_type_error(
     function: &Function,
     block: BlockId,
     ty: Type,
+    profile: JsonTargetProfile,
     reason: &str,
 ) -> VerifyError {
+    let profile_note = if profile == JsonTargetProfile::ServiceContract {
+        " in ServiceContract profile"
+    } else {
+        ""
+    };
     function_error(
         function,
         Some(block),
-        format!("json.decode target `{}` {reason}", layouts.name(ty)),
+        format!(
+            "json.decode target `{}`{profile_note} {reason}",
+            layouts.name(ty)
+        ),
     )
 }
 

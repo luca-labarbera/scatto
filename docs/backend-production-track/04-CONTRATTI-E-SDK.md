@@ -32,6 +32,12 @@ Il JSON Schema allegato definisce la forma grammaticale. La validazione semantic
 - Array/Map limitati da byte/nodes; map chiavi stringa, encoding deterministico, duplicate JSON keys rifiutate. Request strict exact fields salvo option/null; response decoder ignora solo campi nuovi sconosciuti, ma valida tutti i campi noti/required. Enum sconosciuto -> errore tipizzato.
 - Path/query percent encoding via libreria standard. Parametro query opzionale assente si omette.
 
+L'applicazione Scatto usa `json.encode_service<T>`,
+`json.decode_service_request<T>` e `json.decode_service_response<T>` sui propri
+DTO pubblici. I tipi devono corrispondere al contratto dell'operazione.
+Il test usa l'SDK generato con il trasporto Fetch iniettato e un binario Scatto
+nativo. [ADR 0173](../../adr/0173-service-contract-json-codecs.md)
+
 ### OpenAPI e SDK TypeScript
 
 Output OpenAPI 3.1.0, schemas component canoniche con range numerico documentato (i64 string con pattern + range checked nel decoder), JSON media type, status/body, operationId e optional auth scheme metadata. Nessuna endpoint inventata.

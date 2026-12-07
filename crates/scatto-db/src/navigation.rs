@@ -573,11 +573,22 @@ fn local_markdown(analysis: &Analysis, name: &str, ty: Option<Type>, mutable: bo
 }
 
 fn builtin_markdown(analysis: &Analysis, builtin: BuiltinFunction) -> String {
-    if builtin == BuiltinFunction::JsonDecode {
-        return "```scatto\nfn decode<T>(text: String) -> Result<T, JsonError>\n```".to_owned();
-    }
-    if builtin == BuiltinFunction::JsonEncode {
-        return "```scatto\nfn encode<T>(value: T) -> Result<String, JsonError>\n```".to_owned();
+    match builtin {
+        BuiltinFunction::JsonDecode
+        | BuiltinFunction::JsonDecodeServiceRequest
+        | BuiltinFunction::JsonDecodeServiceResponse => {
+            return format!(
+                "```scatto\nfn {}<T>(text: String) -> Result<T, JsonError>\n```",
+                builtin.name()
+            );
+        }
+        BuiltinFunction::JsonEncode | BuiltinFunction::JsonEncodeService => {
+            return format!(
+                "```scatto\nfn {}<T>(value: T) -> Result<String, JsonError>\n```",
+                builtin.name()
+            );
+        }
+        _ => {}
     }
     let parameters = builtin
         .parameter_types()

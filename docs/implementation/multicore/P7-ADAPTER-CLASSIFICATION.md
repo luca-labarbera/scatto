@@ -1,7 +1,7 @@
 # P7 adapter classification
 
-Status: proposed P7 classification for runtime ABI `0.53.0`. It classifies all
-124 `scatto_rt_*` entry points currently listed in
+Status: proposed P7 classification for runtime ABI `0.54.0`. It classifies all
+126 `scatto_rt_*` entry points currently listed in
 [`docs/22-native-adapter-inventory.md`](../../22-native-adapter-inventory.md).
 It does not enable any adapter under N > 1.
 
@@ -32,6 +32,8 @@ P7 decision packet:
 | bounded-managed | `scatto_rt_json_build` | Copies the selected JSON subtrees into a new bounded document. The compiler roots source values and names for the duration of the call. P2 gates worker-safe allocation. |
 | bounded-managed | `scatto_rt_json_decode` | Validates bounded input and writes a concretely typed result, rooting the parsed document and partially initialized output. P2 gates worker-safe allocation. |
 | bounded-managed | `scatto_rt_json_encode` | Traverses the rooted typed input using bounded scratch storage, then allocates one output String or a typed error path. P2 gates worker-safe allocation. |
+| bounded-managed | `scatto_rt_json_decode_service` | Roots the parsed ServiceContract document and partially initialized typed output. P2 gates worker-safe allocation. |
+| bounded-managed | `scatto_rt_json_encode_service` | Traverses the rooted ServiceContract input and allocates one bounded String or typed error path. P2 gates worker-safe allocation. |
 | bounded-managed | `scatto_rt_text_decode` | X3.14 validates and decodes bounded rooted Bytes into a managed String. P2 gates worker-safe allocation. |
 | bounded-managed | `scatto_rt_toml_parse`, `scatto_rt_toml_get` | X3.17 parses bounded text and reads rooted immutable TOML snapshots. String results are copied while the source root is live. |
 | bounded-managed | `scatto_rt_toml_apply_schema` | Validates rooted immutable input and writes a managed configuration snapshot or managed error path. |

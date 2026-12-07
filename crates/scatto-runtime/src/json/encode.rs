@@ -4,6 +4,7 @@ use std::mem::size_of;
 
 use base64::Engine as _;
 use scatto_abi::json_decode as abi;
+use scatto_abi::json_service as service_abi;
 
 use super::descriptor::{Descriptor, Node, fits, invalid};
 use super::{
@@ -18,6 +19,12 @@ mod scalars;
 
 // Account for the length word in the final managed String.
 const MAX_OUTPUT: usize = GC_MAX_ALLOCATION - size_of::<usize>();
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Profile {
+    Scatto,
+    ServiceContract,
+}
 
 #[derive(Clone, Copy)]
 struct Input {
@@ -87,6 +94,8 @@ impl From<(usize, usize)> for Input {
 
 struct Encoder<'a> {
     descriptor: Descriptor<'a>,
+    profile: Profile,
+    max_output: usize,
     output: Vec<u8>,
     path: String,
     path_over_limit: bool,
@@ -98,8 +107,21 @@ struct Encoder<'a> {
 
 impl<'a> Encoder<'a> {
     fn new(descriptor: Descriptor<'a>) -> Self {
+        Self::with_profile(descriptor, Profile::Scatto)
+    }
+
+    fn new_service(descriptor: Descriptor<'a>) -> Self {
+        Self::with_profile(descriptor, Profile::ServiceContract)
+    }
+
+    fn with_profile(descriptor: Descriptor<'a>, profile: Profile) -> Self {
         Self {
             descriptor,
+            profile,
+            max_output: match profile {
+                Profile::Scatto => MAX_OUTPUT,
+                Profile::ServiceContract => service_abi::DEFAULT_BYTES,
+            },
             output: Vec::new(),
             path: String::new(),
             path_over_limit: false,
@@ -119,14 +141,14 @@ impl<'a> Encoder<'a> {
     }
 
     fn reserve(&mut self, amount: usize) -> Result<(), JsonFailure> {
-        if amount > MAX_OUTPUT - self.output.len() {
+        if amount > self.max_output.saturating_sub(self.output.len()) {
             return Err(self.failure(ErrorKind::Limit));
         }
         let needed = self.output.len() + amount;
         if needed > self.output.capacity() {
             let capacity = needed
                 .max(self.output.capacity().saturating_mul(2))
-                .min(MAX_OUTPUT);
+                .min(self.max_output);
             self.output
                 .try_reserve_exact(capacity - self.output.len())
                 .map_err(|_| self.failure(ErrorKind::Limit))?;
@@ -151,6 +173,9 @@ impl<'a> Encoder<'a> {
         self.nodes = self.nodes.saturating_add(nodes);
         self.data = self.data.saturating_add(data);
         self.refs = self.refs.saturating_add(refs);
+        if self.profile == Profile::ServiceContract && self.nodes > service_abi::MAX_NODES {
+            return Err(self.failure(ErrorKind::Limit));
+        }
         document_sizes(self.nodes, self.data, self.refs)
             .map(|_| ())
             .map_err(|_| self.failure(ErrorKind::Limit))
@@ -162,7 +187,11 @@ impl<'a> Encoder<'a> {
         refs: usize,
         opening: &[u8],
     ) -> Result<usize, JsonFailure> {
-        if depth >= JSON_MAX_DEPTH || refs > JSON_MAX_NODES * 3 {
+        let depth_exceeded = match self.profile {
+            Profile::Scatto => depth >= JSON_MAX_DEPTH,
+            Profile::ServiceContract => depth > service_abi::MAX_DEPTH,
+        };
+        if depth_exceeded || refs > JSON_MAX_NODES * 3 {
             return Err(self.failure(ErrorKind::Limit));
         }
         self.document_size(1, 0, refs)?;
@@ -233,6 +262,9 @@ impl<'a> Encoder<'a> {
     }
 
     fn write(&mut self, input: Input, offset: usize, depth: usize) -> Result<(), JsonFailure> {
+        if self.profile == Profile::ServiceContract && depth > service_abi::MAX_DEPTH {
+            return Err(self.failure(ErrorKind::Limit));
+        }
         let node = self.descriptor.node(offset);
         if input.size != node.size || (input.size != 0 && input.address == 0) {
             invalid();
@@ -244,8 +276,11 @@ impl<'a> Encoder<'a> {
             | abi::UNSIGNED
             | abi::FLOAT
             | abi::STRING
-            | abi::BYTES => self.scalar(input, node.kind),
+            | abi::BYTES => self.scalar(input, node.kind, node.arg),
             abi::VALUE => {
+                if self.profile == Profile::ServiceContract {
+                    invalid();
+                }
                 if node.size != 16 {
                     invalid();
                 }
@@ -255,7 +290,12 @@ impl<'a> Encoder<'a> {
             }
             abi::ARRAY => self.array(input, node, depth),
             abi::MAP => self.map(input, node, depth),
-            abi::TUPLE => self.sequence(input, node.list, node.count, depth),
+            abi::TUPLE => {
+                if self.profile == Profile::ServiceContract {
+                    invalid();
+                }
+                self.sequence(input, node.list, node.count, depth)
+            }
             abi::RECORD => self.record(input, node, depth),
             abi::OPTION => match input.tag() {
                 0 => {
@@ -272,7 +312,12 @@ impl<'a> Encoder<'a> {
                 _ => invalid(),
             },
             abi::ENUM => self.enumeration(input, node, depth),
-            abi::RESULT => self.result(input, node, depth),
+            abi::RESULT => {
+                if self.profile == Profile::ServiceContract {
+                    invalid();
+                }
+                self.result(input, node, depth)
+            }
             abi::REFINED => {
                 let base = self.descriptor.node(node.list);
                 if base.size != node.size || !matches!(base.kind, abi::SIGNED | abi::UNSIGNED) {
@@ -281,14 +326,20 @@ impl<'a> Encoder<'a> {
                 let constraints = self.descriptor.constraints(node.arg, node.count);
                 scalars::validate_refinement(input.scalar_bytes(base.kind), base.kind, constraints)
                     .map_err(|kind| self.failure(kind))?;
-                self.scalar(input, base.kind)
+                self.scalar(input, base.kind, base.arg)
             }
             _ => invalid(),
         }
     }
 
-    fn scalar(&mut self, input: Input, kind: u8) -> Result<(), JsonFailure> {
-        match scalars::scalar(kind, input.scalar_bytes(kind)).map_err(|kind| self.failure(kind))? {
+    fn scalar(&mut self, input: Input, kind: u8, bits: usize) -> Result<(), JsonFailure> {
+        let native = input.scalar_bytes(kind);
+        let scalar = match self.profile {
+            Profile::Scatto => scalars::scalar(kind, native),
+            Profile::ServiceContract => scalars::service_scalar(kind, bits, native),
+        }
+        .map_err(|kind| self.failure(kind))?;
+        match scalar {
             scalars::Scalar::Literal(token) => {
                 self.document_size(1, 0, 0)?;
                 self.push(token)
@@ -297,6 +348,7 @@ impl<'a> Encoder<'a> {
                 self.document_size(1, token.len(), 0)?;
                 self.push(token.as_bytes())
             }
+            scalars::Scalar::JsonString(token) => self.string(token.as_bytes(), true),
             scalars::Scalar::String(bytes) => {
                 self.budget(bytes.len().checked_add(size_of::<usize>()))?;
                 self.string(bytes, true)
@@ -400,12 +452,28 @@ impl<'a> Encoder<'a> {
             .variants(node.list, node.count)
             .nth(input.tag())
             .unwrap_or_else(|| invalid());
+        if self.profile == Profile::ServiceContract && variant.count > 1 {
+            invalid();
+        }
         let child_depth = self.container(depth, if variant.count == 0 { 3 } else { 6 }, b"{")?;
+        if self.profile == Profile::ServiceContract && child_depth > service_abi::MAX_DEPTH {
+            return Err(self.failure(ErrorKind::Limit));
+        }
         self.member(b"tag", |this| this.string(variant.name, true))?;
         if variant.count != 0 {
             self.push(b",")?;
             self.member(b"value", |this| {
-                this.sequence(input, variant.fields, variant.count, child_depth)
+                if this.profile == Profile::ServiceContract {
+                    let field = this
+                        .descriptor
+                        .fields(variant.fields, 1)
+                        .next()
+                        .unwrap_or_else(|| invalid());
+                    let child = input.part(field.offset, this.descriptor.node(field.node).size);
+                    this.write(child, field.node, child_depth)
+                } else {
+                    this.sequence(input, variant.fields, variant.count, child_depth)
+                }
             })?;
         }
         self.push(b"}")
@@ -504,6 +572,36 @@ pub unsafe extern "C" fn scatto_rt_json_encode(
     descriptor: *const u8,
     output: *mut u8,
 ) {
+    // SAFETY: this forwards the caller-provided compiler graph and result
+    // slot under the exact safety contract documented on this entry point.
+    unsafe { encode_with_profile(input, descriptor, output, Profile::Scatto) };
+}
+
+/// Writes a compact ServiceContract v1 JSON body from a concrete Scatto value.
+///
+/// # Safety
+///
+/// `descriptor` points to a complete compiler-emitted graph with readable
+/// relocations. `input` points to the fully initialized values of its native
+/// layout, with live rooted managed references. It may be null for a
+/// zero-sized layout. `output` is a separate writable 24-byte result slot.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn scatto_rt_json_encode_service(
+    input: *const u8,
+    descriptor: *const u8,
+    output: *mut u8,
+) {
+    // SAFETY: this forwards the caller-provided compiler graph and result
+    // slot under the exact safety contract documented on this entry point.
+    unsafe { encode_with_profile(input, descriptor, output, Profile::ServiceContract) };
+}
+
+unsafe fn encode_with_profile(
+    input: *const u8,
+    descriptor: *const u8,
+    output: *mut u8,
+    profile: Profile,
+) {
     if output.is_null() || !(output as usize).is_multiple_of(size_of::<usize>()) {
         invalid();
     }
@@ -513,7 +611,10 @@ pub unsafe extern "C" fn scatto_rt_json_encode(
         address: input as usize,
         size: descriptor.node(descriptor.root).size,
     };
-    let mut encoder = Encoder::new(descriptor);
+    let mut encoder = match profile {
+        Profile::Scatto => Encoder::new(descriptor),
+        Profile::ServiceContract => Encoder::new_service(descriptor),
+    };
     // Managed lookups may reach safepoints. The input stays rooted and Scatto
     // GC preserves its addresses. The final allocation uses owned bytes.
     match encoder.write(input, descriptor.root, 0) {

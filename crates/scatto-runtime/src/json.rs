@@ -3,6 +3,8 @@ use std::collections::HashSet;
 use std::ptr;
 use std::str;
 
+use scatto_abi::json_service;
+
 use crate::{
     GC_MAX_ALLOCATION, OBJECT_DESCRIPTOR_MAGIC, OBJECT_DESCRIPTOR_VERSION, OBJECT_KIND_JSON,
     OBJECT_KIND_STRING, ObjectDescriptor, POINTER_ROOT_DESCRIPTOR, ROOT_KIND_ARRAY,
@@ -95,6 +97,7 @@ struct Parser<'a> {
     path: String,
     document: DocumentBuilder,
     duplicate_key_pool: Vec<HashSet<Cow<'a, str>>>,
+    service_contract: bool,
 }
 
 impl<'a> Parser<'a> {
@@ -107,6 +110,13 @@ impl<'a> Parser<'a> {
         Self::with_input(input.as_bytes(), Some(input))
     }
 
+    fn new_service(input: &'a str) -> Self {
+        Self {
+            service_contract: true,
+            ..Self::new_validated(input)
+        }
+    }
+
     fn with_input(input: &'a [u8], validated_input: Option<&'a str>) -> Self {
         Self {
             input,
@@ -115,6 +125,7 @@ impl<'a> Parser<'a> {
             path: String::new(),
             document: DocumentBuilder::with_input_capacity(input.len()),
             duplicate_key_pool: Vec::new(),
+            service_contract: false,
         }
     }
 
@@ -168,7 +179,11 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_value(&mut self, parent: u32, depth: usize) -> Result<u32, JsonFailure> {
-        if self.document.nodes.len() >= JSON_MAX_NODES {
+        if self.document.nodes.len() >= JSON_MAX_NODES
+            || (self.service_contract
+                && (depth > json_service::MAX_DEPTH
+                    || self.document.nodes.len() >= json_service::MAX_NODES))
+        {
             return Err(self.failure(ErrorKind::Limit));
         }
         let index = self.document.push_node(parent);
@@ -199,6 +214,9 @@ impl<'a> Parser<'a> {
             Some(b'{') => return self.parse_object(index, depth),
             Some(b'-' | b'0'..=b'9') => {
                 let value = self.parse_number()?;
+                if self.service_contract && !value.parse::<f64>().is_ok_and(f64::is_finite) {
+                    return Err(self.failure(ErrorKind::Range));
+                }
                 node.tag = JSON_NODE_NUMBER;
                 append_data(&mut self.document.data, &mut node, value.as_bytes())?;
             }
@@ -1017,18 +1035,34 @@ pub unsafe extern "C" fn scatto_rt_json_parse(input: *const u8, output: *mut u8)
 }
 
 fn parse_document(input: *const u8) -> Result<usize, JsonFailure> {
+    parse_typed_document(input, false)
+}
+
+fn parse_service_document(input: *const u8) -> Result<usize, JsonFailure> {
+    parse_typed_document(input, true)
+}
+
+fn parse_typed_document(input: *const u8, service_contract: bool) -> Result<usize, JsonFailure> {
     if input.is_null() {
         runtime_failure("scatto runtime: null JSON input\n");
     }
     let input = validate_text_object(input as usize, OBJECT_KIND_STRING);
-    if input.len() > GC_MAX_ALLOCATION {
+    let max_input = if service_contract {
+        json_service::DEFAULT_BYTES
+    } else {
+        GC_MAX_ALLOCATION
+    };
+    if input.len() > max_input {
         return Err(JsonFailure::new(ErrorKind::Limit, ""));
     }
     let text = str::from_utf8(input)
         .unwrap_or_else(|_| runtime_failure("scatto runtime: JSON input is not valid UTF-8\n"));
-    Parser::new_validated(text)
-        .parse()
-        .and_then(DocumentBuilder::finish)
+    let parser = if service_contract {
+        Parser::new_service(text)
+    } else {
+        Parser::new_validated(text)
+    };
+    parser.parse().and_then(DocumentBuilder::finish)
 }
 
 /// Serializes a managed JSON `Value` into compact managed `String`.
@@ -1547,6 +1581,35 @@ fn emit_escaped(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn service_contract_parser_checks_ignored_subtrees_and_all_wire_depths() {
+        let nested = |count, leaf| {
+            let open = "[".repeat(count);
+            let close = "]".repeat(count);
+            format!("{open}{leaf}{close}")
+        };
+        assert!(
+            Parser::new_service(&nested(json_service::MAX_DEPTH, "[]"))
+                .parse()
+                .is_ok()
+        );
+        let too_deep = nested(json_service::MAX_DEPTH + 1, "0");
+        let error = Parser::new_service(&too_deep).parse().unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Limit);
+        assert_eq!(error.path, "/0".repeat(json_service::MAX_DEPTH + 1));
+
+        let ignored = r#"{"future":{"nested":1e9999}}"#;
+        let error = Parser::new_service(ignored).parse().unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Range);
+        assert_eq!(error.path, "/future/nested");
+        assert!(Parser::new_validated(ignored).parse().is_ok());
+
+        let duplicate = r#"{"future":{"x":0,"\u0078":1}}"#;
+        let error = Parser::new_service(duplicate).parse().unwrap_err();
+        assert_eq!(error.kind, ErrorKind::DuplicateKey);
+        assert_eq!(error.path, "/future/x");
+    }
 
     #[test]
     fn stringify_escapes_control_bytes_without_changing_unicode_or_output() {

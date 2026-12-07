@@ -7,6 +7,7 @@ use super::super::ErrorKind;
 pub(super) enum Scalar<'a> {
     Literal(&'static [u8]),
     Number(String),
+    JsonString(String),
     String(&'a [u8]),
     Bytes(&'a [u8]),
 }
@@ -42,6 +43,40 @@ pub(super) fn scalar(kind: u8, native: &[u8]) -> Result<Scalar<'_>, ErrorKind> {
             )))
         }
         _ => malformed("invalid scalar kind in JSON encoder descriptor\n"),
+    }
+}
+
+/// Encodes the closed scalar profile accepted by ServiceContract v1.
+///
+/// Integer widths are read from the compiler-emitted descriptor instead of
+/// inferred from source names: I32 remains a JSON number, while I64 is a
+/// canonical decimal JSON string so JavaScript never rounds it.
+pub(super) fn service_scalar(
+    kind: u8,
+    bits: usize,
+    native: &[u8],
+) -> Result<Scalar<'_>, ErrorKind> {
+    match kind {
+        abi::BOOL | abi::STRING | abi::BYTES => scalar(kind, native),
+        abi::SIGNED if bits == 32 => {
+            if native.len() != 4 {
+                malformed("I32 JSON value has an invalid native size\n");
+            }
+            Ok(Scalar::Number(read_signed(native).to_string()))
+        }
+        abi::SIGNED if bits == 64 => {
+            if native.len() != 8 {
+                malformed("I64 JSON value has an invalid native size\n");
+            }
+            Ok(Scalar::JsonString(read_signed(native).to_string()))
+        }
+        abi::FLOAT if bits == 64 => {
+            if native.len() != 8 {
+                malformed("F64 JSON value has an invalid native size\n");
+            }
+            float(native)
+        }
+        _ => malformed("unsupported scalar in ServiceContract JSON encoder descriptor\n"),
     }
 }
 
@@ -138,4 +173,50 @@ fn read<const N: usize>(native: &[u8], message: &str) -> [u8; N] {
 
 fn malformed(message: &str) -> ! {
     runtime_failure(message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn service_i64_uses_canonical_decimal_strings_at_signed_bounds() {
+        let minimum = i64::MIN.to_ne_bytes();
+        let maximum = i64::MAX.to_ne_bytes();
+        assert!(matches!(
+            service_scalar(abi::SIGNED, 64, &minimum),
+            Ok(Scalar::JsonString(value)) if value == i64::MIN.to_string()
+        ));
+        assert!(matches!(
+            service_scalar(abi::SIGNED, 64, &maximum),
+            Ok(Scalar::JsonString(value)) if value == i64::MAX.to_string()
+        ));
+        let zero = 0i64.to_ne_bytes();
+        assert!(matches!(
+            service_scalar(abi::SIGNED, 64, &zero),
+            Ok(Scalar::JsonString(value)) if value == "0"
+        ));
+    }
+
+    #[test]
+    fn service_i32_is_numeric_and_f64_rejects_non_finite_values() {
+        let value = i32::MIN.to_ne_bytes();
+        assert!(matches!(
+            service_scalar(abi::SIGNED, 32, &value),
+            Ok(Scalar::Number(token)) if token == i32::MIN.to_string()
+        ));
+
+        let finite = 1.5f64.to_ne_bytes();
+        assert!(matches!(
+            service_scalar(abi::FLOAT, 64, &finite),
+            Ok(Scalar::Number(token)) if token == "1.5"
+        ));
+
+        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(matches!(
+                service_scalar(abi::FLOAT, 64, &value.to_ne_bytes()),
+                Err(ErrorKind::Range)
+            ));
+        }
+    }
 }

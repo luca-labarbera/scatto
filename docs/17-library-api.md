@@ -269,6 +269,23 @@ fn round_trip(user: User) -> Result<User, JsonError> {
 
 See [ADR 0170](../adr/0170-json-typed-encoding.md) for the encoding contract.
 
+### ServiceContract v1 JSON
+
+Use the explicit ServiceContract codecs with DTOs matching your `.service.json`:
+
+```text
+std.json.encode_service<T>(value: T) -> Result<String, JsonError>
+std.json.decode_service_request<T>(text: String) -> Result<T, JsonError>
+std.json.decode_service_response<T>(text: String) -> Result<T, JsonError>
+```
+
+`Int` and `I64` use canonical decimal strings. `I32` uses an exact JSON
+number. A tagged enum emits `{"tag":"Case"}` or `{"tag":"Case","value":payload}`.
+Records require every declared field. Request decoding rejects unknown fields
+and response decoding ignores additions while checking the known fields.
+Both enforce the same 4 MiB wire limit and require `null` for optional fields
+without values. [Wire profile and limits](../adr/0173-service-contract-json-codecs.md)
+
 ## Crawler packages (X3.19)
 
 `scatto_crawler` provides sequential bounded HTTPS GET retry and per-host

@@ -1,0 +1,196 @@
+import std.array as array
+import std.env as env
+import std.io
+import std.json as json
+import std.map as map
+
+pub type ReferenceId = I64 where self <= 9223372036854775806
+
+pub enum Choice {
+    Empty,
+    Message(String),
+}
+
+pub struct WireEnvelope {
+    pub id: ReferenceId,
+    pub payload: Choice,
+    pub count: I32,
+    pub ratio: F64,
+    pub bytes: Bytes,
+    pub note: Option < String >,
+    pub labels: Map < String, Array < I64 > >,
+}
+
+fn argument(arguments: Array < String >, index: Int) -> String {
+    return match array.get(arguments, index) {
+        Some(value) => value,
+        None => "",
+    }
+}
+
+fn main() -> Unit effects [Console, Env] {
+    let arguments = env.args()
+    let mode = argument(arguments, 0)
+    if mode == "request" {
+        run_request()
+    } else if mode == "reply" {
+        run_reply(argument(arguments, 1))
+    } else if mode == "decode-response" {
+        run_decode_response(argument(arguments, 1))
+    } else if mode == "decode-request" {
+        run_decode_request(argument(arguments, 1))
+    } else {
+        io.print("be08-usage-error")
+    }
+}
+
+fn request_value() -> Result < WireEnvelope, JsonError > {
+    let id = reference_id()?
+    let bytes = json.decode < Bytes > ("\"AAEC\"")?
+
+    let omega_empty: Array < I64 > = array.empty()
+    let omega = array.push(omega_empty, 9007199254740993)
+
+    let labels_empty: Map < String, Array < I64 > > = map.empty()
+    let labels_single = map.insert(labels_empty, "single", omega)
+
+    let envelope = WireEnvelope {
+        id: id,
+        payload: Choice.Empty,
+        count: 2147483647,
+        ratio: 2.25,
+        bytes: bytes,
+        note: Some("from Scatto"),
+        labels: labels_single,
+    }
+    return Ok(envelope)
+}
+
+fn reply_value() -> Result < WireEnvelope, JsonError > {
+    let id = reference_id()?
+    let bytes = json.decode < Bytes > ("\"3q2+7w==\"")?
+
+    let beta_empty: Array < I64 > = array.empty()
+    let beta = array.push(beta_empty, 9007199254740993)
+    let zeta_empty: Array < I64 > = array.empty()
+    let zeta_min = array.push(zeta_empty, -9223372036854775808)
+    let zeta = array.push(zeta_min, 9223372036854775807)
+
+    let labels_empty: Map < String, Array < I64 > > = map.empty()
+    let labels_beta = map.insert(labels_empty, "beta", beta)
+    let labels = map.insert(labels_beta, "zeta", zeta)
+
+    let envelope = WireEnvelope {
+        id: id,
+        payload: Choice.Message("risposta: π 🌍\nlinea \"2\""),
+        count: 2147483647,
+        ratio: -0.125,
+        bytes: bytes,
+        note: Some("opzionale ✔"),
+        labels: labels,
+    }
+    return Ok(envelope)
+}
+
+fn reference_id() -> Result < ReferenceId, JsonError > {
+    return match ReferenceId.try_from(9223372036854775806) {
+        Ok(id) => Ok(id),
+        Err(_) => Err(JsonError.Range("/id")),
+    }
+}
+
+fn encode_request() -> Result < String, JsonError > {
+    let request = request_value()?
+    return json.encode_service(request)
+}
+
+fn encode_reply(request_json: String) -> Result < String, JsonError > {
+    let request = json.decode_service_request < WireEnvelope > (request_json)?
+    let payload = match request.payload {
+        Choice.Empty => "",
+        Choice.Message(value) => value,
+    }
+    let note_missing = match request.note {
+        None => true,
+        Some(_) => false,
+    }
+    let alpha = map.get(request.labels, "alpha")
+    let omega = map.get(request.labels, "omega")
+    let bytes = json.encode_service(request.bytes)?
+    if request.id.value != -9223372036854775808 || request.count != -2147483648 || request.ratio != 1.5 || payload != "Hello, \"Scatto\" ↔ SDK\n🚀" || !note_missing || bytes != "\"ACL/\"" || map.len(request.labels) != 2 || !label_matches(alpha, -9223372036854775808, Some(9223372036854775807)) || !label_matches(omega, 9007199254740993, None) {
+        return Err(JsonError.WrongType("/request"))
+    }
+    return json.encode_service(reply_value()?)
+}
+
+fn label_matches(label: Option < Array < I64 > >, first: I64, second: Option < I64 >) -> Bool {
+    return match label {
+        Some(values) => array.get(values, 0) == Some(first) && array.get(values, 1) == second && array.get(values, 2) == None,
+        None => false,
+    }
+}
+
+fn response_matches(response_json: String) -> Result < Bool, JsonError > {
+    let response = json.decode_service_response < WireEnvelope > (response_json)?
+    let actual = json.encode_service(response)?
+    let expected_response = json.encode_service(reply_value()?)?
+    return Ok(actual == expected_response)
+}
+
+fn run_request() -> Unit effects [Console] {
+    let result = encode_request()
+    let _handled = match result {
+        Ok(encoded) => io.print(encoded),
+        Err(error) => print_json_error(error),
+    }
+}
+
+fn run_reply(request_json: String) -> Unit effects [Console] {
+    let result = encode_reply(request_json)
+    let _handled = match result {
+        Ok(encoded) => io.print(encoded),
+        Err(error) => print_json_error(error),
+    }
+}
+
+fn run_decode_response(response_json: String) -> Unit effects [Console] {
+    let result = response_matches(response_json)
+    let _handled = match result {
+        Ok(true) => io.print("scatto-response-ok"),
+        Ok(false) => io.print("scatto-response-mismatch"),
+        Err(error) => print_json_error(error),
+    }
+}
+
+fn run_decode_request(request_json: String) -> Unit effects [Console] {
+    let result = json.decode_service_request < WireEnvelope > (request_json)
+    let _handled = match result {
+        Ok(decoded) => print_count(decoded.count),
+        Err(error) => print_json_error(error),
+    }
+}
+
+fn print_count(count: I32) -> Unit effects [Console] {
+    let result = json.encode_service(count)
+    let _handled = match result {
+        Ok(encoded) => io.print(encoded),
+        Err(error) => print_json_error(error),
+    }
+}
+
+fn print_json_error(error: JsonError) -> Unit effects [Console] {
+    let _handled = match error {
+        JsonError.Syntax(path) => print_error(1, path),
+        JsonError.MissingField(path) => print_error(2, path),
+        JsonError.WrongType(path) => print_error(3, path),
+        JsonError.Range(path) => print_error(4, path),
+        JsonError.Limit(path) => print_error(5, path),
+        JsonError.DuplicateKey(path) => print_error(6, path),
+    }
+}
+
+fn print_error(code: Int, path: String) -> Unit effects [Console] {
+    io.print("scatto-json-error")
+    io.print_int(code)
+    io.print(path)
+}

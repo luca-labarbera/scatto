@@ -17,9 +17,9 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module, default_libcall_names};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use scatto_mir::{
-    BinaryOp, BlockId, BuiltinFunction, Constant, Function, FunctionId, Inst, Layout, Layouts,
-    LocalId, LocalKind, NominalTypeId, NumericErrorVariant, NumericOp, OpaqueKind, Program,
-    Terminator, TrapCode, Type, TypeKind, UnaryOp, ValueId,
+    BinaryOp, BlockId, BuiltinFunction, Constant, Function, FunctionId, Inst, JsonDecodeProfile,
+    JsonEncodeProfile, Layout, Layouts, LocalId, LocalKind, NominalTypeId, NumericErrorVariant,
+    NumericOp, OpaqueKind, Program, Terminator, TrapCode, Type, TypeKind, UnaryOp, ValueId,
 };
 
 mod json_codec;
@@ -312,6 +312,8 @@ struct RuntimeIds {
     json_build: FuncId,
     json_decode: FuncId,
     json_encode: FuncId,
+    json_decode_service: FuncId,
+    json_encode_service: FuncId,
     toml_parse: FuncId,
     toml_get: FuncId,
     toml_apply_schema: FuncId,
@@ -429,6 +431,8 @@ struct RuntimeRefs {
     json_build: FuncRef,
     json_decode: FuncRef,
     json_encode: FuncRef,
+    json_decode_service: FuncRef,
+    json_encode_service: FuncRef,
     toml_parse: FuncRef,
     toml_get: FuncRef,
     toml_apply_schema: FuncRef,
@@ -892,6 +896,10 @@ fn define_async_poll(
             json_build: module.declare_func_in_func(runtime_ids.json_build, builder.func),
             json_decode: module.declare_func_in_func(runtime_ids.json_decode, builder.func),
             json_encode: module.declare_func_in_func(runtime_ids.json_encode, builder.func),
+            json_decode_service: module
+                .declare_func_in_func(runtime_ids.json_decode_service, builder.func),
+            json_encode_service: module
+                .declare_func_in_func(runtime_ids.json_encode_service, builder.func),
             toml_parse: module.declare_func_in_func(runtime_ids.toml_parse, builder.func),
             toml_get: module.declare_func_in_func(runtime_ids.toml_get, builder.func),
             toml_apply_schema: module
@@ -3061,6 +3069,10 @@ fn define_mir_function(
             json_build: module.declare_func_in_func(runtime_ids.json_build, builder.func),
             json_decode: module.declare_func_in_func(runtime_ids.json_decode, builder.func),
             json_encode: module.declare_func_in_func(runtime_ids.json_encode, builder.func),
+            json_decode_service: module
+                .declare_func_in_func(runtime_ids.json_decode_service, builder.func),
+            json_encode_service: module
+                .declare_func_in_func(runtime_ids.json_encode_service, builder.func),
             toml_parse: module.declare_func_in_func(runtime_ids.toml_parse, builder.func),
             toml_get: module.declare_func_in_func(runtime_ids.toml_get, builder.func),
             toml_apply_schema: module
@@ -5640,6 +5652,7 @@ impl FunctionEmitter<'_, '_> {
                 input,
                 target,
                 result_type,
+                profile,
             } => {
                 if self.value_type(*input)? != Type::String {
                     return Err(CodegenError::Internal(
@@ -5674,9 +5687,27 @@ impl FunctionEmitter<'_, '_> {
                 let descriptor = self.builder.ins().symbol_value(types::I64, descriptor);
                 let slot = self.text_result_slot(*result_type)?;
                 let output = self.builder.ins().stack_addr(types::I64, slot, 0);
-                self.builder
-                    .ins()
-                    .call(self.runtime_refs.json_decode, &[input, descriptor, output]);
+                match profile {
+                    JsonDecodeProfile::Scatto => {
+                        self.builder
+                            .ins()
+                            .call(self.runtime_refs.json_decode, &[input, descriptor, output]);
+                    }
+                    JsonDecodeProfile::ServiceRequest | JsonDecodeProfile::ServiceResponse => {
+                        let response = self.builder.ins().iconst(
+                            types::I32,
+                            if matches!(profile, JsonDecodeProfile::ServiceResponse) {
+                                i64::from(scatto_abi::json_service::DECODE_RESPONSE)
+                            } else {
+                                i64::from(scatto_abi::json_service::DECODE_REQUEST)
+                            },
+                        );
+                        self.builder.ins().call(
+                            self.runtime_refs.json_decode_service,
+                            &[input, descriptor, output, response],
+                        );
+                    }
+                }
                 let value = self.builder.ins().stack_addr(types::I64, slot, 0);
                 self.define(*result, MachineValue::Aggregate(value), *result_type)
             }
@@ -5684,6 +5715,7 @@ impl FunctionEmitter<'_, '_> {
                 result,
                 input,
                 target,
+                profile,
             } => {
                 if self.value_type(*input)? != *target {
                     return Err(CodegenError::Internal(
@@ -5712,9 +5744,13 @@ impl FunctionEmitter<'_, '_> {
                 let descriptor = self.builder.ins().symbol_value(types::I64, descriptor);
                 let slot = self.text_result_slot(Type::StringJsonResult)?;
                 let output = self.builder.ins().stack_addr(types::I64, slot, 0);
+                let encode = match profile {
+                    JsonEncodeProfile::Scatto => self.runtime_refs.json_encode,
+                    JsonEncodeProfile::ServiceContract => self.runtime_refs.json_encode_service,
+                };
                 self.builder
                     .ins()
-                    .call(self.runtime_refs.json_encode, &[input, descriptor, output]);
+                    .call(encode, &[input, descriptor, output]);
                 let value = self.builder.ins().stack_addr(types::I64, slot, 0);
                 self.define(
                     *result,
@@ -8823,6 +8859,20 @@ fn declare_runtime_imports(
         json_encode: import(
             module,
             scatto_abi::RUNTIME_JSON_ENCODE_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I64],
+            None,
+        )?,
+        json_decode_service: import(
+            module,
+            scatto_abi::RUNTIME_JSON_DECODE_SERVICE_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I64, types::I32],
+            None,
+        )?,
+        json_encode_service: import(
+            module,
+            scatto_abi::RUNTIME_JSON_ENCODE_SERVICE_SYMBOL,
             call_conv,
             &[types::I64, types::I64, types::I64],
             None,

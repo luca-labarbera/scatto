@@ -199,6 +199,24 @@ pub enum JsonBuildOperation {
     ObjectSet,
 }
 
+/// Wire profile used by typed JSON encoding.
+///
+/// `Scatto` preserves the general language codec surface. `ServiceContract`
+/// restricts values to the portable schema supported by BE-08 contracts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum JsonEncodeProfile {
+    Scatto,
+    ServiceContract,
+}
+
+/// Wire profile used by typed JSON decoding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum JsonDecodeProfile {
+    Scatto,
+    ServiceRequest,
+    ServiceResponse,
+}
+
 impl JsonBuildOperation {
     pub const fn as_u32(self) -> u32 {
         match self {
@@ -702,11 +720,13 @@ pub enum Inst {
         input: ValueId,
         target: Type,
         result_type: Type,
+        profile: JsonDecodeProfile,
     },
     JsonEncode {
         result: ValueId,
         input: ValueId,
         target: Type,
+        profile: JsonEncodeProfile,
     },
     JsonStringify {
         result: ValueId,

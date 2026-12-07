@@ -1133,3 +1133,16 @@ transition. `scatto_compress_adapter_abi_v1` identifies the static adapter's
 separate ABI. `scatto_compress_v1` receives an operation, input bytes, a bounded
 output buffer and an output length slot. Operations 0–3 are gzip compress,
 gzip decompress, zlib compress and zlib decompress, respectively.
+
+## ServiceContract typed JSON (ABI 0.54.0, D209)
+
+```text
+scatto_rt_json_encode_service(input: *const u8, descriptor: *const u8, output: *mut u8)
+scatto_rt_json_decode_service(input: *const u8, descriptor: *const u8, output: *mut u8, response: u32)
+```
+
+The descriptor, rooted operand and result layouts follow the corresponding
+ordinary typed codec entries. Encode produces `Result<String, JsonError>`.
+Decode produces `Result<T, JsonError>`. The decoder's final word selects
+strict requests (0) or additive responses (1). See
+[ADR 0173](../adr/0173-service-contract-json-codecs.md).

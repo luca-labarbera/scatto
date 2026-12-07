@@ -1633,7 +1633,11 @@ impl<'a> FunctionLowerer<'a> {
                             input: *input,
                         })
                     }
-                    CallTarget::Builtin(BuiltinFunction::JsonDecode) => {
+                    CallTarget::Builtin(
+                        function @ (BuiltinFunction::JsonDecode
+                        | BuiltinFunction::JsonDecodeServiceRequest
+                        | BuiltinFunction::JsonDecodeServiceResponse),
+                    ) => {
                         let [input] = values.as_slice() else {
                             return Err(self.invalid(
                                 "json.decode requires exactly one checked argument",
@@ -1649,15 +1653,29 @@ impl<'a> FunctionLowerer<'a> {
                             ));
                         };
                         let target = *target;
+                        let profile = match function {
+                            BuiltinFunction::JsonDecode => crate::JsonDecodeProfile::Scatto,
+                            BuiltinFunction::JsonDecodeServiceRequest => {
+                                crate::JsonDecodeProfile::ServiceRequest
+                            }
+                            BuiltinFunction::JsonDecodeServiceResponse => {
+                                crate::JsonDecodeProfile::ServiceResponse
+                            }
+                            _ => unreachable!("matched JSON decode builtin"),
+                        };
                         let result = self.new_value();
                         self.emit_value(Inst::JsonDecode {
                             result,
                             input: *input,
                             target,
                             result_type: expression.ty,
+                            profile,
                         })
                     }
-                    CallTarget::Builtin(BuiltinFunction::JsonEncode) => {
+                    CallTarget::Builtin(
+                        function @ (BuiltinFunction::JsonEncode
+                        | BuiltinFunction::JsonEncodeService),
+                    ) => {
                         let [input] = values.as_slice() else {
                             return Err(self.invalid(
                                 "json.encode requires exactly one checked argument",
@@ -1676,11 +1694,19 @@ impl<'a> FunctionLowerer<'a> {
                                 Some(expression.span.clone()),
                             ));
                         }
+                        let profile = match function {
+                            BuiltinFunction::JsonEncode => crate::JsonEncodeProfile::Scatto,
+                            BuiltinFunction::JsonEncodeService => {
+                                crate::JsonEncodeProfile::ServiceContract
+                            }
+                            _ => unreachable!("matched JSON encode builtin"),
+                        };
                         let result = self.new_value();
                         self.emit_value(Inst::JsonEncode {
                             result,
                             input: *input,
                             target: argument.ty,
+                            profile,
                         })
                     }
                     CallTarget::Builtin(BuiltinFunction::TomlParse) => {

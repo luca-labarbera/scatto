@@ -807,6 +807,67 @@ fn main(value: Int) -> Unit {
 }
 
 #[test]
+fn std_json_service_codecs_resolve_to_distinct_pure_builtins() {
+    let analysis = analyze_sources(&[(
+        "src/main.sctt",
+        r#"import std.json
+
+fn main(body: String, value: Int) -> Unit {
+    let _encoded = json.encode_service(value)
+    let _request = json.decode_service_request<Int>(body)
+    let _response = json.decode_service_response<Int>(body)
+}
+"#,
+    )]);
+
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:?}",
+        analysis.diagnostics
+    );
+    let main = function(&analysis, "src/main.sctt", "main");
+    assert_eq!(
+        calls(main),
+        [
+            CallTarget::Builtin(BuiltinFunction::JsonEncodeService),
+            CallTarget::Builtin(BuiltinFunction::JsonDecodeServiceRequest),
+            CallTarget::Builtin(BuiltinFunction::JsonDecodeServiceResponse),
+        ]
+    );
+    for (builtin, name) in [
+        (BuiltinFunction::JsonEncodeService, "encode_service"),
+        (
+            BuiltinFunction::JsonDecodeServiceRequest,
+            "decode_service_request",
+        ),
+        (
+            BuiltinFunction::JsonDecodeServiceResponse,
+            "decode_service_response",
+        ),
+    ] {
+        assert_eq!(builtin.module(), BuiltinModule::StdJson);
+        assert_eq!(builtin.name(), name);
+        assert_eq!(builtin.effects(), &[]);
+        assert_eq!(builtin.parameter_modes(), &[]);
+    }
+    assert_eq!(
+        BuiltinFunction::JsonEncodeService.parameter_types(),
+        &[Type::Error]
+    );
+    assert_eq!(
+        BuiltinFunction::JsonEncodeService.return_type(),
+        Type::StringJsonResult
+    );
+    for builtin in [
+        BuiltinFunction::JsonDecodeServiceRequest,
+        BuiltinFunction::JsonDecodeServiceResponse,
+    ] {
+        assert_eq!(builtin.parameter_types(), &[Type::String]);
+        assert_eq!(builtin.return_type(), Type::Error);
+    }
+}
+
+#[test]
 fn std_json_constructors_resolve_to_pure_json_value_results() {
     let analysis = analyze_sources(&[(
         "src/main.sctt",

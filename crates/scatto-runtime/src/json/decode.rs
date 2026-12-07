@@ -9,7 +9,7 @@ use super::{
     ErrorKind, GC_MAX_ALLOCATION, JSON_MAX_PATH_BYTES, JSON_NODE_NULL, JSON_NODE_OBJECT,
     JSON_NODE_STRING, JSON_RESULT_ERR, JSON_RESULT_OK, JsonDocument, JsonFailure,
     OBJECT_KIND_STRING, POINTER_ROOT_DESCRIPTOR, RootEntry, alloc_text, parse_document,
-    runtime_failure, scatto_rt_roots_pop, scatto_rt_roots_push,
+    parse_service_document, runtime_failure, scatto_rt_roots_pop, scatto_rt_roots_push,
 };
 use crate::OBJECT_KIND_BYTES;
 
@@ -77,6 +77,24 @@ struct Decoder<'a> {
     descriptor: Descriptor<'a>,
     document: JsonDocument,
     remaining: usize,
+    profile: Profile,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Profile {
+    Scatto,
+    ServiceRequest,
+    ServiceResponse,
+}
+
+impl Profile {
+    fn is_service(self) -> bool {
+        !matches!(self, Self::Scatto)
+    }
+
+    fn ignores_unknown_members(self) -> bool {
+        matches!(self, Self::ServiceResponse)
+    }
 }
 
 impl Decoder<'_> {
@@ -105,7 +123,9 @@ impl Decoder<'_> {
             | abi::VALUE => self.write_scalar(index, node, output),
             abi::ARRAY => self.write_array(index, node, output, depth),
             abi::MAP => self.write_map(index, node, output, depth),
-            abi::TUPLE => self.write_sequence(index, node.list, node.count, output, depth),
+            abi::TUPLE if !self.profile.is_service() => {
+                self.write_sequence(index, node.list, node.count, output, depth)
+            }
             abi::RECORD => self.write_record(index, node, output, depth),
             abi::OPTION => {
                 let size = self.descriptor.node(node.list).size;
@@ -121,7 +141,9 @@ impl Decoder<'_> {
                 self.write_value(index, node.list, child, depth + 1)
             }
             abi::ENUM => self.write_enum(index, node, output, depth),
-            abi::RESULT => self.write_result(index, node, output, depth),
+            abi::RESULT if !self.profile.is_service() => {
+                self.write_result(index, node, output, depth)
+            }
             abi::REFINED => self.write_refined(index, node, output),
             _ => invalid(),
         }
@@ -143,7 +165,12 @@ impl Decoder<'_> {
         // Copy the small document view to avoid holding a borrow of `self`
         // while the allocation budget is updated and managed values are made.
         let document = self.document;
-        match scalars::scalar(&document, index, node.kind, node.size)? {
+        let scalar = if self.profile.is_service() {
+            scalars::service_scalar(&document, index, node.kind, node.size)?
+        } else {
+            scalars::scalar(&document, index, node.kind, node.size)?
+        };
+        match scalar {
             scalars::Scalar::Unit => {}
             scalars::Scalar::Inline { bytes, length } => output.write(0, &bytes[..length]),
             scalars::Scalar::String(bytes) => {
@@ -244,7 +271,12 @@ impl Decoder<'_> {
             .fields(node.list, node.count)
             .map(|field| field.name)
             .collect::<Vec<_>>();
-        let members = fields::record_members(&self.document, index, &names)?;
+        let members = fields::record_members(
+            &self.document,
+            index,
+            &names,
+            self.profile.ignores_unknown_members(),
+        )?;
         for (field, child) in self.descriptor.fields(node.list, node.count).zip(members) {
             let child =
                 child.ok_or_else(|| fields::missing_field(&self.document, index, field.name))?;
@@ -289,10 +321,17 @@ impl Decoder<'_> {
         depth: usize,
     ) -> Result<(), JsonFailure> {
         let short_tag = self.document.node(index).tag == JSON_NODE_STRING;
+        if self.profile.is_service() && short_tag {
+            return Err(fields::wrong_type(&self.document, index));
+        }
         let (tag_index, payload) = if short_tag {
             (index, None)
         } else {
-            fields::tagged(&self.document, index)?
+            fields::tagged(
+                &self.document,
+                index,
+                self.profile.ignores_unknown_members(),
+            )?
         };
         let name = self.document.data(self.document.node(tag_index));
         let (tag, variant) = self
@@ -314,6 +353,27 @@ impl Decoder<'_> {
         }
         let payload =
             payload.ok_or_else(|| fields::missing_field(&self.document, index, b"value"))?;
+        if self.profile.is_service() {
+            if variant.count != 1 {
+                invalid();
+            }
+            let field = self
+                .descriptor
+                .fields(variant.fields, variant.count)
+                .next()
+                .unwrap_or_else(|| runtime_failure("scatto runtime: enum payload field missing\n"));
+            if field.offset < size_of::<u32>() {
+                invalid();
+            }
+            let child_size = self.descriptor.node(field.node).size;
+            output.tag(tag);
+            return self.write_value(
+                payload,
+                field.node,
+                output.part(field.offset, child_size),
+                depth + 1,
+            );
+        }
         let sequence = fields::sequence(&self.document, payload, Some(variant.count))?;
         output.tag(tag);
         for (position, field) in self
@@ -346,7 +406,11 @@ impl Decoder<'_> {
         if node.count != 2 {
             invalid();
         }
-        let (tag_index, payload) = fields::tagged(&self.document, index)?;
+        let (tag_index, payload) = fields::tagged(
+            &self.document,
+            index,
+            self.profile.ignores_unknown_members(),
+        )?;
         let name = self.document.data(self.document.node(tag_index));
         let (tag, field) = self
             .descriptor
@@ -377,7 +441,14 @@ impl Decoder<'_> {
         {
             invalid();
         }
-        let value = scalars::exact_integer(&self.document, index, base.kind == abi::SIGNED)?;
+        let value = if self.profile.is_service() {
+            if base.kind != abi::SIGNED {
+                invalid();
+            }
+            scalars::service_integer(&self.document, index, base.size)?
+        } else {
+            scalars::exact_integer(&self.document, index, base.kind == abi::SIGNED)?
+        };
         for (op, constant, upper) in self.descriptor.constraints(node.arg, node.count) {
             let valid = match op {
                 abi::LESS => value < constant,
@@ -446,6 +517,45 @@ pub unsafe extern "C" fn scatto_rt_json_decode(
     descriptor: *const u8,
     output: *mut u8,
 ) {
+    // SAFETY: the exported function's caller contract is forwarded unchanged
+    // to the shared decoder implementation.
+    unsafe { decode_impl(input, descriptor, output, Profile::Scatto, parse_document) }
+}
+
+/// Decodes a concrete ServiceContract v1 request or response into the same
+/// compiler-described result layout used by `decode<T>`.
+///
+/// # Safety
+///
+/// `input` is a live rooted String. `descriptor` points to the complete
+/// compiler-emitted result graph with readable relocated descriptors. `output`
+/// is a non-overlapping writable slot of the graph's result size and alignment.
+/// `response` must be 0 for strict request decoding or 1 for tolerant response
+/// decoding; all other values fail closed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn scatto_rt_json_decode_service(
+    input: *const u8,
+    descriptor: *const u8,
+    output: *mut u8,
+    response: u32,
+) {
+    let profile = match response {
+        scatto_abi::json_service::DECODE_REQUEST => Profile::ServiceRequest,
+        scatto_abi::json_service::DECODE_RESPONSE => Profile::ServiceResponse,
+        _ => runtime_failure("scatto runtime: invalid JSON service decode mode\n"),
+    };
+    // SAFETY: the exported function's caller contract is forwarded unchanged
+    // to the shared decoder implementation.
+    unsafe { decode_impl(input, descriptor, output, profile, parse_service_document) }
+}
+
+unsafe fn decode_impl(
+    input: *const u8,
+    descriptor: *const u8,
+    output: *mut u8,
+    profile: Profile,
+    parse: fn(*const u8) -> Result<usize, JsonFailure>,
+) {
     // SAFETY: the compiler supplies a live, complete descriptor for the result.
     let descriptor = unsafe { Descriptor::read(descriptor) };
     let DecodeDescriptor {
@@ -463,7 +573,7 @@ pub unsafe extern "C" fn scatto_rt_json_decode(
         size,
     };
     output.clear();
-    let document_pointer = match parse_document(input) {
+    let document_pointer = match parse(input) {
         Ok(pointer) => pointer,
         Err(failure) => {
             write_error(&output, error_offset, failure);
@@ -491,6 +601,7 @@ pub unsafe extern "C" fn scatto_rt_json_decode(
         descriptor,
         document,
         remaining: GC_MAX_ALLOCATION,
+        profile,
     };
     if let Err(failure) = decoder.write_value(0, descriptor.root, value, 0) {
         write_error(&output, error_offset, failure);

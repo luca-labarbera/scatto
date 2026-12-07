@@ -1,6 +1,7 @@
 use base64::Engine as _;
 
 use super::super::*;
+use crate::json::descriptor::invalid;
 
 pub(super) enum Scalar<'a> {
     Unit,
@@ -98,6 +99,58 @@ pub(super) fn scalar<'a>(
     }
 }
 
+/// Decodes the scalar wire forms used by ServiceContract v1. The generic
+/// `decode<T>` wire format deliberately remains independent of this profile.
+pub(super) fn service_scalar<'a>(
+    document: &'a JsonDocument,
+    index: u32,
+    kind: u8,
+    native_size: usize,
+) -> Result<Scalar<'a>, JsonFailure> {
+    match kind {
+        scatto_abi::json_decode::SIGNED => {
+            let value = service_integer(document, index, native_size)?;
+            encode_signed(document, index, value, native_size)
+        }
+        scatto_abi::json_decode::FLOAT if native_size == 8 => {
+            scalar(document, index, kind, native_size)
+        }
+        scatto_abi::json_decode::BOOL
+        | scatto_abi::json_decode::STRING
+        | scatto_abi::json_decode::BYTES => scalar(document, index, kind, native_size),
+        _ => invalid(),
+    }
+}
+
+/// ServiceContract integers use a decimal JSON string for `Int`/`I64`, while
+/// `I32` accepts a JSON number that is mathematically integral and in range.
+pub(super) fn service_integer(
+    document: &JsonDocument,
+    index: u32,
+    native_size: usize,
+) -> Result<i128, JsonFailure> {
+    let node = document.node(index);
+    match native_size {
+        8 => {
+            if node.tag != JSON_NODE_STRING {
+                return Err(error(document, index, ErrorKind::WrongType));
+            }
+            parse_canonical_i64(document.data(node))
+                .map(i128::from)
+                .map_err(|()| error(document, index, ErrorKind::Range))
+        }
+        4 => {
+            if node.tag != JSON_NODE_NUMBER {
+                return Err(error(document, index, ErrorKind::WrongType));
+            }
+            parse_exact_i32_number(document.data(node))
+                .map(i128::from)
+                .map_err(|()| error(document, index, ErrorKind::Range))
+        }
+        _ => Err(error(document, index, ErrorKind::Range)),
+    }
+}
+
 pub(super) fn exact_integer(
     document: &JsonDocument,
     index: u32,
@@ -141,6 +194,168 @@ fn parse_integer_token(token: &[u8], signed: bool) -> Result<i128, ()> {
     } else {
         text.parse::<u64>().map(i128::from).map_err(|_| ())
     }
+}
+
+fn parse_canonical_i64(token: &[u8]) -> Result<i64, ()> {
+    let digits = match token.first() {
+        Some(b'0') if token.len() == 1 => return Ok(0),
+        Some(b'-') => {
+            let digits = &token[1..];
+            if digits.is_empty()
+                || digits[0] == b'0'
+                || digits.iter().any(|byte| !byte.is_ascii_digit())
+            {
+                return Err(());
+            }
+            digits
+        }
+        Some(b'1'..=b'9') => {
+            if token.iter().any(|byte| !byte.is_ascii_digit()) {
+                return Err(());
+            }
+            token
+        }
+        _ => return Err(()),
+    };
+    if digits.iter().any(|byte| !byte.is_ascii_digit()) {
+        return Err(());
+    }
+    str::from_utf8(token)
+        .map_err(|_| ())?
+        .parse::<i64>()
+        .map_err(|_| ())
+}
+
+/// Converts a JSON decimal token to an exact i32 without using binary floating
+/// point. The JSON parser has already validated the number grammar.
+fn parse_exact_i32_number(token: &[u8]) -> Result<i32, ()> {
+    if token.is_empty() {
+        return Err(());
+    }
+    let negative = token.first() == Some(&b'-');
+    let start = if negative { 1 } else { 0 };
+    let exponent_start = token
+        .iter()
+        .position(|byte| matches!(byte, b'e' | b'E'))
+        .unwrap_or(token.len());
+    if exponent_start < start {
+        return Err(());
+    }
+    let mantissa = &token[start..exponent_start];
+    let exponent = if exponent_start < token.len() {
+        decimal_exponent(&token[exponent_start + 1..])?
+    } else {
+        0
+    };
+    let fraction_digits = mantissa
+        .iter()
+        .position(|byte| *byte == b'.')
+        .map_or(0, |dot| mantissa.len() - dot - 1);
+
+    let mut significant_digits = 0usize;
+    let mut nonzero_seen = false;
+    for byte in mantissa.iter().copied().filter(|byte| *byte != b'.') {
+        if !byte.is_ascii_digit() {
+            return Err(());
+        }
+        if byte != b'0' || nonzero_seen {
+            nonzero_seen = true;
+            significant_digits += 1;
+        }
+    }
+    if !nonzero_seen {
+        return Ok(0);
+    }
+
+    let shift = exponent.saturating_sub(i64::try_from(fraction_digits).map_err(|_| ())?);
+    let kept_digits = if shift < 0 {
+        let removed = usize::try_from(shift.unsigned_abs()).map_err(|_| ())?;
+        if removed > significant_digits {
+            return Err(());
+        }
+        for byte in mantissa
+            .iter()
+            .rev()
+            .copied()
+            .filter(|byte| *byte != b'.')
+            .take(removed)
+        {
+            if byte != b'0' {
+                return Err(());
+            }
+        }
+        significant_digits - removed
+    } else {
+        significant_digits
+            .checked_add(usize::try_from(shift).map_err(|_| ())?)
+            .ok_or(())?
+    };
+    if kept_digits > 10 {
+        return Err(());
+    }
+
+    let significant_to_keep = kept_digits.min(significant_digits);
+    let mut magnitude = 0u64;
+    let mut remaining = significant_to_keep;
+    let mut started = false;
+    for byte in mantissa.iter().copied().filter(|byte| *byte != b'.') {
+        if !byte.is_ascii_digit() {
+            return Err(());
+        }
+        if !started && byte == b'0' {
+            continue;
+        }
+        started = true;
+        if remaining == 0 {
+            break;
+        }
+        magnitude = magnitude
+            .checked_mul(10)
+            .and_then(|value| value.checked_add(u64::from(byte - b'0')))
+            .ok_or(())?;
+        remaining -= 1;
+    }
+    if remaining != 0 {
+        return Err(());
+    }
+    for _ in significant_to_keep..kept_digits {
+        magnitude = magnitude.checked_mul(10).ok_or(())?;
+    }
+
+    if negative {
+        let limit = i32::MAX as u64 + 1;
+        if magnitude > limit {
+            return Err(());
+        }
+        if magnitude == limit {
+            Ok(i32::MIN)
+        } else {
+            Ok(-(i32::try_from(magnitude).map_err(|_| ())?))
+        }
+    } else {
+        i32::try_from(magnitude).map_err(|_| ())
+    }
+}
+
+fn decimal_exponent(token: &[u8]) -> Result<i64, ()> {
+    let (negative, digits) = match token.first() {
+        Some(b'-') => (true, &token[1..]),
+        Some(b'+') => (false, &token[1..]),
+        _ => (false, token),
+    };
+    if digits.is_empty() || digits.iter().any(|byte| !byte.is_ascii_digit()) {
+        return Err(());
+    }
+    // The source is bounded to a few MiB. Saturating well above that bound is
+    // enough to distinguish every exponent that could produce an i32.
+    const EXPONENT_LIMIT: i64 = 8_000_000;
+    let value = digits.iter().fold(0i64, |value, byte| {
+        value
+            .saturating_mul(10)
+            .saturating_add(i64::from(byte - b'0'))
+            .min(EXPONENT_LIMIT)
+    });
+    Ok(if negative { -value } else { value })
 }
 
 fn encode_signed<'a>(
@@ -207,7 +422,9 @@ fn scalar_base64_decode(input: &[u8]) -> Result<Vec<u8>, ()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_integer_token, scalar_base64_decode};
+    use super::{
+        parse_canonical_i64, parse_exact_i32_number, parse_integer_token, scalar_base64_decode,
+    };
 
     #[test]
     fn exact_integer_tokens_preserve_signedness_and_range() {
@@ -229,6 +446,65 @@ mod tests {
             assert!(
                 parse_integer_token(token, true).is_err(),
                 "accepted {token:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn service_i64_requires_canonical_decimal_strings() {
+        for (token, expected) in [
+            (b"0".as_slice(), 0),
+            (b"42", 42),
+            (b"-42", -42),
+            (b"9223372036854775807", i64::MAX),
+            (b"-9223372036854775808", i64::MIN),
+        ] {
+            assert_eq!(parse_canonical_i64(token), Ok(expected));
+        }
+        for token in [
+            b"-0".as_slice(),
+            b"+1",
+            b"01",
+            b"-01",
+            b" 1",
+            b"1 ",
+            b"9223372036854775808",
+            b"-9223372036854775809",
+            b"",
+        ] {
+            assert!(
+                parse_canonical_i64(token).is_err(),
+                "accepted noncanonical i64 {token:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn service_i32_accepts_only_exact_integral_json_number_spellings() {
+        for (token, expected) in [
+            (b"0".as_slice(), 0),
+            (b"-0.0", 0),
+            (b"1", 1),
+            (b"1.0", 1),
+            (b"1e0", 1),
+            (b"1.20e1", 12),
+            (b"100e-2", 1),
+            (b"-2147483648", i32::MIN),
+            (b"2147483647.0", i32::MAX),
+        ] {
+            assert_eq!(parse_exact_i32_number(token), Ok(expected), "{token:?}");
+        }
+        for token in [
+            b"1.1".as_slice(),
+            b"1e-1",
+            b"2147483648",
+            b"-2147483649",
+            b"1e1000000000",
+            b"1e-1000000000",
+        ] {
+            assert!(
+                parse_exact_i32_number(token).is_err(),
+                "accepted nonintegral or out-of-range i32 {token:?}"
             );
         }
     }

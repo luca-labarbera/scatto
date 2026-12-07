@@ -19,8 +19,9 @@ pub use map_update::{MapUpdateStats, mark_unique_map_updates};
 pub use model::{
     ASYNC_FRAME_HEADER_SIZE, ASYNC_FRAME_MAX_ALIGN, ASYNC_FRAME_VERSION, AsyncFrame,
     AsyncFrameField, AsyncFrameFieldKind, AsyncResumePoint, BinaryOp, Block, BlockId, Constant,
-    Function, FunctionId, HttpBodyMode, Inst, JsonBuildOperation, Local, LocalId, LocalKind,
-    NumericOp, Program, Signature, TaskCombinator, Terminator, TrapCode, UnaryOp, ValueId,
+    Function, FunctionId, HttpBodyMode, Inst, JsonBuildOperation, JsonDecodeProfile,
+    JsonEncodeProfile, Local, LocalId, LocalKind, NumericOp, Program, Signature, TaskCombinator,
+    Terminator, TrapCode, UnaryOp, ValueId,
 };
 pub use range::{
     CheckedProof, Interval, RangeProofError, RangeProofs, prove_program, verify_proofs,

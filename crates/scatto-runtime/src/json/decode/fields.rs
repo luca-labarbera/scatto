@@ -13,6 +13,7 @@ pub(super) fn record_members(
     document: &JsonDocument,
     index: u32,
     names: &[&[u8]],
+    ignore_unknown: bool,
 ) -> Result<Vec<Option<u32>>, JsonFailure> {
     let node = document.node(index);
     if node.tag != JSON_NODE_OBJECT {
@@ -43,6 +44,9 @@ pub(super) fn record_members(
             .object_entry(node, entry_index)
             .unwrap_or_else(|| runtime_failure("scatto runtime: JSON object entry missing\n"));
         let Some(&field_index) = schema_indexes.get(key) else {
+            if ignore_unknown {
+                continue;
+            }
             return Err(wrong_type(document, child));
         };
         let slot = members.get_mut(field_index).unwrap_or_else(|| {
@@ -105,8 +109,9 @@ pub(super) fn wrong_type(document: &JsonDocument, index: u32) -> JsonFailure {
 pub(super) fn tagged(
     document: &JsonDocument,
     index: u32,
+    ignore_unknown: bool,
 ) -> Result<(u32, Option<u32>), JsonFailure> {
-    let members = record_members(document, index, &[b"tag", b"value"])?;
+    let members = record_members(document, index, &[b"tag", b"value"], ignore_unknown)?;
     let tag = members
         .first()
         .copied()

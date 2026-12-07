@@ -18,6 +18,9 @@ pub(super) fn declare_json_descriptors(
     encode_targets: impl IntoIterator<Item = Type>,
 ) -> Result<BTreeMap<Type, DataId>, CodegenError> {
     let mut ids = BTreeMap::new();
+    // Profiles alter wire semantics at the runtime entry point, not the native
+    // type graph. Merge all encode/decode users by concrete target so each
+    // target has one descriptor regardless of how many profiles use it.
     let mut targets = BTreeMap::<Type, bool>::new();
     for target in decode_targets {
         targets.insert(target, true);

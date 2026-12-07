@@ -1,0 +1,64 @@
+#!/bin/sh
+set -eu
+
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+FIXTURE="$ROOT/crates/scatto-contracts/tests/be08"
+
+require_executable() {
+  if [ ! -x "$2" ] || [ ! -f "$2" ]; then
+    printf '%s must point to an executable file: %s\n' "$1" "$2" >&2
+    exit 2
+  fi
+}
+
+SCATTO_BIN=${SCATTO_BIN:?Set SCATTO_BIN to the compiled Scatto CLI}
+SCATTO_TSC=${SCATTO_TSC:?Set SCATTO_TSC to the locked TypeScript 5.9.3 compiler}
+SCATTO_RUNTIME_ARCHIVE=${SCATTO_RUNTIME_ARCHIVE:?Set SCATTO_RUNTIME_ARCHIVE to the built runtime}
+for path in "$SCATTO_BIN" "$SCATTO_TSC" "$SCATTO_RUNTIME_ARCHIVE"; do
+  case "$path" in
+    /*) ;;
+    *) printf 'Use an absolute toolchain path: %s\n' "$path" >&2; exit 2 ;;
+  esac
+done
+require_executable SCATTO_BIN "$SCATTO_BIN"
+require_executable SCATTO_TSC "$SCATTO_TSC"
+if [ ! -s "$SCATTO_RUNTIME_ARCHIVE" ]; then
+  printf 'Missing runtime archive: %s\n' "$SCATTO_RUNTIME_ARCHIVE" >&2
+  exit 2
+fi
+if [ "$("$SCATTO_TSC" --version)" != 'Version 5.9.3' ]; then
+  printf '%s\n' 'The ServiceContract check requires TypeScript 5.9.3.' >&2
+  exit 2
+fi
+
+SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/scatto-be08-XXXXXX")
+trap 'rm -rf "$SCRATCH"' EXIT HUP INT TERM
+export SCATTO_HOME="$SCRATCH/home" SCATTO_RUNTIME_ARCHIVE
+
+"$SCATTO_BIN" contract sdk "$FIXTURE/service.json" --out "$SCRATCH/sdk"
+"$SCATTO_BIN" contract check-sdk "$FIXTURE/service.json" --dir "$SCRATCH/sdk" >/dev/null
+"$SCATTO_TSC" --strict --noUncheckedIndexedAccess --exactOptionalPropertyTypes \
+  --noUnusedLocals --target ES2022 --lib ES2022,DOM --module commonjs \
+  --outDir "$SCRATCH/js" "$SCRATCH/sdk/sdk.ts"
+
+mkdir -p "$SCRATCH/project/src"
+cp "$FIXTURE/scatto/scatto.toml" "$SCRATCH/project/scatto.toml"
+cp "$FIXTURE/scatto/src/main.sctt" "$SCRATCH/project/src/main.sctt"
+
+for profile in Debug Release; do
+  (
+    cd "$SCRATCH/project"
+    # This fixture uses the base runtime. Optional adapter overrides are
+    # irrelevant and may point to archives another test has yet to build.
+    unset SCATTO_NET_ADAPTER_ARCHIVE SCATTO_HTTP_SERVER_ADAPTER_ARCHIVE \
+      SCATTO_SQLITE_ADAPTER_ARCHIVE SCATTO_COMPRESS_ADAPTER_ARCHIVE
+    if [ "$profile" = Release ]; then
+      "$SCATTO_BIN" build --offline --release
+    else
+      "$SCATTO_BIN" build --offline
+    fi
+  )
+  printf '%s\n' "ServiceContract SDK round-trip ($profile)"
+  SCATTO_ENV_ARGS_ALLOWED=1 SCATTO_GC_STRESS=1 \
+    node "$FIXTURE/interop.cjs" "$SCRATCH/js/sdk.js" "$SCRATCH/project/dist/program"
+done

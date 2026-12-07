@@ -733,6 +733,43 @@ struct JsonCodecWork {
     substitution_nodes: usize,
     descriptor_bytes: usize,
     active_nominals: BTreeSet<Type>,
+    profile: JsonCodecProfile,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum JsonCodecProfile {
+    #[default]
+    General,
+    ServiceContractV1,
+}
+
+impl JsonCodecProfile {
+    const fn max_type_depth(self) -> usize {
+        match self {
+            Self::General => JSON_CODEC_MAX_TYPE_DEPTH - 1,
+            Self::ServiceContractV1 => 32,
+        }
+    }
+
+    const fn is_service(self) -> bool {
+        matches!(self, Self::ServiceContractV1)
+    }
+}
+
+fn validate_service_contract_identifier(identifier: &str) -> Result<(), String> {
+    let bytes = identifier.as_bytes();
+    let valid_start = bytes
+        .first()
+        .is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_');
+    let valid_rest = bytes
+        .iter()
+        .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_');
+    if identifier.len() > 128 || !valid_start || !valid_rest {
+        return Err(format!(
+            "identifier {identifier} must match [A-Za-z_][A-Za-z0-9_]* and be at most 128 bytes"
+        ));
+    }
+    Ok(())
 }
 
 fn preflight_json_codec_type(
@@ -858,21 +895,41 @@ fn validate_json_codec_type(
     depth: usize,
     work: &mut JsonCodecWork,
 ) -> Result<bool, String> {
-    if depth >= JSON_CODEC_MAX_TYPE_DEPTH {
-        return Err(format!(
-            "type nesting exceeds the {JSON_CODEC_MAX_TYPE_DEPTH}-level limit"
-        ));
+    let max_depth = work.profile.max_type_depth();
+    if depth > max_depth {
+        return Err(format!("type nesting exceeds the {max_depth}-level limit"));
     }
     work.charge_node()?;
 
     match types.kind(ty).clone() {
-        TypeKind::Unit => Ok(true),
+        TypeKind::Unit if !work.profile.is_service() => Ok(true),
+        TypeKind::Unit => Err("Unit is not part of ServiceContract v1".to_owned()),
         TypeKind::Bool | TypeKind::String | TypeKind::Bytes => Ok(false),
-        TypeKind::Integer {
-            bits: 8 | 16 | 32 | 64,
-            ..
+        TypeKind::Integer { bits, signed }
+            if matches!(bits, 8 | 16 | 32 | 64)
+                && (!work.profile.is_service() || (signed && matches!(bits, 32 | 64))) =>
+        {
+            Ok(false)
         }
-        | TypeKind::Float { bits: 32 | 64 } => Ok(false),
+        TypeKind::Float { bits } if matches!(bits, 32 | 64) => {
+            if !work.profile.is_service() || bits == 64 {
+                Ok(false)
+            } else {
+                Err("only F64 is part of ServiceContract v1".to_owned())
+            }
+        }
+        TypeKind::Integer { .. } if work.profile.is_service() => {
+            Err("integer width is not part of ServiceContract v1".to_owned())
+        }
+        TypeKind::Float { .. } if work.profile.is_service() => {
+            Err("only F64 is part of ServiceContract v1".to_owned())
+        }
+        TypeKind::Integer { .. } | TypeKind::Float { .. } => {
+            Err("numeric width is not supported".to_owned())
+        }
+        TypeKind::JsonValue if work.profile.is_service() => {
+            Err("dynamic Value is not part of ServiceContract v1".to_owned())
+        }
         TypeKind::JsonValue => {
             // Its inline native representation has a separate GC pointer node.
             work.charge_bytes(JSON_CODEC_DESCRIPTOR_NODE_BYTES + JSON_CODEC_DESCRIPTOR_EDGE_BYTES)?;
@@ -893,6 +950,9 @@ fn validate_json_codec_type(
             Ok(false)
         }
         TypeKind::Tuple(elements) => {
+            if work.profile.is_service() {
+                return Err("tuple types are not part of ServiceContract v1".to_owned());
+            }
             for element in elements {
                 work.charge_bytes(JSON_CODEC_DESCRIPTOR_EDGE_BYTES)?;
                 validate_json_codec_type(types, analysis, element, depth + 1, work)?;
@@ -910,6 +970,9 @@ fn validate_json_codec_type(
             Ok(true)
         }
         TypeKind::Result(ok, error) => {
+            if work.profile.is_service() {
+                return Err("Result types are not part of ServiceContract v1".to_owned());
+            }
             // In the GC descriptor each variant takes one record and one
             // payload edge. The decoder additionally stores the tag names.
             work.charge_bytes(
@@ -936,6 +999,9 @@ fn validate_json_codec_type(
                 if info.visibility != Visibility::Public {
                     return Err("nominal types must be public".to_owned());
                 }
+                if work.profile.is_service() {
+                    validate_service_contract_identifier(&info.name)?;
+                }
                 work.charge_bytes(info.name.len())?;
                 if info.type_parameters.len() != arguments.len() {
                     return Err("nominal type arguments are not fully resolved".to_owned());
@@ -960,6 +1026,9 @@ fn validate_json_codec_type(
                             ));
                         }
                         for field in &info.fields {
+                            if work.profile.is_service() {
+                                validate_service_contract_identifier(&field.name)?;
+                            }
                             if field.visibility != Visibility::Public {
                                 return Err(format!(
                                     "record field `{}` must be public",
@@ -985,11 +1054,20 @@ fn validate_json_codec_type(
                             ));
                         }
                         for variant in &info.variants {
+                            if work.profile.is_service() && variant.payload.len() > 1 {
+                                return Err(format!(
+                                    "ServiceContract enum variant {} may have at most one payload",
+                                    variant.name
+                                ));
+                            }
                             if variant.payload.len() > JSON_CODEC_MAX_ENUM_PAYLOAD_FIELDS {
                                 return Err(format!(
                                     "enum variant `{}` has more than {JSON_CODEC_MAX_ENUM_PAYLOAD_FIELDS} payload fields",
                                     variant.name
                                 ));
+                            }
+                            if work.profile.is_service() {
+                                validate_service_contract_identifier(&variant.name)?;
                             }
                             work.charge_bytes(
                                 JSON_CODEC_DESCRIPTOR_EDGE_BYTES.saturating_add(variant.name.len()),
@@ -1016,6 +1094,21 @@ fn validate_json_codec_type(
                         work.charge_bytes(JSON_CODEC_DESCRIPTOR_EDGE_BYTES)?;
                         work.guard_substitution_input(types, underlying, depth + 1)?;
                         let underlying = types.substitute(underlying, &substitutions);
+                        if work.profile.is_service()
+                            && !matches!(
+                                types.kind(underlying),
+                                TypeKind::String
+                                    | TypeKind::Integer {
+                                        bits: 32 | 64,
+                                        signed: true
+                                    }
+                            )
+                        {
+                            return Err(
+                                "distinct types must wrap String, I32, or I64 in ServiceContract v1"
+                                    .to_owned(),
+                            );
+                        }
                         if let Some(refinement) = &info.refinement {
                             if refinement.constraints.is_empty()
                                 || refinement.constraints.iter().any(|constraint| {
@@ -1031,6 +1124,20 @@ fn validate_json_codec_type(
                             {
                                 return Err(
                                     "refinements must constrain a supported fixed-width integer value"
+                                        .to_owned(),
+                                );
+                            }
+                            if work.profile.is_service()
+                                && !matches!(
+                                    types.kind(underlying),
+                                    TypeKind::Integer {
+                                        bits: 32 | 64,
+                                        signed: true
+                                    }
+                                )
+                            {
+                                return Err(
+                                    "ServiceContract refinements require signed I32 or I64"
                                         .to_owned(),
                                 );
                             }
@@ -1050,9 +1157,6 @@ fn validate_json_codec_type(
         }
         TypeKind::Error | TypeKind::Parameter(_) => {
             Err("type argument is not fully concrete".to_owned())
-        }
-        TypeKind::Integer { .. } | TypeKind::Float { .. } => {
-            Err("numeric width is not supported".to_owned())
         }
         TypeKind::Resource(_) | TypeKind::Task(_) => {
             Err("affine resources and tasks are not serializable".to_owned())
@@ -5878,6 +5982,29 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 if *function == BuiltinFunction::JsonEncode {
                     return self.check_json_encode(type_arguments, arguments, reachable, span);
                 }
+                if *function == BuiltinFunction::JsonEncodeService {
+                    return self.check_json_encode_with_profile(
+                        *function,
+                        JsonCodecProfile::ServiceContractV1,
+                        type_arguments,
+                        arguments,
+                        reachable,
+                        span,
+                    );
+                }
+                if matches!(
+                    function,
+                    BuiltinFunction::JsonDecodeServiceRequest
+                        | BuiltinFunction::JsonDecodeServiceResponse
+                ) {
+                    return self.check_json_service_decode(
+                        *function,
+                        type_arguments,
+                        arguments,
+                        reachable,
+                        span,
+                    );
+                }
                 if function.is_generic_container() {
                     return self.check_container_builtin(
                         *function,
@@ -5933,10 +6060,56 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             return ExprKindDraft::Invalid;
         }
 
-        let Some(target) = self.resolve_json_codec_target(type_arguments[0], "decode", span) else {
+        let Some(target) = self.resolve_json_codec_target(
+            type_arguments[0],
+            "decode",
+            JsonCodecProfile::General,
+            span,
+        ) else {
             return ExprKindDraft::Invalid;
         };
-        self.check_json_decode_call(target, arguments, reachable, span)
+        self.check_json_decode_call(
+            BuiltinFunction::JsonDecode,
+            target,
+            arguments,
+            reachable,
+            span,
+        )
+    }
+
+    fn check_json_service_decode(
+        &mut self,
+        function: BuiltinFunction,
+        type_arguments: &[Type],
+        arguments: &[HirExpr],
+        reachable: bool,
+        span: &Span,
+    ) -> ExprKindDraft {
+        let builtin = function.name();
+        if type_arguments.len() != 1 {
+            let mut diagnostic = Diagnostic::error(
+                DiagnosticCode::E2006,
+                format!(
+                    "built-in {builtin} expects exactly one type argument, found {}",
+                    type_arguments.len()
+                ),
+                Some(span.clone()),
+            );
+            diagnostic.expected = Some("1".to_owned());
+            diagnostic.actual = Some(type_arguments.len().to_string());
+            self.diagnostics.push(diagnostic);
+            return ExprKindDraft::Invalid;
+        }
+
+        let Some(target) = self.resolve_json_codec_target(
+            type_arguments[0],
+            builtin,
+            JsonCodecProfile::ServiceContractV1,
+            span,
+        ) else {
+            return ExprKindDraft::Invalid;
+        };
+        self.check_json_decode_call(function, target, arguments, reachable, span)
     }
 
     fn check_json_encode(
@@ -5946,11 +6119,31 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
         reachable: bool,
         span: &Span,
     ) -> ExprKindDraft {
+        self.check_json_encode_with_profile(
+            BuiltinFunction::JsonEncode,
+            JsonCodecProfile::General,
+            type_arguments,
+            arguments,
+            reachable,
+            span,
+        )
+    }
+
+    fn check_json_encode_with_profile(
+        &mut self,
+        function: BuiltinFunction,
+        profile: JsonCodecProfile,
+        type_arguments: &[Type],
+        arguments: &[HirExpr],
+        reachable: bool,
+        span: &Span,
+    ) -> ExprKindDraft {
+        let builtin = function.name();
         if type_arguments.len() > 1 {
             let mut diagnostic = Diagnostic::error(
                 DiagnosticCode::E2006,
                 format!(
-                    "built-in `encode` accepts at most one type argument, found {}",
+                    "built-in {builtin} accepts at most one type argument, found {}",
                     type_arguments.len()
                 ),
                 Some(span.clone()),
@@ -5962,7 +6155,8 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
         }
 
         let expected_target = if let Some(target) = type_arguments.first().copied() {
-            let Some(target) = self.resolve_json_codec_target(target, "encode", span) else {
+            let Some(target) = self.resolve_json_codec_target(target, builtin, profile, span)
+            else {
                 return ExprKindDraft::Invalid;
             };
             Some(target)
@@ -5985,7 +6179,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             let mut diagnostic = Diagnostic::error(
                 DiagnosticCode::E2006,
                 format!(
-                    "built-in `encode` expects 1 argument, found {}",
+                    "built-in {builtin} expects 1 argument, found {}",
                     arguments.len()
                 ),
                 Some(span.clone()),
@@ -6016,7 +6210,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     if self.diagnostics.error_count() == errors_before_arguments {
                         self.diagnostics.push(Diagnostic::error(
                             DiagnosticCode::E2002,
-                            "cannot infer the type argument for `std.json.encode<T>`",
+                            format!("cannot infer the type argument for std.json.{builtin}<T>"),
                             Some(span.clone()),
                         ));
                     }
@@ -6026,13 +6220,14 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
         };
 
         if expected_target.is_none() {
-            let Some(_target) = self.resolve_json_codec_target(target, "encode", span) else {
+            let Some(_target) = self.resolve_json_codec_target(target, builtin, profile, span)
+            else {
                 return ExprKindDraft::Invalid;
             };
         }
 
         ExprKindDraft::Call {
-            target: CallTarget::Builtin(BuiltinFunction::JsonEncode),
+            target: CallTarget::Builtin(function),
             arguments: checked_arguments,
             return_type: Ty::Known(Type::StringJsonResult),
         }
@@ -6042,6 +6237,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
         &mut self,
         type_argument: Type,
         builtin: &str,
+        profile: JsonCodecProfile,
         span: &Span,
     ) -> Option<Type> {
         // TypeTable::substitute is recursive without an internal limit. Apply
@@ -6049,6 +6245,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
         // accepting either an explicit or inferred encode target.
         let mut work = JsonCodecWork {
             descriptor_bytes: JSON_CODEC_RESULT_ROOT_BYTES,
+            profile,
             ..JsonCodecWork::default()
         };
         if let Err(reason) = work.guard_substitution_input(self.types, type_argument, 0) {
@@ -6100,7 +6297,9 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 Some(span.clone()),
             );
             diagnostic.expected = Some(
-                if builtin == "decode" {
+                if matches!(profile, JsonCodecProfile::ServiceContractV1) {
+                    "a finite, public ServiceContract v1 type"
+                } else if builtin == "decode" {
                     "a finite, public JSON-decodable type"
                 } else {
                     "a finite, public JSON-encodable type"
@@ -6117,6 +6316,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
 
     fn check_json_decode_call(
         &mut self,
+        function: BuiltinFunction,
         target_type: Type,
         arguments: &[HirExpr],
         reachable: bool,
@@ -6124,12 +6324,12 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
     ) -> ExprKindDraft {
         let result_type = self.types.result(target_type, Type::JsonError);
         self.check_concrete_call(
-            CallTarget::Builtin(BuiltinFunction::JsonDecode),
+            CallTarget::Builtin(function),
             &[Type::String],
             result_type,
             false,
-            BuiltinFunction::JsonDecode.effects(),
-            BuiltinFunction::JsonDecode.parameter_modes(),
+            function.effects(),
+            function.parameter_modes(),
             None,
             arguments,
             reachable,

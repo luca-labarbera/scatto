@@ -2,9 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use scatto_hir::{AnalysisOptions, ModuleSource, Type, TypeTable, analyze, analyze_with_options};
 use scatto_mir::{
-    BinaryOp, Block, BlockId, Constant, Function, FunctionId, Inst, JsonBuildOperation, Local,
-    LocalId, LocalKind, NumericOp, Program, Signature, TaskCombinator, Terminator, TrapCode,
-    ValueId, lower, lower_owned, verify,
+    BinaryOp, Block, BlockId, Constant, Function, FunctionId, Inst, JsonBuildOperation,
+    JsonDecodeProfile, JsonEncodeProfile, Local, LocalId, LocalKind, NumericOp, Program, Signature,
+    TaskCombinator, Terminator, TrapCode, ValueId, lower, lower_owned, verify,
 };
 use scatto_types::{CheckedExpr, CheckedExprKind, CheckedStmt, check};
 
@@ -1218,6 +1218,7 @@ fn decode_box(text: String) -> Result<Box<Int>, JsonError> {
             input: ValueId::new(0),
             target,
             result_type,
+            profile: JsonDecodeProfile::Scatto,
         });
     verify(&nested).expect("nested container target and result layouts are collected");
 }
@@ -1293,6 +1294,7 @@ fn verifier_rejects_malformed_json_encode_operands_and_wire_types() {
                 result: ValueId::new(1),
                 input: ValueId::new(0),
                 target: Type::String,
+                profile: JsonEncodeProfile::Scatto,
             },
         ],
         Terminator::Return(None),
@@ -1318,6 +1320,7 @@ fn verifier_rejects_malformed_json_encode_operands_and_wire_types() {
                 result: ValueId::new(1),
                 input: ValueId::new(0),
                 target: Type::RequestOptions,
+                profile: JsonEncodeProfile::Scatto,
             },
         ],
         Terminator::Return(None),
@@ -1343,6 +1346,7 @@ fn verifier_rejects_malformed_json_decode_operands_and_wire_types() {
             input: ValueId::new(99),
             target: Type::Int,
             result_type: Type::IntJsonResult,
+            profile: JsonDecodeProfile::Scatto,
         }],
         Terminator::Return(None),
     );
@@ -1372,6 +1376,7 @@ fn verifier_rejects_malformed_json_decode_operands_and_wire_types() {
                 input: ValueId::new(0),
                 target: Type::Int,
                 result_type: Type::IntJsonResult,
+                profile: JsonDecodeProfile::Scatto,
             },
         ],
         Terminator::Return(None),
@@ -1399,6 +1404,7 @@ fn verifier_rejects_malformed_json_decode_operands_and_wire_types() {
                 input: ValueId::new(0),
                 target: Type::Int,
                 result_type: Type::StringJsonResult,
+                profile: JsonDecodeProfile::Scatto,
             },
         ],
         Terminator::Return(None),
@@ -1431,6 +1437,7 @@ fn verifier_rejects_malformed_json_decode_operands_and_wire_types() {
             input: ValueId::new(0),
             target,
             result_type,
+            profile: JsonDecodeProfile::Scatto,
         });
     assert!(
         verify(&wrong_map_key)
@@ -1460,6 +1467,7 @@ fn verifier_rejects_malformed_json_decode_operands_and_wire_types() {
                 input: ValueId::new(0),
                 target: unsupported,
                 result_type,
+                profile: JsonDecodeProfile::Scatto,
             });
         let error = verify(&program).unwrap_err().to_string();
         assert!(
@@ -1495,6 +1503,7 @@ fn verifier_rejects_malformed_json_decode_operands_and_wire_types() {
                 input: ValueId::new(0),
                 target,
                 result_type,
+                profile: JsonDecodeProfile::Scatto,
             });
         let error = verify(&program).unwrap_err().to_string();
         assert!(error.contains("wire-ambiguous Option"), "{error}");
@@ -1534,6 +1543,7 @@ fn main() -> Unit {}
             input: ValueId::new(0),
             target,
             result_type,
+            profile: JsonDecodeProfile::Scatto,
         },
     ]);
     let error = verify(&recursive).unwrap_err().to_string();
@@ -1577,11 +1587,45 @@ fn main() -> Unit {}
                 input: ValueId::new(0),
                 target,
                 result_type,
+                profile: JsonDecodeProfile::Scatto,
             },
         ]);
         let error = verify(&program).unwrap_err().to_string();
         assert!(error.contains(expected), "{error}");
     }
+}
+
+#[test]
+fn verifier_rejects_scatto_only_json_type_in_service_contract_profile() {
+    let mut program = single_function(
+        Signature {
+            parameters: Vec::new(),
+            return_type: Type::Unit,
+        },
+        Vec::new(),
+        vec![Inst::StringLiteral {
+            result: ValueId::new(0),
+            value: "null".to_owned(),
+        }],
+        Terminator::Return(None),
+    );
+    let result_type = program.types.result(Type::Unit, Type::JsonError);
+    program.functions[0].blocks[0]
+        .instructions
+        .push(Inst::JsonDecode {
+            result: ValueId::new(1),
+            input: ValueId::new(0),
+            target: Type::Unit,
+            result_type,
+            profile: JsonDecodeProfile::ServiceRequest,
+        });
+
+    let error = verify(&program).unwrap_err().to_string();
+    assert!(error.contains("ServiceContract profile"), "{error}");
+    assert!(
+        error.contains("no supported JSON representation"),
+        "{error}"
+    );
 }
 
 #[test]

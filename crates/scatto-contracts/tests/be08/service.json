@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "service": "WireInterop",
+  "version": "1.0.0",
+  "types": [
+    {
+      "name": "ReferenceId",
+      "kind": "scalar",
+      "base": "i64",
+      "constraints": {
+        "min_int": "-9223372036854775808",
+        "max_int": "9223372036854775806"
+      }
+    },
+    {
+      "name": "Choice",
+      "kind": "enum",
+      "variants": [
+        { "tag": "Empty" },
+        { "tag": "Message", "value": { "kind": "string" } }
+      ]
+    },
+    {
+      "name": "WireEnvelope",
+      "kind": "record",
+      "fields": [
+        { "name": "id", "type": { "kind": "ref", "name": "ReferenceId" } },
+        { "name": "payload", "type": { "kind": "ref", "name": "Choice" } },
+        { "name": "count", "type": { "kind": "i32" } },
+        { "name": "ratio", "type": { "kind": "f64" } },
+        { "name": "bytes", "type": { "kind": "bytes" } },
+        { "name": "note", "type": { "kind": "option", "item": { "kind": "string" } } },
+        {
+          "name": "labels",
+          "type": {
+            "kind": "map",
+            "item": { "kind": "array", "item": { "kind": "i64" } }
+          }
+        }
+      ]
+    }
+  ],
+  "operations": [
+    {
+      "id": "exchange",
+      "method": "POST",
+      "path": "/exchange",
+      "security": "public",
+      "parameters": [],
+      "body": { "kind": "ref", "name": "WireEnvelope" },
+      "responses": [
+        {
+          "status": 200,
+          "body": { "kind": "ref", "name": "WireEnvelope" }
+        }
+      ]
+    }
+  ]
+}

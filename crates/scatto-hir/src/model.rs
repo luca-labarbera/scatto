@@ -1070,6 +1070,9 @@ pub enum BuiltinFunction {
     JsonParse,
     JsonDecode,
     JsonEncode,
+    JsonEncodeService,
+    JsonDecodeServiceRequest,
+    JsonDecodeServiceResponse,
     JsonStringify,
     JsonField,
     JsonHasField,
@@ -1256,6 +1259,9 @@ impl BuiltinFunction {
         Self::JsonParse,
         Self::JsonDecode,
         Self::JsonEncode,
+        Self::JsonEncodeService,
+        Self::JsonDecodeServiceRequest,
+        Self::JsonDecodeServiceResponse,
         Self::JsonStringify,
         Self::JsonField,
         Self::JsonHasField,
@@ -1438,6 +1444,9 @@ impl BuiltinFunction {
             Self::JsonParse => "parse",
             Self::JsonDecode => "decode",
             Self::JsonEncode => "encode",
+            Self::JsonEncodeService => "encode_service",
+            Self::JsonDecodeServiceRequest => "decode_service_request",
+            Self::JsonDecodeServiceResponse => "decode_service_response",
             Self::JsonStringify => "stringify",
             Self::JsonField => "field",
             Self::JsonHasField => "has_field",
@@ -1617,6 +1626,9 @@ impl BuiltinFunction {
             Self::JsonParse
             | Self::JsonDecode
             | Self::JsonEncode
+            | Self::JsonEncodeService
+            | Self::JsonDecodeServiceRequest
+            | Self::JsonDecodeServiceResponse
             | Self::JsonStringify
             | Self::JsonField
             | Self::JsonHasField
@@ -1813,10 +1825,13 @@ impl BuiltinFunction {
             Self::TimeMonotonicMs | Self::TimeUnixMs => &[],
             Self::TimeSleep => &[Type::Int],
             Self::RandomSecureBytes => &[Type::Int],
-            Self::JsonParse | Self::JsonDecode => &[Type::String],
+            Self::JsonParse
+            | Self::JsonDecode
+            | Self::JsonDecodeServiceRequest
+            | Self::JsonDecodeServiceResponse => &[Type::String],
             // `encode`'s real parameter type is inferred from its value or
             // supplied as a type argument by the checker.
-            Self::JsonEncode => &[Type::Error],
+            Self::JsonEncode | Self::JsonEncodeService => &[Type::Error],
             Self::JsonNull | Self::JsonArray | Self::JsonObject => &[],
             Self::JsonBoolValue => &[Type::Bool],
             Self::JsonIntValue => &[Type::Int],
@@ -2033,7 +2048,10 @@ impl BuiltinFunction {
             Self::RegexReplaceAll => Type::RegexStringResult,
             Self::JsonHasField => Type::BoolJsonResult,
             Self::JsonObjectKeys => Type::StringArrayJsonResult,
-            Self::JsonEncode | Self::JsonStringify | Self::JsonAsString => Type::StringJsonResult,
+            Self::JsonEncode
+            | Self::JsonEncodeService
+            | Self::JsonStringify
+            | Self::JsonAsString => Type::StringJsonResult,
             Self::JsonAsInt | Self::JsonArrayLen | Self::JsonObjectLen => Type::IntJsonResult,
             Self::JsonAsBool => Type::BoolJsonResult,
             Self::JsonAsFloat => Type::FloatJsonResult,
@@ -2056,7 +2074,9 @@ impl BuiltinFunction {
             | Self::MapContainsKey
             | Self::MapInsert
             | Self::MapRemove => Type::Error,
-            Self::JsonDecode => Type::Error,
+            Self::JsonDecode | Self::JsonDecodeServiceRequest | Self::JsonDecodeServiceResponse => {
+                Type::Error
+            }
             Self::FsOpen => Type::ReadFileResult,
             Self::FsRead => Type::BytesFsResult,
             Self::FsReadChunk => Type::BytesFsResult,
@@ -2213,6 +2233,9 @@ impl BuiltinFunction {
             Self::JsonParse
             | Self::JsonDecode
             | Self::JsonEncode
+            | Self::JsonEncodeService
+            | Self::JsonDecodeServiceRequest
+            | Self::JsonDecodeServiceResponse
             | Self::JsonStringify
             | Self::JsonField
             | Self::JsonHasField
@@ -2425,6 +2448,13 @@ impl BuiltinFunction {
             (BuiltinModule::StdJson, "parse") => Some(Self::JsonParse),
             (BuiltinModule::StdJson, "decode") => Some(Self::JsonDecode),
             (BuiltinModule::StdJson, "encode") => Some(Self::JsonEncode),
+            (BuiltinModule::StdJson, "encode_service") => Some(Self::JsonEncodeService),
+            (BuiltinModule::StdJson, "decode_service_request") => {
+                Some(Self::JsonDecodeServiceRequest)
+            }
+            (BuiltinModule::StdJson, "decode_service_response") => {
+                Some(Self::JsonDecodeServiceResponse)
+            }
             (BuiltinModule::StdJson, "stringify") => Some(Self::JsonStringify),
             (BuiltinModule::StdJson, "field") => Some(Self::JsonField),
             (BuiltinModule::StdJson, "has_field") => Some(Self::JsonHasField),

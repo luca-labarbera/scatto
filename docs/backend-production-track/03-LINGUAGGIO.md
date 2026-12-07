@@ -65,11 +65,12 @@ Gate: EBNF/formatter, type coverage/privacy/ownership, native stdout/stderr/exit
 Collegare M5.1 e M5.5 ai dati applicativi. Il tipo opaco `Value` conserva
 l'accesso dinamico. [ADR 0167](../../adr/0167-json-typed-decoding.md) e
 [ADR 0170](../../adr/0170-json-typed-encoding.md) implementano `decode<T>` ed
-`encode<T>` per tipi concreti Scatto. Resta aperto il profilo wire ServiceContract.
+`encode<T>` per tipi concreti Scatto. [ADR 0173](../../adr/0173-service-contract-json-codecs.md)
+aggiunge il profilo wire ServiceContract v1 e la verifica con l'SDK TypeScript generato.
 
 - json.encode<T>(value: T) -> Result<String, JsonError>, json.decode<T>(text: String) -> Result<T, JsonError> con descriptor derivati dal tipo concreto; primitive, String, Bytes, Array/Map<String,V>, tuple, struct/enum pubblici nominali, Option/Result, distinct/refinement ammessi, composizioni finite e concretamente istanziate. Risorse, Task, funzioni, builder e tipi aperti non serializzabili.
-- Aggiungere profilo wire esplicito ServiceContract di BE-01 senza cambiare semantica dei cinque builtin dinamici. Niente perdita precisione numerica. UTF-8, duplicate keys, RFC 6901 error path, max depth/nodes/bytes, refined validation. Nessun accesso a campi private fuori contesto; schema DTO rispetta visibilità.
+- `encode_service<T>`, `decode_service_request<T>` e `decode_service_response<T>` selezionano esplicitamente le regole ServiceContract. I64 usa stringhe decimali canoniche, I32 conserva il valore matematico esatto e gli errori riportano percorsi RFC 6901.
 - Request strict (campi sconosciuti rifiutati), response consumer tollerante solo a nuovi campi sconosciuti; valori noti sempre validati. Option e null mapping secondo profilo, no coercizioni.
-- Riesaminare ABI managed descriptor, roots, partial initialization e cleanup. Hash schema deterministico e language-neutral.
+- I codec condividono descriptor, layout e radici GC. L'estrazione di uno schema verificato e il legame con il suo hash spettano a BE-09.
 
 Gate: round-trip exact, enum/tag, nominal/refinement, numeric extremes, Unicode/duplicate key/unknown field/null/limits, visibility/type errors, stress GC. Golden cross-language per ServiceContract, nessun codec generico che compila ma ritorna sempre errore.
