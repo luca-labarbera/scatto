@@ -2219,6 +2219,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "scatto-compress-adapter"
+version = "0.2.0"
+dependencies = [
+ "flate2",
+ "scatto-abi",
+]
+
+[[package]]
 name = "scatto-conformance"
 version = "0.3.0"
 dependencies = [
@@ -2435,6 +2443,7 @@ dependencies = [
  "regex-automata",
  "regex-syntax",
  "scatto-abi",
+ "scatto-compress-adapter",
  "scatto-html",
  "simdutf8",
  "toml",

@@ -2924,6 +2924,35 @@ fn verify_instruction(
                 seen_values,
             )
         }
+        Inst::CompressCall {
+            result,
+            input,
+            max_output,
+            ..
+        } => {
+            if value_type(function, block, *input, values)? != Type::Bytes {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "std.compress input must be Bytes",
+                ));
+            }
+            if value_type(function, block, *max_output, values)? != Type::Int {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "std.compress output limit must be Int",
+                ));
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                Type::BytesCompressResult,
+                values,
+                seen_values,
+            )
+        }
         Inst::JsonField {
             result,
             value,
@@ -3646,6 +3675,14 @@ fn aggregate_field_types(
                 "RegexError construction requires tag 0..=5",
             )),
         },
+        TypeKind::CompressError => match variant {
+            Some(0..=1) => Ok(Vec::new()),
+            _ => Err(function_error(
+                function,
+                Some(block),
+                "CompressError construction requires tag 0..=1",
+            )),
+        },
         TypeKind::HtmlError => match variant {
             Some(4) => Ok(vec![Type::Int]),
             Some(0..=3 | 5..=7) => Ok(Vec::new()),
@@ -3878,6 +3915,14 @@ fn tag_payload_types(
                 format!("RegexError tag {tag} is outside the closed tag set"),
             )),
         },
+        TypeKind::CompressError => match tag {
+            0..=1 => Ok(Vec::new()),
+            _ => Err(function_error(
+                function,
+                Some(block),
+                format!("CompressError tag {tag} is outside the closed tag set"),
+            )),
+        },
         TypeKind::HtmlError => match tag {
             4 => Ok(vec![Type::Int]),
             0..=3 | 5..=7 => Ok(Vec::new()),
@@ -4040,6 +4085,7 @@ fn is_equality_capable(program: &Program, layouts: &Layouts, ty: Type, depth: us
         | TypeKind::EnvError
         | TypeKind::RandomError
         | TypeKind::JsonError
+        | TypeKind::CompressError
         | TypeKind::TomlError
         | TypeKind::TomlSchemaError
         | TypeKind::HtmlError

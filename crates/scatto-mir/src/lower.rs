@@ -1875,6 +1875,33 @@ impl<'a> FunctionLowerer<'a> {
                             value: *value,
                         })
                     }
+                    CallTarget::Builtin(
+                        builtin @ (BuiltinFunction::CompressGzip
+                        | BuiltinFunction::DecompressGzip
+                        | BuiltinFunction::CompressZlib
+                        | BuiltinFunction::DecompressZlib),
+                    ) => {
+                        let [input, max_output] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "std.compress operation requires Bytes and output limit",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let operation = match builtin {
+                            BuiltinFunction::CompressGzip => 0,
+                            BuiltinFunction::DecompressGzip => 1,
+                            BuiltinFunction::CompressZlib => 2,
+                            BuiltinFunction::DecompressZlib => 3,
+                            _ => unreachable!("matched compression builtins"),
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::CompressCall {
+                            result,
+                            operation,
+                            input: *input,
+                            max_output: *max_output,
+                        })
+                    }
                     CallTarget::Builtin(BuiltinFunction::JsonField) => {
                         let [value, name] = values.as_slice() else {
                             return Err(self.invalid(
@@ -3168,6 +3195,10 @@ impl<'a> FunctionLowerer<'a> {
                 0..=5 => Ok(Vec::new()),
                 _ => Err(self.invalid("invalid RegexError tag during MIR lowering", None)),
             },
+            scatto_hir::TypeKind::CompressError => match tag {
+                0..=1 => Ok(Vec::new()),
+                _ => Err(self.invalid("invalid CompressError tag during MIR lowering", None)),
+            },
             scatto_hir::TypeKind::HtmlError => match tag {
                 4 => Ok(vec![Type::Int]),
                 0..=3 | 5..=7 => Ok(Vec::new()),
@@ -3522,6 +3553,7 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::JsonDecode { result, .. }
             | Inst::JsonEncode { result, .. }
             | Inst::JsonStringify { result, .. }
+            | Inst::CompressCall { result, .. }
             | Inst::JsonField { result, .. }
             | Inst::JsonHasField { result, .. }
             | Inst::JsonArrayLen { result, .. }
@@ -3672,6 +3704,7 @@ fn constructor_tag(constructor: Constructor) -> u32 {
         Constructor::TomlError(variant) => variant.index(),
         Constructor::TomlSchemaError(variant) => variant.index(),
         Constructor::RegexError(variant) => variant.index(),
+        Constructor::CompressError(variant) => variant.index(),
         Constructor::HtmlError(variant) => variant.index(),
         Constructor::HttpError(variant) => variant.index(),
         Constructor::DbError(variant) => variant.index(),

@@ -401,6 +401,7 @@ impl Layouts {
                 Vec::new(),
             ]),
             TypeKind::RegexError => Some(vec![Vec::new(); 6]),
+            TypeKind::CompressError => Some(vec![Vec::new(); 2]),
             TypeKind::HtmlError => Some(vec![
                 Vec::new(),
                 Vec::new(),
@@ -515,6 +516,7 @@ impl Layouts {
             TypeKind::TomlError => tagged_layout(Layout::new(8, 8))?,
             TypeKind::TomlSchemaError => tagged_layout(Layout::new(8, 8))?,
             TypeKind::RegexError => tagged_layout(Layout::new(0, 1))?,
+            TypeKind::CompressError => tagged_layout(Layout::new(0, 1))?,
             TypeKind::HtmlError => tagged_layout(Layout::new(8, 8))?,
             TypeKind::PathError => tagged_layout(Layout::new(0, 1))?,
             TypeKind::TaskError => tagged_layout(Layout::new(0, 1))?,

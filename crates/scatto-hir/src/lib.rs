@@ -10,10 +10,10 @@ mod types;
 pub use analysis::{analyze, analyze_parsed, analyze_parsed_with_options, analyze_with_options};
 pub use model::{
     Analysis, AnalysisOptions, AnalysisStats, BinaryOp, BuiltinFunction, BuiltinModule, CallTarget,
-    CharsetErrorVariant, Constructor, DbErrorVariant, Effect, ElseBranch, EnvErrorVariant,
-    FsErrorVariant, FunctionId, FunctionSignature, HirBlock, HirExpr, HirExprKind, HirField,
-    HirFieldInit, HirFunction, HirImport, HirMatchArm, HirModule, HirPattern, HirPatternKind,
-    HirStmt, HirTypeDecl, HirVariant, HoleId, HtmlErrorVariant, HttpErrorVariant,
+    CharsetErrorVariant, CompressErrorVariant, Constructor, DbErrorVariant, Effect, ElseBranch,
+    EnvErrorVariant, FsErrorVariant, FunctionId, FunctionSignature, HirBlock, HirExpr, HirExprKind,
+    HirField, HirFieldInit, HirFunction, HirImport, HirMatchArm, HirModule, HirPattern,
+    HirPatternKind, HirStmt, HirTypeDecl, HirVariant, HoleId, HtmlErrorVariant, HttpErrorVariant,
     IndexErrorVariant, JsonErrorVariant, LocalBinding, LocalId, LocalKind, ModuleId, ModuleSource,
     ModuleTarget, NumericErrorVariant, Parameter, ParameterMode, ParsedModuleSource,
     PathErrorVariant, RandomErrorVariant, RefinementConstraint, RefinementOp, RefinementPredicate,

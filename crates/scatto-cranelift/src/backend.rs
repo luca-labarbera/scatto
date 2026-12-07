@@ -362,6 +362,7 @@ struct RuntimeIds {
     http_server_adapter_submit: FuncId,
     sqlite_call: FuncId,
     sql_value_call: FuncId,
+    compress_call: FuncId,
 }
 
 struct RuntimeRefs {
@@ -478,6 +479,7 @@ struct RuntimeRefs {
     http_server_adapter_submit: FuncRef,
     sqlite_call: FuncRef,
     sql_value_call: FuncRef,
+    compress_call: FuncRef,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -965,6 +967,7 @@ fn define_async_poll(
                 .declare_func_in_func(runtime_ids.http_server_adapter_submit, builder.func),
             sqlite_call: module.declare_func_in_func(runtime_ids.sqlite_call, builder.func),
             sql_value_call: module.declare_func_in_func(runtime_ids.sql_value_call, builder.func),
+            compress_call: module.declare_func_in_func(runtime_ids.compress_call, builder.func),
         };
         let string_globals = string_data
             .ids
@@ -1463,6 +1466,7 @@ fn collect_container_types(
         | TypeKind::TomlSchemaError
         | TypeKind::HtmlError
         | TypeKind::RegexError
+        | TypeKind::CompressError
         | TypeKind::PathError
         | TypeKind::TaskError
         | TypeKind::Task(_)
@@ -2180,6 +2184,7 @@ fn instruction_result_type(
         Inst::JsonStringify { result, .. } | Inst::JsonAsString { result, .. } => {
             (*result, Type::StringJsonResult)
         }
+        Inst::CompressCall { result, .. } => (*result, Type::BytesCompressResult),
         Inst::JsonAsInt { result, .. }
         | Inst::JsonArrayLen { result, .. }
         | Inst::JsonObjectLen { result, .. } => (*result, Type::IntJsonResult),
@@ -2356,6 +2361,7 @@ fn contains_managed(program: &Program, layouts: &Layouts, ty: Type) -> Result<bo
         | TypeKind::IndexError
         | TypeKind::HtmlError
         | TypeKind::RegexError
+        | TypeKind::CompressError
         | TypeKind::FsError
         | TypeKind::EnvError
         | TypeKind::RandomError
@@ -2454,6 +2460,11 @@ fn root_descriptor_node(
                 )];
                 6
             ],
+        }),
+        TypeKind::CompressError => Ok(RootDescriptorNode::Enum {
+            size: layout.size(),
+            align: layout.align(),
+            variants: vec![Vec::new(); 2],
         }),
         TypeKind::TomlError => Ok(RootDescriptorNode::Scalar {
             size: layout.size(),
@@ -2757,6 +2768,7 @@ fn layout_descriptor_node(
         | TypeKind::RandomError
         | TypeKind::HtmlError
         | TypeKind::RegexError
+        | TypeKind::CompressError
         | TypeKind::PathError
         | TypeKind::TaskError
         | TypeKind::Opaque(
@@ -3124,6 +3136,7 @@ fn define_mir_function(
                 .declare_func_in_func(runtime_ids.http_server_adapter_submit, builder.func),
             sqlite_call: module.declare_func_in_func(runtime_ids.sqlite_call, builder.func),
             sql_value_call: module.declare_func_in_func(runtime_ids.sql_value_call, builder.func),
+            compress_call: module.declare_func_in_func(runtime_ids.compress_call, builder.func),
         };
         let string_globals = string_data
             .ids
@@ -5793,6 +5806,35 @@ impl FunctionEmitter<'_, '_> {
                     *result,
                     MachineValue::Aggregate(value),
                     Type::StringJsonResult,
+                )
+            }
+            Inst::CompressCall {
+                result,
+                operation,
+                input,
+                max_output,
+            } => {
+                if self.value_type(*input)? != Type::Bytes
+                    || self.value_type(*max_output)? != Type::Int
+                {
+                    return Err(CodegenError::Internal(
+                        "std.compress argument types changed after MIR verification".to_owned(),
+                    ));
+                }
+                let operation = self.builder.ins().iconst(types::I32, i64::from(*operation));
+                let input = self.scalar(*input)?;
+                let max_output = self.scalar(*max_output)?;
+                let slot = self.text_result_slot(Type::BytesCompressResult)?;
+                let output = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.builder.ins().call(
+                    self.runtime_refs.compress_call,
+                    &[operation, input, max_output, output],
+                );
+                let value = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.define(
+                    *result,
+                    MachineValue::Aggregate(value),
+                    Type::BytesCompressResult,
                 )
             }
             Inst::JsonField {
@@ -9191,6 +9233,13 @@ fn declare_runtime_imports(
             ],
             Some(types::I32),
         )?,
+        compress_call: import(
+            module,
+            scatto_abi::RUNTIME_COMPRESS_CALL_SYMBOL,
+            call_conv,
+            &[types::I32, types::I64, types::I64, types::I64],
+            None,
+        )?,
     })
 }
 
@@ -9286,6 +9335,7 @@ fn machine_type(program: &Program, ty: Type) -> Option<cranelift_codegen::ir::Ty
         | TypeKind::TomlSchemaError
         | TypeKind::HtmlError
         | TypeKind::RegexError
+        | TypeKind::CompressError
         | TypeKind::PathError
         | TypeKind::TaskError
         | TypeKind::Nominal { .. } => None,
@@ -9312,6 +9362,7 @@ fn is_aggregate_type(program: &Program, ty: Type) -> bool {
         | TypeKind::TomlSchemaError
         | TypeKind::HtmlError
         | TypeKind::RegexError
+        | TypeKind::CompressError
         | TypeKind::PathError
         | TypeKind::TaskError => true,
         _ => false,

@@ -121,6 +121,25 @@ pub fn resolve_sqlite_adapter_archive(
     Ok(candidate.is_file().then_some(candidate))
 }
 
+/// Resolves the optional gzip/zlib adapter archive.
+pub fn resolve_compress_adapter_archive(
+    explicit: Option<&Path>,
+    executable: &Path,
+) -> Result<Option<PathBuf>, RuntimeArchiveError> {
+    if let Some(explicit) = explicit {
+        return if explicit.is_file() {
+            Ok(Some(explicit.to_path_buf()))
+        } else {
+            Err(RuntimeArchiveError::ExplicitMissing(explicit.to_path_buf()))
+        };
+    }
+    let Some(directory) = executable.parent() else {
+        return Ok(None);
+    };
+    let candidate = directory.join(scatto_abi::compress::COMPRESS_ADAPTER_ARCHIVE_BASENAME);
+    Ok(candidate.is_file().then_some(candidate))
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -257,6 +276,32 @@ mod tests {
         let missing = directory.join("missing.a");
         assert!(matches!(
             resolve_sqlite_adapter_archive(Some(&missing), &executable),
+            Err(RuntimeArchiveError::ExplicitMissing(path)) if path == missing
+        ));
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn compression_adapter_is_optional_and_resolved_from_the_executable_sidecar() {
+        let directory = test_dir("compression-adapter");
+        let executable = directory.join("scatto");
+        assert_eq!(
+            resolve_compress_adapter_archive(None, &executable).unwrap(),
+            None
+        );
+        let archive = directory.join(scatto_abi::compress::COMPRESS_ADAPTER_ARCHIVE_BASENAME);
+        fs::write(&archive, b"adapter").unwrap();
+        assert_eq!(
+            resolve_compress_adapter_archive(None, &executable).unwrap(),
+            Some(archive.clone())
+        );
+        assert_eq!(
+            resolve_compress_adapter_archive(Some(&archive), &executable).unwrap(),
+            Some(archive.clone())
+        );
+        let missing = directory.join("missing.a");
+        assert!(matches!(
+            resolve_compress_adapter_archive(Some(&missing), &executable),
             Err(RuntimeArchiveError::ExplicitMissing(path)) if path == missing
         ));
         fs::remove_dir_all(directory).unwrap();

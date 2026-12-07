@@ -9,14 +9,14 @@ use crate::lower::{
     span_for_token,
 };
 use crate::{
-    BinaryOp, BuiltinFunction, CallTarget, CharsetErrorVariant, Constructor, DbErrorVariant,
-    ElseBranch, EnvErrorVariant, FsErrorVariant, HirBlock, HirExpr, HirExprKind, HirFieldInit,
-    HirMatchArm, HirPattern, HirPatternKind, HirStmt, HoleId, HtmlErrorVariant, HttpErrorVariant,
-    IndexErrorVariant, JsonErrorVariant, LocalBinding, LocalId, LocalKind, ModuleId, ModuleTarget,
-    NumericErrorVariant, Parameter, PathErrorVariant, RandomErrorVariant, RegexErrorVariant,
-    ServerActionVariant, ServerErrorVariant, ServerMethodVariant, TaskErrorVariant,
-    TextErrorVariant, TomlErrorVariant, TomlSchemaErrorVariant, Type, UnaryOp, ValueRef,
-    Visibility,
+    BinaryOp, BuiltinFunction, CallTarget, CharsetErrorVariant, CompressErrorVariant, Constructor,
+    DbErrorVariant, ElseBranch, EnvErrorVariant, FsErrorVariant, HirBlock, HirExpr, HirExprKind,
+    HirFieldInit, HirMatchArm, HirPattern, HirPatternKind, HirStmt, HoleId, HtmlErrorVariant,
+    HttpErrorVariant, IndexErrorVariant, JsonErrorVariant, LocalBinding, LocalId, LocalKind,
+    ModuleId, ModuleTarget, NumericErrorVariant, Parameter, PathErrorVariant, RandomErrorVariant,
+    RegexErrorVariant, ServerActionVariant, ServerErrorVariant, ServerMethodVariant,
+    TaskErrorVariant, TextErrorVariant, TomlErrorVariant, TomlSchemaErrorVariant, Type, UnaryOp,
+    ValueRef, Visibility,
 };
 
 pub(crate) fn resolve_bodies(
@@ -967,6 +967,11 @@ impl<'a, 'd> Resolver<'a, 'd> {
                 && let Some(variant) = RegexErrorVariant::from_name(&parts.segments[1].text)
             {
                 return Some(Constructor::RegexError(variant));
+            }
+            if first == "CompressError"
+                && let Some(variant) = CompressErrorVariant::from_name(&parts.segments[1].text)
+            {
+                return Some(Constructor::CompressError(variant));
             }
             if first == "HttpError"
                 && let Some(variant) = HttpErrorVariant::from_name(&parts.segments[1].text)

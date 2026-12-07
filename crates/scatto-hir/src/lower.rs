@@ -857,6 +857,7 @@ fn is_builtin_type_name(name: &str) -> bool {
             | "HtmlError"
             | "RegexPattern"
             | "RegexError"
+            | "CompressError"
             | "PathError"
             | "TaskError"
             | "Task"
@@ -1492,6 +1493,7 @@ fn builtin_type(name: &str) -> Option<Type> {
         "HtmlError" => Some(Type::HtmlError),
         "RegexPattern" => Some(Type::RegexPattern),
         "RegexError" => Some(Type::RegexError),
+        "CompressError" => Some(Type::CompressError),
         "PathError" => Some(Type::PathError),
         "TaskError" => Some(Type::TaskError),
         "RequestOptions" => Some(Type::RequestOptions),

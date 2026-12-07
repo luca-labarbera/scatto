@@ -1,3 +1,4 @@
+pub mod compress;
 pub mod http_server;
 pub mod json;
 pub mod json_decode;
@@ -36,6 +37,7 @@ pub const RUNTIME_COPY_BYTES_SYMBOL: &str = "scatto_rt_copy_bytes";
 pub const RUNTIME_ROOTS_PUSH_SYMBOL: &str = "scatto_rt_roots_push";
 pub const RUNTIME_ROOTS_POP_SYMBOL: &str = "scatto_rt_roots_pop";
 pub const RUNTIME_SQLITE_CALL_SYMBOL: &str = "scatto_rt_sqlite_call";
+pub const RUNTIME_COMPRESS_CALL_SYMBOL: &str = "scatto_rt_compress_call";
 pub const RUNTIME_SQL_VALUE_CALL_SYMBOL: &str = "scatto_rt_sql_value_call";
 pub const RUNTIME_ALLOC_SYMBOL: &str = "scatto_rt_alloc";
 pub const RUNTIME_STRING_NEW_SYMBOL: &str = "scatto_rt_string_new";
@@ -469,6 +471,7 @@ pub const ALL_RUNTIME_SYMBOLS: &[&str] = &[
     RUNTIME_CONSOLE_PRINT_I64_SYMBOL,
     RUNTIME_CONSOLE_PRINT_STRING_SYMBOL,
     RUNTIME_COPY_BYTES_SYMBOL,
+    RUNTIME_COMPRESS_CALL_SYMBOL,
     RUNTIME_ENV_ARGS_SYMBOL,
     RUNTIME_ENV_GET_SYMBOL,
     RUNTIME_FS_CLOSE_READ_SYMBOL,

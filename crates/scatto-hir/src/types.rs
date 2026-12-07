@@ -146,6 +146,8 @@ impl Type {
     pub const StringPair: Self = Self(132);
     pub const StringPairs: Self = Self(133);
     pub const UnitHttpResult: Self = Self(134);
+    pub const CompressError: Self = Self(135);
+    pub const BytesCompressResult: Self = Self(136);
 
     pub const Int: Self = Self::I64;
     pub const Float: Self = Self::F64;
@@ -262,6 +264,7 @@ pub enum TypeKind {
     HtmlError,
     RegexPattern,
     RegexError,
+    CompressError,
     PathError,
     TaskError,
     Opaque(OpaqueKind),
@@ -770,6 +773,11 @@ impl Default for TypeTable {
                 Type::UnitHttpResult,
                 TypeKind::Result(Type::Unit, Type::HttpError),
             ),
+            (Type::CompressError, TypeKind::CompressError),
+            (
+                Type::BytesCompressResult,
+                TypeKind::Result(Type::Bytes, Type::CompressError),
+            ),
         ] {
             table.insert_fixed(id, kind);
         }
@@ -867,6 +875,7 @@ impl TypeTable {
             | TypeKind::HtmlError
             | TypeKind::RegexPattern
             | TypeKind::RegexError
+            | TypeKind::CompressError
             | TypeKind::PathError
             | TypeKind::TaskError
             | TypeKind::Opaque(_)
@@ -955,6 +964,7 @@ impl TypeTable {
             | TypeKind::HtmlError
             | TypeKind::RegexPattern
             | TypeKind::RegexError
+            | TypeKind::CompressError
             | TypeKind::PathError
             | TypeKind::TaskError
             | TypeKind::Opaque(_)
@@ -1023,6 +1033,7 @@ impl TypeTable {
             | TypeKind::HtmlError
             | TypeKind::RegexPattern
             | TypeKind::RegexError
+            | TypeKind::CompressError
             | TypeKind::PathError
             | TypeKind::TaskError
             | TypeKind::Opaque(_)
@@ -1095,6 +1106,7 @@ impl TypeTable {
             | TypeKind::HtmlError
             | TypeKind::RegexPattern
             | TypeKind::RegexError
+            | TypeKind::CompressError
             | TypeKind::PathError
             | TypeKind::TaskError
             | TypeKind::Opaque(_)
@@ -1176,6 +1188,7 @@ impl TypeTable {
             TypeKind::HtmlError => "HtmlError".to_owned(),
             TypeKind::RegexPattern => "RegexPattern".to_owned(),
             TypeKind::RegexError => "RegexError".to_owned(),
+            TypeKind::CompressError => "CompressError".to_owned(),
             TypeKind::PathError => "PathError".to_owned(),
             TypeKind::TaskError => "TaskError".to_owned(),
             TypeKind::Opaque(OpaqueKind::HttpError) => "HttpError".to_owned(),

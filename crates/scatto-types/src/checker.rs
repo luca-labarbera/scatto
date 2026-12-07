@@ -507,6 +507,7 @@ fn type_weight(types: &TypeTable, ty: Type, depth: usize) -> usize {
         | TypeKind::RandomError
         | TypeKind::JsonValue
         | TypeKind::JsonError
+        | TypeKind::CompressError
         | TypeKind::TomlError
         | TypeKind::TomlSchemaError
         | TypeKind::HtmlDocument
@@ -645,6 +646,7 @@ impl CallInference {
             | TypeKind::RandomError
             | TypeKind::JsonValue
             | TypeKind::JsonError
+            | TypeKind::CompressError
             | TypeKind::TomlError
             | TypeKind::TomlSchemaError
             | TypeKind::HtmlDocument
@@ -693,6 +695,7 @@ fn type_is_concrete(types: &TypeTable, ty: Type) -> bool {
         | TypeKind::RandomError
         | TypeKind::JsonValue
         | TypeKind::JsonError
+        | TypeKind::CompressError
         | TypeKind::TomlError
         | TypeKind::TomlSchemaError
         | TypeKind::HtmlDocument
@@ -789,6 +792,7 @@ fn preflight_json_codec_type(
         | TypeKind::RandomError
         | TypeKind::JsonValue
         | TypeKind::JsonError
+        | TypeKind::CompressError
         | TypeKind::TomlError
         | TypeKind::TomlSchemaError
         | TypeKind::HtmlDocument
@@ -1061,6 +1065,7 @@ fn validate_json_codec_type(
         | TypeKind::EnvError
         | TypeKind::RandomError
         | TypeKind::JsonError
+        | TypeKind::CompressError
         | TypeKind::TomlError
         | TypeKind::TomlSchemaError
         | TypeKind::HtmlDocument
@@ -3292,6 +3297,33 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 }
                 self.finish_constructor(constructor, argument_types, Ty::Known(Type::HtmlError))
             }
+            Constructor::CompressError(_) => {
+                if !type_arguments.is_empty() {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E2006,
+                        "CompressError does not accept type arguments",
+                        Some(span.clone()),
+                    ));
+                }
+                let argument_types = self.check_arguments(arguments, None, reachable);
+                if !argument_types.is_empty() {
+                    self.constructor_arity(0, argument_types.len(), span);
+                    return ExprKindDraft::Invalid;
+                }
+                if let Some(expected) = expected
+                    && expected
+                        .public()
+                        .is_some_and(|ty| type_is_concrete(self.types, ty))
+                {
+                    self.expect_type(
+                        Ty::Known(Type::CompressError),
+                        expected,
+                        span,
+                        "constructor result",
+                    );
+                }
+                self.finish_constructor(constructor, argument_types, Ty::Known(Type::CompressError))
+            }
             Constructor::RegexError(_) => {
                 if !type_arguments.is_empty() {
                     self.diagnostics.push(Diagnostic::error(
@@ -4873,6 +4905,14 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     None
                 }
             }
+            Constructor::CompressError(_) => {
+                if matches!(self.types.kind(expected_type), TypeKind::CompressError) {
+                    Some(Vec::new())
+                } else {
+                    self.invalid_pattern(expected, span);
+                    None
+                }
+            }
             Constructor::RegexError(_) => {
                 if matches!(self.types.kind(expected_type), TypeKind::RegexError) {
                     Some(Vec::new())
@@ -5263,6 +5303,13 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 rows,
                 &scatto_hir::RegexErrorVariant::ALL
                     .map(|variant| (Constructor::RegexError(variant), Vec::new())),
+                rest,
+                budget,
+            ),
+            TypeKind::CompressError => self.constructor_rows_exhaustive(
+                rows,
+                &scatto_hir::CompressErrorVariant::ALL
+                    .map(|variant| (Constructor::CompressError(variant), Vec::new())),
                 rest,
                 budget,
             ),
@@ -7083,6 +7130,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             | TypeKind::EnvError
             | TypeKind::RandomError
             | TypeKind::JsonError
+            | TypeKind::CompressError
             | TypeKind::TomlError
             | TypeKind::TomlSchemaError
             | TypeKind::HtmlError

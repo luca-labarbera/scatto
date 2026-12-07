@@ -205,7 +205,10 @@ fn type_layout(
         TypeKind::JsonValue => (16, 8),
         TypeKind::HtmlDocument | TypeKind::HtmlNode | TypeKind::RegexPattern => (8, 8),
         TypeKind::NumericError => tagged_layout(0, 1)?,
-        TypeKind::TextError | TypeKind::CharsetError | TypeKind::RegexError => tagged_layout(0, 1)?,
+        TypeKind::TextError
+        | TypeKind::CharsetError
+        | TypeKind::RegexError
+        | TypeKind::CompressError => tagged_layout(0, 1)?,
         TypeKind::IndexError => tagged_layout(0, 1)?,
         TypeKind::FsError => tagged_layout(0, 1)?,
         TypeKind::EnvError => tagged_layout(0, 1)?,

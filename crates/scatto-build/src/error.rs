@@ -130,6 +130,7 @@ pub enum BuildError {
     MissingNetworkAdapter,
     MissingHttpServerAdapter,
     MissingSqliteAdapter,
+    MissingCompressAdapter,
     Lower(LowerError),
     Codegen(CodegenError),
     Link(LinkError),
@@ -159,6 +160,7 @@ impl BuildError {
             Self::MissingNetworkAdapter => 2,
             Self::MissingHttpServerAdapter => 2,
             Self::MissingSqliteAdapter => 2,
+            Self::MissingCompressAdapter => 2,
             Self::Codegen(CodegenError::UnsupportedTarget(_)) => 4,
             Self::Lower(_)
             | Self::Codegen(_)
@@ -197,6 +199,11 @@ impl fmt::Display for BuildError {
                 formatter,
                 "program uses std.sqlite but the SQLite adapter archive ({} or SCATTO_SQLITE_ADAPTER_ARCHIVE) is missing",
                 scatto_abi::sqlite::SQLITE_ADAPTER_ARCHIVE_BASENAME
+            ),
+            Self::MissingCompressAdapter => write!(
+                formatter,
+                "program uses std.compress but the compression adapter archive ({} or SCATTO_COMPRESS_ADAPTER_ARCHIVE) is missing",
+                scatto_abi::compress::COMPRESS_ADAPTER_ARCHIVE_BASENAME
             ),
             Self::Lower(error) => write!(formatter, "MIR lowering failed: {error}"),
             Self::Codegen(error) => write!(formatter, "native code generation failed: {error}"),

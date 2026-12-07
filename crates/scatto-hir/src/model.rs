@@ -214,6 +214,7 @@ pub enum Constructor {
     TomlSchemaError(TomlSchemaErrorVariant),
     HtmlError(HtmlErrorVariant),
     RegexError(RegexErrorVariant),
+    CompressError(CompressErrorVariant),
     HttpError(HttpErrorVariant),
     PathError(PathErrorVariant),
     TaskError(TaskErrorVariant),
@@ -594,6 +595,31 @@ pub enum RegexErrorVariant {
     WorkLimit,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum CompressErrorVariant {
+    InvalidData,
+    Limit,
+}
+
+impl CompressErrorVariant {
+    pub const ALL: [Self; 2] = [Self::InvalidData, Self::Limit];
+
+    pub const fn index(self) -> u32 {
+        match self {
+            Self::InvalidData => 0,
+            Self::Limit => 1,
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "InvalidData" => Some(Self::InvalidData),
+            "Limit" => Some(Self::Limit),
+            _ => None,
+        }
+    }
+}
+
 impl RegexErrorVariant {
     pub const ALL: [Self; 6] = [
         Self::InvalidPattern,
@@ -964,6 +990,7 @@ pub enum BuiltinModule {
     StdHttpServer,
     StdSql,
     StdSqlite,
+    StdCompress,
 }
 
 impl BuiltinModule {
@@ -989,6 +1016,7 @@ impl BuiltinModule {
             Self::StdHttpServer => "std.http_server",
             Self::StdSql => "std.sql",
             Self::StdSqlite => "std.sqlite",
+            Self::StdCompress => "std.compress",
         }
     }
 
@@ -1014,6 +1042,7 @@ impl BuiltinModule {
             "std.http_server" => Some(Self::StdHttpServer),
             "std.sql" => Some(Self::StdSql),
             "std.sqlite" => Some(Self::StdSqlite),
+            "std.compress" => Some(Self::StdCompress),
             _ => None,
         }
     }
@@ -1193,6 +1222,10 @@ pub enum BuiltinFunction {
     SqlValueAsOptionalBlob,
     SqlValueAsOptionalBool,
     SqlValueIsNull,
+    CompressGzip,
+    DecompressGzip,
+    CompressZlib,
+    DecompressZlib,
     SqlKindNull,
     SqlKindInt,
     SqlKindFloat,
@@ -1375,6 +1408,10 @@ impl BuiltinFunction {
         Self::SqlValueAsOptionalBlob,
         Self::SqlValueAsOptionalBool,
         Self::SqlValueIsNull,
+        Self::CompressGzip,
+        Self::DecompressGzip,
+        Self::CompressZlib,
+        Self::DecompressZlib,
         Self::SqlKindNull,
         Self::SqlKindInt,
         Self::SqlKindFloat,
@@ -1551,6 +1588,10 @@ impl BuiltinFunction {
             Self::SqlValueAsOptionalBlob => "as_optional_blob",
             Self::SqlValueAsOptionalBool => "as_optional_bool",
             Self::SqlValueIsNull => "is_null",
+            Self::CompressGzip => "gzip_compress",
+            Self::DecompressGzip => "gzip_decompress",
+            Self::CompressZlib => "zlib_compress",
+            Self::DecompressZlib => "zlib_decompress",
             Self::SqlKindNull => "null_kind",
             Self::SqlKindInt => "int_kind",
             Self::SqlKindFloat => "float_kind",
@@ -1730,6 +1771,10 @@ impl BuiltinFunction {
             | Self::SqlKindBool
             | Self::SqlKindNullable
             | Self::SqlValidateRow => BuiltinModule::StdSql,
+            Self::CompressGzip
+            | Self::DecompressGzip
+            | Self::CompressZlib
+            | Self::DecompressZlib => BuiltinModule::StdCompress,
         }
     }
 
@@ -1947,6 +1992,10 @@ impl BuiltinFunction {
             | Self::SqlKindBool => &[],
             Self::SqlKindNullable => &[Type::SqlKind],
             Self::SqlValidateRow => &[Type::SqlValueArray, Type::SqlKindArray],
+            Self::CompressGzip
+            | Self::DecompressGzip
+            | Self::CompressZlib
+            | Self::DecompressZlib => &[Type::Bytes, Type::Int],
         }
     }
 
@@ -2100,6 +2149,10 @@ impl BuiltinFunction {
             | Self::SqlKindBool
             | Self::SqlKindNullable => Type::SqlKind,
             Self::SqlValidateRow => Type::SqliteUnitDbResult,
+            Self::CompressGzip
+            | Self::DecompressGzip
+            | Self::CompressZlib
+            | Self::DecompressZlib => Type::BytesCompressResult,
         }
     }
 
@@ -2272,7 +2325,11 @@ impl BuiltinFunction {
             | Self::SqlKindBlob
             | Self::SqlKindBool
             | Self::SqlKindNullable
-            | Self::SqlValidateRow => &[],
+            | Self::SqlValidateRow
+            | Self::CompressGzip
+            | Self::DecompressGzip
+            | Self::CompressZlib
+            | Self::DecompressZlib => &[],
         }
     }
 
@@ -2546,6 +2603,10 @@ impl BuiltinFunction {
             (BuiltinModule::StdSql, "bool_kind") => Some(Self::SqlKindBool),
             (BuiltinModule::StdSql, "nullable_kind") => Some(Self::SqlKindNullable),
             (BuiltinModule::StdSql, "validate_row") => Some(Self::SqlValidateRow),
+            (BuiltinModule::StdCompress, "gzip_compress") => Some(Self::CompressGzip),
+            (BuiltinModule::StdCompress, "gzip_decompress") => Some(Self::DecompressGzip),
+            (BuiltinModule::StdCompress, "zlib_compress") => Some(Self::CompressZlib),
+            (BuiltinModule::StdCompress, "zlib_decompress") => Some(Self::DecompressZlib),
             _ => None,
         }
     }

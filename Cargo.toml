@@ -3,6 +3,7 @@ members = [
     "benches/scatto-bench",
     "crates/scatto-abi",
     "crates/scatto-cli",
+    "crates/scatto-compress-adapter",
     "crates/scatto-conformance",
     "crates/scatto-contracts",
     "crates/scatto-cranelift",

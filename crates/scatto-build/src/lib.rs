@@ -50,8 +50,8 @@ pub use project::{
 };
 pub use runner::{TestReport, TestResult};
 pub use runtime::{
-    RuntimeArchiveError, resolve_http_server_adapter_archive, resolve_net_adapter_archive,
-    resolve_runtime_archive, resolve_sqlite_adapter_archive,
+    RuntimeArchiveError, resolve_compress_adapter_archive, resolve_http_server_adapter_archive,
+    resolve_net_adapter_archive, resolve_runtime_archive, resolve_sqlite_adapter_archive,
 };
 pub use semantic::{
     ContextReport, DependencyContext, FieldDetail, FunctionSummary, ImpactReport, InspectReport,

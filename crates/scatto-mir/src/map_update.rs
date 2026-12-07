@@ -332,6 +332,7 @@ pub(crate) fn instruction_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::JsonDecode { result, .. }
         | Inst::JsonEncode { result, .. }
         | Inst::JsonStringify { result, .. }
+        | Inst::CompressCall { result, .. }
         | Inst::JsonField { result, .. }
         | Inst::JsonHasField { result, .. }
         | Inst::JsonArrayLen { result, .. }
@@ -520,6 +521,9 @@ pub(crate) fn instruction_uses(instruction: &Inst) -> Vec<ValueId> {
         Inst::HtmlText { node, .. } => vec![*node],
         Inst::HtmlAttribute { node, name, .. } => vec![*node, *name],
         Inst::JsonStringify { value, .. } => vec![*value],
+        Inst::CompressCall {
+            input, max_output, ..
+        } => vec![*input, *max_output],
         Inst::JsonField { value, name, .. } => vec![*value, *name],
         Inst::JsonHasField { value, name, .. } => vec![*value, *name],
         Inst::JsonArrayLen { value, .. } => vec![*value],

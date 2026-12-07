@@ -712,6 +712,12 @@ pub enum Inst {
         result: ValueId,
         value: ValueId,
     },
+    CompressCall {
+        result: ValueId,
+        operation: u32,
+        input: ValueId,
+        max_output: ValueId,
+    },
     JsonField {
         result: ValueId,
         value: ValueId,

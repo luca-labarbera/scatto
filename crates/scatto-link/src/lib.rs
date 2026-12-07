@@ -15,6 +15,7 @@ pub enum LinkInputKind {
     AdapterArchive,
     HttpServerAdapterArchive,
     SqliteAdapterArchive,
+    CompressionAdapterArchive,
     NativeAdapterArchive,
 }
 
@@ -27,6 +28,8 @@ pub struct AdapterArchives<'a> {
     pub http_server: Option<&'a Path>,
     /// SQLite adapter.
     pub sqlite: Option<&'a Path>,
+    /// Optional gzip/zlib compression adapter.
+    pub compression: Option<&'a Path>,
     /// Dependency-ordered, validated C-ABI package archives.
     pub native: &'a [PathBuf],
 }
@@ -39,6 +42,7 @@ impl fmt::Display for LinkInputKind {
             Self::AdapterArchive => formatter.write_str("network adapter archive"),
             Self::HttpServerAdapterArchive => formatter.write_str("HTTP server adapter archive"),
             Self::SqliteAdapterArchive => formatter.write_str("SQLite adapter archive"),
+            Self::CompressionAdapterArchive => formatter.write_str("compression adapter archive"),
             Self::NativeAdapterArchive => formatter.write_str("native adapter archive"),
         }
     }
@@ -204,6 +208,7 @@ impl SystemLinker {
                 network: adapter_archive,
                 http_server: http_server_archive,
                 sqlite: sqlite_adapter_archive,
+                compression: None,
                 native: &[],
             },
             output,
@@ -235,6 +240,12 @@ impl SystemLinker {
         }
         if let Some(sqlite_adapter_archive) = adapters.sqlite {
             require_file(LinkInputKind::SqliteAdapterArchive, sqlite_adapter_archive)?;
+        }
+        if let Some(compression_adapter_archive) = adapters.compression {
+            require_file(
+                LinkInputKind::CompressionAdapterArchive,
+                compression_adapter_archive,
+            )?;
         }
         for archive in adapters.native {
             require_file(LinkInputKind::NativeAdapterArchive, archive)?;
@@ -319,6 +330,7 @@ fn configure_linker_command(
             network: adapter_archive,
             http_server: http_server_archive,
             sqlite: sqlite_adapter_archive,
+            compression: None,
             native: &[],
         },
         output,
@@ -351,6 +363,9 @@ fn configure_linker_command_with_native_adapters(
     }
     if let Some(sqlite_adapter_archive) = adapters.sqlite {
         command.arg(sqlite_adapter_archive);
+    }
+    if let Some(compression_adapter_archive) = adapters.compression {
+        command.arg(compression_adapter_archive);
     }
     command.args(adapters.native);
 
@@ -601,5 +616,49 @@ mod tests {
             .position(|argument| argument == "libscatto_net_adapter.a")
             .expect("network adapter archive");
         assert!(adapter_index > runtime_index);
+    }
+
+    #[test]
+    fn compression_archive_is_independently_optional_and_linked_after_runtime() {
+        let object = Path::new("main.o");
+        let runtime = Path::new("libscatto_runtime.a");
+        let compression = Path::new("libscatto_compress_adapter.a");
+        let output = Path::new("program");
+
+        let mut without = Command::new("cc");
+        configure_linker_command_with_native_adapters(
+            &mut without,
+            &[object],
+            runtime,
+            &AdapterArchives::default(),
+            output,
+        );
+        assert!(
+            !link_arguments(&without)
+                .iter()
+                .any(|argument| argument == "libscatto_compress_adapter.a")
+        );
+
+        let mut with = Command::new("cc");
+        configure_linker_command_with_native_adapters(
+            &mut with,
+            &[object],
+            runtime,
+            &AdapterArchives {
+                compression: Some(compression),
+                ..AdapterArchives::default()
+            },
+            output,
+        );
+        let arguments = link_arguments(&with);
+        let runtime_index = arguments
+            .iter()
+            .position(|argument| argument == "libscatto_runtime.a")
+            .expect("base runtime archive");
+        let compression_index = arguments
+            .iter()
+            .position(|argument| argument == "libscatto_compress_adapter.a")
+            .expect("compression archive");
+        assert!(compression_index > runtime_index);
     }
 }

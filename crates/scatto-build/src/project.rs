@@ -52,6 +52,10 @@ fn program_requires_sqlite(program: &CheckedProgram) -> bool {
     program_uses_builtin_module(program, BuiltinModule::StdSqlite)
 }
 
+fn program_requires_compress(program: &CheckedProgram) -> bool {
+    program_uses_builtin_module(program, BuiltinModule::StdCompress)
+}
+
 fn program_uses_builtin_module(program: &CheckedProgram, module: BuiltinModule) -> bool {
     program
         .modules
@@ -198,6 +202,18 @@ fn select_sqlite_adapter_archive(
     configured.map(Some).ok_or(BuildError::MissingSqliteAdapter)
 }
 
+fn select_compress_adapter_archive(
+    requires_compress: bool,
+    configured: Option<&Path>,
+) -> Result<Option<&Path>, BuildError> {
+    if !requires_compress {
+        return Ok(None);
+    }
+    configured
+        .map(Some)
+        .ok_or(BuildError::MissingCompressAdapter)
+}
+
 pub const ARTIFACT_RELATIVE_PATH: &str = "dist/program";
 pub const MANIFEST_RELATIVE_PATH: &str = "scatto.toml";
 pub const LOCK_RELATIVE_PATH: &str = "scatto.lock";
@@ -224,6 +240,9 @@ pub struct BuildOptions {
     pub http_server_adapter_archive: Option<PathBuf>,
     /// Optional SQLite adapter archive, linked only when a checked program uses std.sqlite.
     pub sqlite_adapter_archive: Option<PathBuf>,
+    /// Optional gzip/zlib adapter archive, linked only when a checked program
+    /// uses std.compress.
+    pub compress_adapter_archive: Option<PathBuf>,
     pub cache_root: Option<PathBuf>,
 }
 
@@ -236,6 +255,7 @@ impl BuildOptions {
             adapter_archive: None,
             http_server_adapter_archive: None,
             sqlite_adapter_archive: None,
+            compress_adapter_archive: None,
             cache_root: None,
         }
     }
@@ -252,6 +272,11 @@ impl BuildOptions {
 
     pub fn with_sqlite_adapter_archive(mut self, archive: impl Into<PathBuf>) -> Self {
         self.sqlite_adapter_archive = Some(archive.into());
+        self
+    }
+
+    pub fn with_compress_adapter_archive(mut self, archive: impl Into<PathBuf>) -> Self {
+        self.compress_adapter_archive = Some(archive.into());
         self
     }
 
@@ -277,6 +302,10 @@ impl BuildOptions {
             sqlite: select_sqlite_adapter_archive(
                 program_requires_sqlite(program),
                 self.sqlite_adapter_archive.as_deref(),
+            )?,
+            compression: select_compress_adapter_archive(
+                program_requires_compress(program),
+                self.compress_adapter_archive.as_deref(),
             )?,
             native: &[],
         })
@@ -841,6 +870,11 @@ fn build_cache_key(
         .as_deref()
         .map(|path| hash_file(path, "hash SQLite adapter for cache identity"))
         .transpose()?;
+    let compress_adapter_hash = options
+        .compress_adapter_archive
+        .as_deref()
+        .map(|path| hash_file(path, "hash compression adapter for cache identity"))
+        .transpose()?;
     let linker = linker_identity(&options.linker)?;
 
     let mut hasher = KeyHasher::new();
@@ -868,6 +902,12 @@ fn build_cache_key(
     );
     hasher.field(
         sqlite_adapter_hash
+            .as_deref()
+            .unwrap_or("missing")
+            .as_bytes(),
+    );
+    hasher.field(
+        compress_adapter_hash
             .as_deref()
             .unwrap_or("missing")
             .as_bytes(),
@@ -1388,6 +1428,24 @@ mod tests {
         ));
         assert_eq!(
             select_adapter_archive(true, Some(&archive)).unwrap(),
+            Some(archive.as_path())
+        );
+    }
+
+    #[test]
+    fn compression_archive_is_selected_only_for_std_compress() {
+        let archive = PathBuf::from("libscatto_compress_adapter.a");
+        assert_eq!(select_compress_adapter_archive(false, None).unwrap(), None);
+        assert_eq!(
+            select_compress_adapter_archive(false, Some(&archive)).unwrap(),
+            None
+        );
+        assert!(matches!(
+            select_compress_adapter_archive(true, None),
+            Err(BuildError::MissingCompressAdapter)
+        ));
+        assert_eq!(
+            select_compress_adapter_archive(true, Some(&archive)).unwrap(),
             Some(archive.as_path())
         );
     }

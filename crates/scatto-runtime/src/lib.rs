@@ -25,6 +25,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 mod ascii_count;
 mod charset;
+mod compress;
 mod json;
 mod path;
 pub mod reactor;
