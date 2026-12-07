@@ -1,5 +1,53 @@
 # Implementation status
 
+## X3.14 HTML charset discovery (D213 / ADR 0177)
+
+`9a185d3` adds [`std.text.decode_html`](adr/0177-bounded-html-charset-discovery.md)
+under runtime ABI 0.56.0. With valid metadata, a supported BOM takes
+precedence over the HTTP charset. Without either, the runtime inspects the
+first 1,024 original bytes for a direct HTML head declaration and defaults
+to strict UTF-8. The native loopback HTTPS fixture fetches a Windows-1252
+response declaring `iso-8859-1` in its head and extracts a UTF-8 paragraph
+with `std.html`. It checks Debug and Release with GC stress enabled.
+
+On macOS arm64 with Rust 1.97.1, the affected crates and three CLI gates
+passed 959 tests with 40 ignored, including all 22 native HTTP tests.
+Workspace Clippy, Rust formatting, `scatto fmt --check` in a scratch project
+containing the new fixture, Markdown links and five release-metadata tests
+passed.
+
+```sh
+./scripts/cargo build --locked --offline -p scatto-net-adapter --features test-support
+./scripts/cargo test --locked --offline -p scatto-html -p scatto-runtime -p scatto-abi -p scatto-hir -p scatto-types -p scatto-mir -p scatto-cranelift -p scatto-conformance --all-targets -- --test-threads=1
+./scripts/cargo test --locked --offline -p scatto-cli --test cli charset_decoding_builds_and_runs_natively -- --exact
+./scripts/cargo test --locked --offline -p scatto-cli --test cli version_json_is_machine_readable_and_clean -- --exact
+./scripts/cargo test --locked --offline -p scatto-cli --test cli doctor_json_reports_stable_checks_without_mutating_the_cache -- --exact
+./scripts/cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+python3 scripts/test_prepare_release_assets.py
+```
+
+Linux x86_64 was emulated with OrbStack on SSD. The read-only commit
+snapshot ran with Rust 1.97.1 and `--platform linux/amd64 --network none`.
+The rebuilt network archive enabled real loopback TLS. The focused charset
+and ABI runs passed 18 tests. A repeat with one build job after Cargo
+stalled before running P7 passed all conformance and P7 checks, 64 tests
+passed and one manual benchmark remained ignored. Both runs used the same
+source and SSD target.
+
+```sh
+cargo build --locked --offline -p scatto-net-adapter --features test-support
+cargo test --locked --offline -p scatto-runtime -p scatto-types -p scatto-cli charset -- --test-threads=1
+cargo test --locked --offline -p scatto-abi --lib
+CARGO_BUILD_JOBS=1 cargo test --locked --offline -p scatto-conformance --all-targets -- --test-threads=1
+CARGO_BUILD_JOBS=1 cargo test --locked --offline -p scatto-runtime --test p_ticket_docs
+```
+
+Verification covered Linux x86_64 emulation and macOS arm64. The HTML
+operation uses the bounded Scatto profile in ADR 0177. The release packaging
+smoke is outside this slice.
+
 ## HTTPS scratch memory and Unicode regex (D212 / ADR 0176)
 
 `f73151e` enables the optional one-pass engine for Unicode word
