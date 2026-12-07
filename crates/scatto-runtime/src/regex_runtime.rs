@@ -18,6 +18,7 @@ const MAX_COMPILED_BYTES: usize = 1_048_576;
 const MAX_DFA_BYTES: usize = 256 * 1_024;
 const MAX_NESTING: u32 = 64;
 const MAX_CACHE_ENTRIES: usize = 8;
+const MAX_IDLE_CACHE_ENTRIES: usize = 2;
 const MAX_SEARCH_WORK: usize = 128 * 1_024 * 1_024;
 const MAX_REPLACEMENTS: usize = 16_384;
 // One literal scan, one anchored attempt and one possible fallback per search.
@@ -59,6 +60,10 @@ thread_local! {
     static NEGATIVE_CACHE: RefCell<NegativeCache> = const {
         RefCell::new(NegativeCache { pending: None, entry: None })
     };
+}
+
+pub(crate) fn trim_idle_cache() {
+    REGEX_CACHE.with(|cache| cache.borrow_mut().truncate(MAX_IDLE_CACHE_ENTRIES));
 }
 
 /// A pending admission needs no allocations or extra references on a miss.
@@ -654,6 +659,22 @@ mod tests {
         }
         REGEX_CACHE.with(|cache| assert_eq!(cache.borrow().len(), MAX_CACHE_ENTRIES));
         assert!(compile(b"a+").unwrap().regex.is_match("aaaa"));
+    }
+
+    #[test]
+    fn idle_cache_keeps_recent_regexes_and_rebuilds_evicted_patterns() {
+        let cold = Rc::downgrade(&compile(b"cold").unwrap());
+        let warm = compile(b"warm").unwrap();
+        let hot = compile(b"hot").unwrap();
+        assert!(cold.upgrade().is_some());
+
+        trim_idle_cache();
+
+        assert!(cold.upgrade().is_none());
+        assert!(Rc::ptr_eq(&warm, &compile(b"warm").unwrap()));
+        assert!(Rc::ptr_eq(&hot, &compile(b"hot").unwrap()));
+        let rebuilt = compile(b"cold").unwrap();
+        assert_eq!(bounded_find(&rebuilt, "cold beer"), Ok(Some("cold")));
     }
 
     #[test]

@@ -1866,6 +1866,9 @@ fn collect_idle_heap() -> bool {
         && with_heap(|heap| heap.bytes.saturating_sub(heap.live_bytes) >= GC_IDLE_GROWTH_BYTES);
     if grew {
         scatto_rt_gc_collect();
+        // The worker has left all synchronous regex calls at this idle point.
+        // Keep its most recent engines and release the cold search caches.
+        regex_runtime::trim_idle_cache();
     }
     grew
 }
