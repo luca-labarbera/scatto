@@ -1,5 +1,46 @@
 # Implementation status
 
+## X3.14 HTTP Content-Type charset decoding (D210 / ADR 0174)
+
+Commit `45ebc99` adds [`std.text.decode_http`](adr/0174-http-content-type-charset.md)
+and runtime ABI 0.55.0. The pure operation consumes bytes and an immutable
+snapshot of the Content-Type field values, handles quoted charset parameters
+and UTF-8 fallback, and returns typed errors for invalid or ambiguous metadata.
+Under GC stress, the native test reads a Windows-1252 body over real loopback
+HTTPS in Debug and Release. It checks the decoded text, duplicate rejection
+and UTF-8 fallback.
+
+The focused charset gate passed 8 tests on macOS arm64 with Rust 1.97.1.
+The serial workspace run on the SSD passed 1,473 tests with 45 ignored,
+including all 21 native HTTP tests.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-runtime -p scatto-types -p scatto-cli -p scatto-conformance charset -- --test-threads=1
+./scripts/cargo test --workspace --all-targets --locked --offline -- --test-threads=1
+./scripts/cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+python3 scripts/test_prepare_release_assets.py
+git diff --check
+```
+
+Clippy, formatting, Markdown links, all five release-metadata fixture tests
+and the diff check passed.
+
+Linux x86_64 was emulated with OrbStack on SSD. The Linux run used Rust 1.97.1,
+`--platform linux/amd64 --network none`, a read-only source snapshot and the
+local test-support HTTP, server, SQLite and compression archives.
+
+```sh
+cargo test --locked --offline -p scatto-runtime -p scatto-types -p scatto-cli charset -- --test-threads=1
+cargo test --locked --offline -p scatto-abi --lib
+cargo test --locked --offline -p scatto-runtime --test p_ticket_docs
+cargo test --locked --offline -p scatto-conformance --all-targets -- --test-threads=1
+```
+
+The Linux commands passed 79 tests with 1 ignored, including all 21 native HTTP
+tests. HTML meta charset discovery remains open.
+
 ## BE-08 ServiceContract v1 typed JSON (D209 / ADR 0173)
 
 `261b286` connects native Scatto's typed JSON codec to the
