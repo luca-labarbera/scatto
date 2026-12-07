@@ -188,6 +188,19 @@ def prepare_release_assets(artifact_root: Path, output_root: Path, tag: str) -> 
     if len(source_commits) != 1:
         raise ValueError("target packages do not share one source commit")
 
+    if version == "0.3.0":
+        (output_root / "RELEASE_NOTES.md").write_text(
+            "## What's new\n\n"
+            "- Read and write typed JSON with `json.decode<T>` and `json.encode<T>`.\n"
+            "- Compress and decompress data with gzip and zlib in `std.compress`.\n"
+            "- Store outgoing messages and checkpoints in SQLite with the new offline outbox package.\n"
+            "- Build HTTPS requests with bodies and reuse sessions with cookies.\n"
+            "- Validate TOML configuration with defaults and use cancellable timers.\n"
+            "- Update installer-managed copies of Scatto with `scatto update`.\n",
+            encoding="utf-8",
+        )
+        return published_assets
+
     notes = [
         f"Scatto {version} unsigned release.",
         "No Sigstore signature or provenance attestation is attached.",
@@ -202,15 +215,6 @@ def prepare_release_assets(artifact_root: Path, output_root: Path, tag: str) -> 
             "- HTTP remains experimental; the runtime uses one managed worker.",
             "",
         ] if version == "0.2.0" else []),
-        *([
-            "Highlights since 0.2.0:",
-            "- Typed JSON encoding and decoding with a verified local HTTPS request flow.",
-            "- Optional bounded gzip and zlib operations through the bundled compression adapter.",
-            "- An offline SQLite outbox package with atomic checkpoints and local acknowledgement.",
-            "- Bounded TOML configuration, cancellable timers, and expanded client HTTPS requests.",
-            "- The runtime uses one managed worker.",
-            "",
-        ] if version == "0.3.0" else []),
         "SPDX declarations marked NOASSERTION:",
         *sbom_summaries,
         "",

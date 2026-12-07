@@ -93,6 +93,20 @@ class PrepareReleaseAssetsTests(unittest.TestCase):
         self.assertIn("Precompiled production HTTP adapter", notes)
         self.assertIn("NOASSERTION", notes)
 
+    def test_030_notes_describe_features_and_keep_the_notices_attached(self) -> None:
+        for manifest_path in self.artifacts.glob("*/release-manifest.json"):
+            manifest = json.loads(manifest_path.read_text())
+            manifest["version"] = "0.3.0"
+            manifest_path.write_text(json.dumps(manifest))
+        assets = prepare_release_assets(self.artifacts, self.output, "v0.3.0")
+        notes = (self.output / "RELEASE_NOTES.md").read_text()
+        self.assertIn("`json.encode<T>`", notes)
+        self.assertIn("gzip and zlib", notes)
+        self.assertIn("outbox", notes)
+        self.assertNotIn("NOASSERTION", notes)
+        notices = [asset for asset in assets if asset.name.startswith("THIRD_PARTY_NOTICES-")]
+        self.assertEqual(len(notices), 2)
+
     def test_rejects_modified_archive_digest(self) -> None:
         package = next(self.artifacts.glob("scatto-*"))
         archive = next(package.glob("scatto-toolchain-*.tar.gz"))
