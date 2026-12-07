@@ -58,6 +58,7 @@ impl TestPki {
 enum Reply {
     Bytes(&'static [u8]),
     BytesWithHeaders(&'static [u8], &'static [(&'static str, &'static str)]),
+    Raw(Vec<u8>),
     Redirect(String),
     RedirectWithHeaders(String, &'static [(&'static str, &'static str)]),
     RedirectWithBody(String, &'static [u8]),
@@ -261,6 +262,10 @@ fn serve_connection(
             Reply::BytesWithHeaders(body, headers) => {
                 write_response(&mut tls, 200, headers, body, mode)?;
             }
+            Reply::Raw(bytes) => {
+                tls.write_all(&bytes)?;
+                tls.flush()?;
+            }
             Reply::Redirect(location) => {
                 let location = location.replace("{PORT}", &port.to_string());
                 write_response(&mut tls, 302, &[("Location", &location)], b"", mode)?;
@@ -431,6 +436,22 @@ fn local_tls_request_is_verified_and_bounded() {
     let response = server.client().get(&server.url, options()).unwrap();
     assert_eq!(response.status, 200);
     assert_eq!(body_text(&response).unwrap(), "hello");
+}
+
+#[test]
+fn direct_tls_accepts_framing_larger_than_the_tcp_read_buffer() {
+    let reason = "x".repeat(32 * 1024);
+    let body = b"checked";
+    let mut reply = format!(
+        "HTTP/1.1 200 {reason}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    )
+    .into_bytes();
+    reply.extend_from_slice(body);
+    let server = TlsServer::start(vec![Reply::Raw(reply)]);
+    let response = server.client().get(&server.url, options()).unwrap();
+    assert_eq!(response.status, 200);
+    assert_eq!(response.body, body);
 }
 
 #[test]

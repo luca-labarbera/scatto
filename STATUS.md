@@ -1,5 +1,117 @@
 # Implementation status
 
+## HTTPS scratch memory and Unicode regex (D212 / ADR 0176)
+
+`f73151e` enables the optional one-pass engine for Unicode word
+boundaries. `5a83af9` sizes direct encrypted TCP input independently
+of the TLS/HTTP framing buffer. `c9e725c` collects when the sequential
+executor is about to wait at least one second and the managed heap
+has grown by 512 KiB. `45eeeeb` also drops cold compiled regexes at
+that idle point. The TLS verification and framing limits, regex
+bounds, precise root scan and runtime and adapter ABIs still apply.
+
+On the Mac M4 Pro, the 60-second paired GC probe reduced Scatto
+median RSS by 112 KiB. In the first four-minute run before trimming
+cold regexes, peak RSS fell by 544 KiB but the median rose by 64 KiB.
+All three processes showed a simultaneous RSS drop around second 87.
+
+The final parallel Datastampa run on 2026-12-07 used the same reader
+source and manifests, the previous Release executable from
+`ecc5d05` and the same Rust reference executable. All 16 poll IDs
+and HTML lengths matched. Each process contributed 240 one-second
+RSS samples after login. The new reader used Scatto 0.2.0 with runtime
+ABI 0.51.0, built using Rust 1.97.1.
+
+| Metric | Previous Scatto | Scatto candidate | Rust |
+|---|---:|---:|---:|
+| Median RSS | 18.42 MiB | 18.09 MiB | 17.95 MiB |
+| Lifetime peak RSS | 18.66 MiB | 18.28 MiB | 18.16 MiB |
+
+The candidate was 304–384 KiB below the previous build at all
+240 sample timestamps. The median fell by 336 KiB and the lifetime
+peak fell by 384 KiB. The candidate's median was 144 KiB above Rust
+in the same window.
+
+The anchored Unicode fixture interleaved all three runtimes and
+verified matching output and scores. Median loop time per 24,000
+iterations was 18 ms on main, 21 ms on the previous build and 18 ms
+on the final candidate. The timings are in
+`diagnosi-rss-unicode/regex_anchored.json`.
+
+The macOS workspace unit and integration suites passed 1,434 tests
+with 45 ignored and no failures. Targeted HTTP tests included a
+32 KiB TLS response prelude. Idle, timer and regex tests, workspace
+Clippy with warnings denied, formatting and Markdown checks passed.
+
+Integration with Scatto 0.3.0 and runtime ABI 0.55.0 passed 484
+runtime, HTTP adapter, native HTTP and timer tests on macOS, with
+39 ignored and no failures. The Release archives built successfully.
+Scoped Clippy, formatting and Markdown checks passed.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-net -p scatto-net-adapter --features scatto-net-adapter/test-support
+./scripts/cargo test --locked --offline -p scatto-runtime --lib regex
+./scripts/cargo test --locked --offline -p scatto-runtime --lib idle
+./scripts/cargo test --locked --offline -p scatto-runtime --lib time_sleep
+./scripts/cargo test --locked --offline --workspace --lib --tests --no-fail-fast
+./scripts/cargo clippy --locked --offline --workspace --all-targets -- -D warnings
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+```
+
+Raw profiles and matched samples are in the SSD benchmark
+`benchmark-rss-20261206`, directories `diagnosi-rss-unicode`,
+`results/20261207-085221`, `results/20261207-085648` and
+`results/20261207-090615`.
+
+## Whole-match regex footprint (D211 / ADR 0175)
+
+`ecc5d05` omits the optional one-pass DFA from the runtime. In the
+Datastampa reader, all three 48 KiB transition tables observed after
+login were still allocated between polls. The existing lazy DFA and
+bounded fallback engines keep the pattern, input, output and work limits.
+A regression compares anchored and Unicode patterns with named captures
+against Rust regex for the whole match and literal replacement.
+
+Both Scatto Release binaries were built with the same compiler, the
+same reader source and Rust toolchain 1.97.1, from `bc1b5d0` and
+`ecc5d05` respectively. The Rust Datastampa reference binary was reused.
+Each parallel run had 16 matched article IDs and HTML lengths and 240
+one-second RSS samples after login on the Mac M4 Pro.
+
+| Run | Metric | Scatto main | Scatto candidate | Rust |
+|---|---|---:|---:|---:|
+| 20:54 | Median RSS | 14.33 MiB | 14.14 MiB | 15.83 MiB |
+| 20:54 | Lifetime peak RSS | 18.69 MiB | 18.39 MiB | 18.03 MiB |
+| 20:59 | Median RSS | 18.48 MiB | 18.19 MiB | 17.22 MiB |
+| 20:59 | Lifetime peak RSS | 18.66 MiB | 18.47 MiB | 17.77 MiB |
+
+The candidate was lower than main in 238 and 240 samples, respectively.
+Both captures show abrupt simultaneous RSS drops across the three processes.
+Compare the builds within each corresponding time window. The raw profiles
+and samples are in `benchmark-rss-20261206`, directories
+`diagnosi-mediana`, `results/20261206-205412` and `results/20261206-205918`.
+
+The standard regex benchmark matched every preview and accumulated
+score. Both Scatto builds had a median of 127 ms for redaction and 18 ms
+for scanning without a match. The anchored Unicode fixture went
+from 19 to 22 ms per 24,000 iterations. Raw interleaved timings are
+in `diagnosi-mediana/regex-ab.json` and `regex_anchored.json`.
+
+The macOS workspace passed 1,431 tests with 45 ignored and no failures.
+The native regex GC stress test, workspace Clippy with warnings denied,
+formatting and Markdown checks passed. The native integration suites
+used explicit absolute paths to the HTTP, HTTP server and SQLite archives.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-runtime --lib regex
+./scripts/cargo test --locked --offline -p scatto-cli --test cli regex_
+./scripts/cargo test --locked --offline --workspace --all-targets --no-fail-fast
+./scripts/cargo clippy --locked --offline --workspace --all-targets -- -D warnings
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+```
+
 ## X3.14 HTTP Content-Type charset decoding (D210 / ADR 0174)
 
 Commit `45ebc99` adds [`std.text.decode_http`](adr/0174-http-content-type-charset.md)

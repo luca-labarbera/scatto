@@ -18,6 +18,7 @@ const MAX_COMPILED_BYTES: usize = 1_048_576;
 const MAX_DFA_BYTES: usize = 256 * 1_024;
 const MAX_NESTING: u32 = 64;
 const MAX_CACHE_ENTRIES: usize = 8;
+const MAX_IDLE_CACHE_ENTRIES: usize = 2;
 const MAX_SEARCH_WORK: usize = 128 * 1_024 * 1_024;
 const MAX_REPLACEMENTS: usize = 16_384;
 // One literal scan, one anchored attempt and one possible fallback per search.
@@ -59,6 +60,10 @@ thread_local! {
     static NEGATIVE_CACHE: RefCell<NegativeCache> = const {
         RefCell::new(NegativeCache { pending: None, entry: None })
     };
+}
+
+pub(crate) fn trim_idle_cache() {
+    REGEX_CACHE.with(|cache| cache.borrow_mut().truncate(MAX_IDLE_CACHE_ENTRIES));
 }
 
 /// A pending admission needs no allocations or extra references on a miss.
@@ -153,6 +158,10 @@ fn compile(pattern: &[u8]) -> Result<Rc<CompiledRegex>, RegexError> {
                 meta::Config::new()
                     .match_kind(MatchKind::LeftmostFirst)
                     .utf8_empty(true)
+                    // A Unicode word boundary can send the lazy DFA to a
+                    // fallback on non-ASCII input. Keep the one-pass engine
+                    // available there, including for whole-match searches.
+                    .onepass(hir.properties().look_set().contains_word_unicode())
                     .nfa_size_limit(Some(MAX_COMPILED_BYTES))
                     .hybrid_cache_capacity(MAX_DFA_BYTES),
             )
@@ -653,6 +662,22 @@ mod tests {
     }
 
     #[test]
+    fn idle_cache_keeps_recent_regexes_and_rebuilds_evicted_patterns() {
+        let cold = Rc::downgrade(&compile(b"cold").unwrap());
+        let warm = compile(b"warm").unwrap();
+        let hot = compile(b"hot").unwrap();
+        assert!(cold.upgrade().is_some());
+
+        trim_idle_cache();
+
+        assert!(cold.upgrade().is_none());
+        assert!(Rc::ptr_eq(&warm, &compile(b"warm").unwrap()));
+        assert!(Rc::ptr_eq(&hot, &compile(b"hot").unwrap()));
+        let rebuilt = compile(b"cold").unwrap();
+        assert_eq!(bounded_find(&rebuilt, "cold beer"), Ok(Some("cold")));
+    }
+
+    #[test]
     fn empty_and_unicode_replacements_match_standard_iterator() {
         for (pattern, input) in [("", "éx"), ("a|(?:)", "a"), ("é", "héé")] {
             let regex = compile(pattern.as_bytes()).unwrap();
@@ -682,6 +707,37 @@ mod tests {
                 bounded_replace_all(&regex, input, "$1").unwrap().as_deref(),
                 Some(expected)
             );
+        }
+    }
+
+    #[test]
+    fn anchored_capture_patterns_keep_whole_matches_and_literal_replacements() {
+        for (pattern, use_onepass, inputs) in [
+            (
+                r"^(?P<word>\b\p{L}+\b)[?!]?$",
+                true,
+                ["élan!", "x_2", "è ?", "ciao"],
+            ),
+            (r"(?m)^(?P<first>ab|a)", false, ["ab\na", "xa\nab", "b", ""]),
+        ] {
+            let expected = regex::Regex::new(pattern).unwrap();
+            let compiled = compile(pattern.as_bytes()).unwrap();
+            assert_eq!(compiled.regex.get_config().get_onepass(), use_onepass);
+            for input in inputs {
+                assert_eq!(
+                    bounded_find(&compiled, input).unwrap(),
+                    expected.find(input).map(|found| found.as_str())
+                );
+                assert_eq!(
+                    bounded_is_match(&compiled, input),
+                    Ok(expected.is_match(input))
+                );
+                let replaced = bounded_replace_all(&compiled, input, "$1").unwrap();
+                assert_eq!(
+                    replaced.as_deref().unwrap_or(input),
+                    expected.replace_all(input, regex::NoExpand("$1"))
+                );
+            }
         }
     }
 

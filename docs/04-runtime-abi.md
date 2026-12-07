@@ -80,9 +80,10 @@ payload bytes; String creation validates UTF-8 and no NUL terminator is
 implied. The implemented text ABI is `std.io.print`, `std.text.char_count`,
 `std.text.slice_bytes`, `std.text.from_utf8` and `std.text.to_utf8`. Slices are
 half-open byte ranges with `InvalidUtf8`, `InvalidBoundary` and `OutOfRange`
-failures. A collection starts at 4 MiB or every allocation under
-`SCATTO_GC_STRESS=1`; after collection the next threshold is at least twice the
-live set and never below 4 MiB.
+failures. The initial allocation threshold is 4 MiB. Setting
+`SCATTO_GC_STRESS=1` collects before every allocation. Each sweep sets the next
+allocation threshold to twice the live set with a 4 MiB minimum. The
+[root-task executor](#gc-algorithm) can also collect before long timed waits.
 
 M3.2 concretization (ADR 0017): runtime ABI `0.4.0` adds the container symbols,
 object kinds and descriptor kinds described below. `Array<T>` and `Map<K,V>` are
@@ -872,6 +873,12 @@ gates; no override exists.
 ## GC algorithm
 
 Precise nonmoving stop-the-world mark/sweep, initially exactly one managed thread. Allocate through `rt_alloc(descriptor,size)`; checked size arithmetic and max allocation; zero initialize pointer slots before publishing. Trigger at heap threshold (start configurable 4 MiB, grow based on live bytes, stress every allocation mode). Maintain allocation list, iterative mark worklist, scan precise descriptors and registered roots, sweep unreachable blocks. Root sources: explicit shadow stack, globals only runtime-owned roots, pending task frames, native handle table. No conservative scanning; no pointer-to-integer trick. Runtime has `rt_roots_push(frame)` / `rt_roots_pop(frame)` with compiler-generated fixed slots and initialized null sentinel internal only. Every live managed reference, including nested aggregate fields, is in rooted slots before any allocation/call that may allocate/safepoint. Clear dead slots after last use when safe. Push at function entry before allocation, pop on all returns, root caller's result slot across call; no trap unwinding (process exits). MIR verifier validates root operations and allocation points; liveness pass computes root slots; stress tests catch mistakes. Nonmoving means addresses stable only while alive. Native bridge must register handles for any value retained across call. Borrowed native slices valid only during call, cannot be retained or modified. GC must scan closures/task frames once introduced. Native allocations accounted separately; enforce limits, no unbounded retained handles.
+
+Under [ADR 0176](../adr/0176-resident-memory-and-unicode-regex.md), the
+sequential root-task executor can also collect before a timed wait of at
+least one second when the heap has grown at least 512 KiB since its last
+sweep. It calls the same collector with the task-table lock released
+and rechecks scheduler events before parking.
 
 M3 single-thread cooperative scheduler only; no concurrent GC, atomic barriers or shared managed objects between OS threads. Background blocking I/O worker receives owned native byte copy and returns owned native buffer/ID via completion queue, never managed pointer. M4+ isolate workers with independent heaps and explicit serialization. Full concurrent/generational collector or ARC optimization is separate benchmark-driven ADR; no premature claim of real-time behavior. Heap allocation failure emits deterministic runtime fatal error, never returns fabricated value. User-requested input validation uses Result instead. OOM can abort; document OS kill limits.
 
