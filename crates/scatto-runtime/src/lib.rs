@@ -794,6 +794,7 @@ const KEY_KIND_STRING: u32 = 10;
 const KEY_KIND_BYTES: u32 = 11;
 
 const GC_DEFAULT_THRESHOLD: usize = 4 * 1024 * 1024;
+const GC_IDLE_GROWTH_BYTES: usize = 512 * 1024;
 const GC_MAX_ALLOCATION: usize = 64 * 1024 * 1024;
 const OBJECT_MAGIC: u64 = 0x5343_4154_544f_424a;
 const RUNTIME_FAILURE_EXIT_CODE: i32 = 70;
@@ -1858,6 +1859,15 @@ fn coalesced_collection_result(epoch_before: u64) -> Result<(), worker::StwError
 
 fn collect_garbage() -> Result<(), worker::StwError> {
     collect_garbage_with_timeout(worker::gc_watchdog())
+}
+
+fn collect_idle_heap() -> bool {
+    let grew = HEAP_BYTES.load(Ordering::Relaxed) >= GC_IDLE_GROWTH_BYTES
+        && with_heap(|heap| heap.bytes.saturating_sub(heap.live_bytes) >= GC_IDLE_GROWTH_BYTES);
+    if grew {
+        scatto_rt_gc_collect();
+    }
+    grew
 }
 
 fn allocation_needs_collection(requested: usize) -> bool {
@@ -6173,6 +6183,32 @@ mod tests {
         scatto_rt_gc_stress(0);
         scatto_rt_gc_collect();
         assert_eq!(scatto_rt_gc_live_bytes(), 0);
+    }
+
+    #[test]
+    fn idle_collection_reclaims_growth_and_preserves_roots() {
+        let _guard = test_lock();
+        scatto_rt_gc_stress(0);
+        scatto_rt_gc_collect();
+        let mut live = alloc_string("keep");
+        let mut root = RootEntry {
+            address: &mut live as *mut usize as usize,
+            descriptor: &POINTER_DESCRIPTOR as *const TestRootDescriptor as usize,
+        };
+        // SAFETY: the initialized slot, descriptor and root entry all live
+        // until the root frame is popped below.
+        unsafe { scatto_rt_roots_push(&mut root, 1) };
+        assert!(!collect_idle_heap());
+
+        let discarded = alloc_text(OBJECT_KIND_BYTES, &vec![0; GC_IDLE_GROWTH_BYTES]);
+        assert!(collect_idle_heap());
+        assert!(!with_heap(|heap| heap.objects.contains_key(&discarded)));
+        assert_eq!(validate_text_object(live, OBJECT_KIND_STRING), b"keep");
+        assert_eq!(test_heap_metrics().1, GC_DEFAULT_THRESHOLD);
+        assert!(!collect_idle_heap());
+
+        scatto_rt_roots_pop();
+        scatto_rt_gc_collect();
     }
 
     #[test]

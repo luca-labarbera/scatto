@@ -16,6 +16,7 @@ const MAX_TASKS: usize = 65_536;
 const MAX_TASK_PAYLOAD: usize = 1_048_576;
 const MAX_POLLS_PER_AWAIT: usize = 1_000_000;
 const IDLE_PARK_FALLBACK: Duration = Duration::from_millis(100);
+const MIN_IDLE_GC_DELAY: Duration = Duration::from_secs(1);
 const STEAL_PROBES: usize = 2;
 #[cfg_attr(not(test), allow(dead_code))]
 const MAX_TIMERS: usize = MAX_TASKS;
@@ -2514,6 +2515,15 @@ pub unsafe extern "C" fn scatto_rt_task_await(
         });
         let next = match step {
             Ok(AwaitStep::Park(request)) => {
+                // The task-table lock has been released and suspended task
+                // frames are registered roots. Recheck timers and pending
+                // reactor completions after collecting.
+                if request.deadline.is_some_and(|deadline| {
+                    deadline.saturating_duration_since(Instant::now()) >= MIN_IDLE_GC_DELAY
+                }) && crate::collect_idle_heap()
+                {
+                    continue;
+                }
                 let _ = park_worker_until_event(request);
                 continue;
             }
