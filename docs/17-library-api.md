@@ -280,6 +280,30 @@ and filesystem grants.
 [Retry package](../packages/scatto-crawler/README.md) ·
 [Durable store and installation](../packages/scatto-crawler-store/README.md)
 
+## Gzip and zlib compression
+
+```text
+std.compress.gzip_compress(input: Bytes, max_output_bytes: Int) -> Result<Bytes, CompressError>
+std.compress.gzip_decompress(input: Bytes, max_output_bytes: Int) -> Result<Bytes, CompressError>
+std.compress.zlib_compress(input: Bytes, max_output_bytes: Int) -> Result<Bytes, CompressError>
+std.compress.zlib_decompress(input: Bytes, max_output_bytes: Int) -> Result<Bytes, CompressError>
+```
+
+All four operations are pure and synchronous. Each reads and returns one
+bounded byte buffer. Decode accepts one complete gzip member or zlib stream
+and checks the footer and checksum. Extra bytes and malformed streams return
+`CompressError.InvalidData`. Invalid limits and cap violations return
+`CompressError.Limit`. The toolchain selects the optional static adapter when
+used. See [ADR 0172](../adr/0172-bounded-compression-adapter.md).
+
+## Generic SQLite outbox
+
+`scatto-labs/scatto-outbox` stores durable local messages and the source
+checkpoint together. Import `scatto_outbox.lib` after fetching the package.
+Callers read pending messages, perform their application handoff and
+acknowledge it locally. The package retains acknowledged keys for exact replay.
+See its [API and limits](../packages/scatto-outbox/README.md).
+
 ## std.http and advanced net
 
 ```text

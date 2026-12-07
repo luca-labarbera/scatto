@@ -1,6 +1,6 @@
 # Native adapter and runtime entry-point inventory
 
-Status: P0 inventory for runtime ABI `0.52.0`. This is a point-in-time audit,
+Status: P0 inventory for runtime ABI `0.53.0`. This is a point-in-time audit,
 not evidence that any entry point is safe under multiple managed workers.
 ADR 0053 adds the internal native-quiescent transition used by the current
 blocking filesystem and entropy rows; it does not complete their P7 worker
@@ -110,6 +110,7 @@ options setter that the API contract does not define.
 | `scatto_rt_json_build` | H | C+A | read/create | pure | ABI 0.50.0: builds a fresh bounded JSON document from typed scalar or rooted Value inputs |
 | `scatto_rt_json_decode` | H | C+A | read/create | pure | ABI 0.51.0: parses bounded JSON and materializes a concrete typed result using a compiler descriptor |
 | `scatto_rt_json_encode` | H | C+A | read/create | pure | ABI 0.52.0: reads initialized fields of a rooted typed input and allocates one bounded output String |
+| `scatto_rt_compress_call` | H | O+A | read/create | pure | ABI 0.53.0: copies bounded Bytes into a native-quiescent compression adapter call, then allocates bounded managed output |
 | `scatto_rt_json_parse` | H | C+A | create/read | pure | P2/P7: bounded CPU work and safepoints |
 | `scatto_rt_json_stringify` | H | C+A | create/read | pure | P2/P7: bounded CPU work and safepoints |
 | `scatto_rt_json_field` | H | C+A | read/create | pure | P2/P7: frozen input and worker-safe allocation |

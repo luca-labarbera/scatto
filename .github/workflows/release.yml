@@ -21,6 +21,7 @@ env:
   CARGO_HOME: ${{ github.workspace }}/.cache/cargo
   CARGO_TARGET_DIR: ${{ github.workspace }}/.cache/target
   CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
 
 jobs:
   package:
@@ -66,6 +67,8 @@ jobs:
         run: cargo build --release -p scatto-cli -p scatto-runtime -p scatto-release --locked
       - name: Build production HTTP adapter
         run: cargo build --release --locked --offline --target "${{ matrix.target }}" -p scatto-net-adapter
+      - name: Build compression adapter
+        run: cargo build --release --locked --offline --target "${{ matrix.target }}" -p scatto-compress-adapter
       - name: Build optional SQLite adapter
         env:
           TARGET: ${{ matrix.target }}
@@ -85,6 +88,8 @@ jobs:
             --runtime "$CARGO_TARGET_DIR/release/libscatto_runtime.a" \
             --sqlite-adapter "$CARGO_TARGET_DIR/${{ matrix.target }}/release/libscatto_sqlite_adapter.a" \
             --net-adapter "$CARGO_TARGET_DIR/${{ matrix.target }}/release/libscatto_net_adapter.a" \
+            --compress-adapter "$CARGO_TARGET_DIR/${{ matrix.target }}/release/libscatto_compress_adapter.a" \
+            --with-outbox \
             --source-root . \
             --output dist/release \
             --source-commit "$SOURCE_COMMIT"

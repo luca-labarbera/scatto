@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 mod notices;
+mod outbox;
 mod sbom;
 
 pub const RELEASE_SCHEMA_VERSION: u32 = 3;
@@ -71,6 +72,8 @@ pub struct PackageOptions {
     pub net_adapter: Option<PathBuf>,
     pub http_server_adapter: Option<PathBuf>,
     pub sqlite_adapter: Option<PathBuf>,
+    pub compress_adapter: Option<PathBuf>,
+    pub with_outbox: bool,
     pub source_root: PathBuf,
     pub output: PathBuf,
     pub source_commit: String,
@@ -214,6 +217,8 @@ struct ArchivePayloads<'a> {
     net_adapter: Option<&'a [u8]>,
     http_server_adapter: Option<&'a [u8]>,
     sqlite_adapter: Option<&'a [u8]>,
+    compress_adapter: Option<&'a [u8]>,
+    outbox: Option<&'a outbox::Distribution>,
     sbom: &'a [u8],
     notices: &'a notices::GeneratedNotices,
 }
@@ -425,6 +430,24 @@ fn package_into(options: &PackageOptions) -> Result<PackageOutcome, ReleaseError
             &target,
         )?;
     }
+    let compress_adapter = read_optional_adapter(
+        options.compress_adapter.as_deref(),
+        scatto_abi::compress::COMPRESS_ADAPTER_ARCHIVE_BASENAME,
+        "compression adapter archive",
+    )?;
+    if let Some(bytes) = &compress_adapter {
+        validate_compress_adapter(bytes, &target)?;
+    }
+    let outbox = if options.with_outbox {
+        if sqlite_adapter.is_none() {
+            return Err(ReleaseError::new(
+                "packaged outbox requires the SQLite adapter",
+            ));
+        }
+        Some(outbox::Distribution::from_source(&options.source_root)?)
+    } else {
+        None
+    };
 
     create_directory(&options.output)?;
     let toolchain_name = format!("scatto-{version}-{target}");
@@ -446,6 +469,9 @@ fn package_into(options: &PackageOptions) -> Result<PackageOutcome, ReleaseError
     }
     if sqlite_adapter.is_some() {
         adapter_packages.push("scatto-sqlite-adapter");
+    }
+    if compress_adapter.is_some() {
+        adapter_packages.push("scatto-compress-adapter");
     }
     let mut cargo_metadata = sbom::read_metadata(&options.source_root, &target)?;
     let mut cargo_lock = sbom::read_lockfile(&options.source_root)?;
@@ -523,6 +549,8 @@ fn package_into(options: &PackageOptions) -> Result<PackageOutcome, ReleaseError
         net_adapter: net_adapter.as_deref(),
         http_server_adapter: http_server_adapter.as_deref(),
         sqlite_adapter: sqlite_adapter.as_deref(),
+        compress_adapter: compress_adapter.as_deref(),
+        outbox: outbox.as_ref(),
         sbom: &generated_sbom.bytes,
         notices: &generated_notices,
     };
@@ -670,6 +698,16 @@ pub fn smoke(archive: &Path, work_dir: &Path) -> Result<SmokeOutcome, ReleaseErr
     if sqlite_adapter.is_file() {
         smoke_sqlite(&compiler, &root.join("bin"), work_dir)?;
     }
+    if root
+        .join("bin")
+        .join(scatto_abi::compress::COMPRESS_ADAPTER_ARCHIVE_BASENAME)
+        .is_file()
+    {
+        smoke_compress(&compiler, work_dir)?;
+    }
+    if root.join(outbox::INDEX_PATH).is_file() {
+        outbox::smoke(&compiler, &root, work_dir)?;
+    }
 
     let doctor = run_clean(&compiler, &project, work_dir, &["doctor", "--json"])?;
     require_success(&doctor, "packaged doctor")?;
@@ -715,6 +753,50 @@ fn smoke_http_client(compiler: &Path, work_dir: &Path) -> Result<(), ReleaseErro
     if output.stdout != b"42\n" || !output.stderr.is_empty() {
         return Err(ReleaseError::new(format!(
             "packaged HTTP smoke expected a handled connection error; stdout={:?}, stderr={:?}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )));
+    }
+    Ok(())
+}
+
+fn smoke_compress(compiler: &Path, work_dir: &Path) -> Result<(), ReleaseError> {
+    let project = work_dir.join("compress-project");
+    create_directory(&project.join("src"))?;
+    fs::write(
+        project.join("scatto.toml"),
+        "[package]\nname = \"compress_smoke\"\nversion = \"0.1.0\"\nedition = \"2026\"\nkind = \"bin\"\n",
+    )
+    .map_err(|error| ReleaseError::io("write compression smoke manifest", &project, error))?;
+    fs::write(
+        project.join("src/main.sctt"),
+        r#"import std.compress
+import std.io
+import std.text
+
+fn round_trip() -> Result<Bool, CompressError> {
+    let plain = text.to_utf8("bounded payload")
+    let gzip = compress.gzip_compress(plain, 1024)?
+    let zlib = compress.zlib_compress(plain, 1024)?
+    let from_gzip = compress.gzip_decompress(gzip, 1024)?
+    let from_zlib = compress.zlib_decompress(zlib, 1024)?
+    return Ok(from_gzip == plain && from_zlib == plain)
+}
+
+fn main() -> Unit effects [Console] {
+    let _ = match round_trip() {
+        Ok(true) => io.print("compression-ok"),
+        _ => io.print("compression-failed"),
+    }
+}
+"#,
+    )
+    .map_err(|error| ReleaseError::io("write compression smoke source", &project, error))?;
+    let output = run_clean(compiler, &project, work_dir, &["run"])?;
+    require_success(&output, "packaged compression run")?;
+    if output.stdout != b"compression-ok\n" || !output.stderr.is_empty() {
+        return Err(ReleaseError::new(format!(
+            "packaged compression smoke failed; stdout={:?}, stderr={:?}",
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         )));
@@ -893,6 +975,67 @@ fn read_optional_adapter(
     }
     require_regular_file(path, role)?;
     Ok(Some(read_component(path)?))
+}
+
+fn validate_compress_adapter(bytes: &[u8], target: &str) -> Result<(), ReleaseError> {
+    use object::read::archive::ArchiveFile;
+    use object::read::{Object, ObjectSymbol};
+    use object::{Architecture, BinaryFormat, ObjectKind};
+
+    let (format, architecture) = match target {
+        "aarch64-apple-darwin" => (BinaryFormat::MachO, Architecture::Aarch64),
+        "x86_64-unknown-linux-gnu" => (BinaryFormat::Elf, Architecture::X86_64),
+        _ => {
+            return Err(ReleaseError::new(format!(
+                "unknown adapter target {target}"
+            )));
+        }
+    };
+    let invalid_archive =
+        |error| ReleaseError::new(format!("invalid compression adapter archive: {error}"));
+    let archive = ArchiveFile::parse(bytes).map_err(invalid_archive)?;
+    if archive.is_thin() {
+        return Err(ReleaseError::new(
+            "compression adapter archive must be self-contained",
+        ));
+    }
+    let required_symbols = [
+        scatto_abi::compress::COMPRESS_ADAPTER_ABI_SYMBOL,
+        scatto_abi::compress::COMPRESS_ADAPTER_CALL_SYMBOL,
+    ];
+    let mut missing: BTreeSet<_> = required_symbols.into_iter().collect();
+    for member in archive.members() {
+        let member = member.map_err(invalid_archive)?;
+        let name = String::from_utf8_lossy(member.name());
+        let object = object::File::parse(member.data(bytes).map_err(invalid_archive)?)
+            .map_err(invalid_archive)?;
+        if object.kind() != ObjectKind::Relocatable
+            || object.format() != format
+            || object.architecture() != architecture
+        {
+            return Err(ReleaseError::new(format!(
+                "compression adapter member {name:?} is incompatible with {target}"
+            )));
+        }
+        for symbol in object.symbols() {
+            if !symbol.is_global() || !symbol.is_definition() {
+                continue;
+            }
+            let Ok(name) = symbol.name() else { continue };
+            let name = if format == BinaryFormat::MachO {
+                name.strip_prefix('_').unwrap_or(name)
+            } else {
+                name
+            };
+            missing.remove(name);
+        }
+    }
+    if let Some(symbol) = missing.first() {
+        return Err(ReleaseError::new(format!(
+            "compression adapter archive is missing the global ABI symbol {symbol}"
+        )));
+    }
+    Ok(())
 }
 
 fn validate_sqlite_adapter_archive(
@@ -1343,6 +1486,10 @@ fn toolchain_entries(
             0o644,
         );
     }
+    add_compression_archive(&mut entries, root, "bin", payloads.compress_adapter);
+    if let Some(outbox) = payloads.outbox {
+        outbox.add_entries(&mut entries, root);
+    }
     add_source_file(
         &mut entries,
         options,
@@ -1385,7 +1532,7 @@ fn toolchain_entries(
         0o644,
     )?;
     add_notice_entries(&mut entries, root, payloads.notices);
-    let readme = release_readme(metadata, root);
+    let readme = release_readme(metadata, root, payloads.outbox.is_some());
     add_bytes(&mut entries, root, "README.md", readme.into_bytes(), 0o644);
     add_bytes(
         &mut entries,
@@ -1470,6 +1617,10 @@ fn target_kit_entries(
             0o644,
         );
     }
+    add_compression_archive(&mut entries, root, "lib", payloads.compress_adapter);
+    if let Some(outbox) = payloads.outbox {
+        outbox.add_entries(&mut entries, root);
+    }
     add_source_file(
         &mut entries,
         options,
@@ -1495,7 +1646,7 @@ fn target_kit_entries(
         0o644,
     )?;
     add_notice_entries(&mut entries, root, payloads.notices);
-    let readme = target_readme(metadata, root);
+    let readme = target_readme(metadata, root, payloads.outbox.is_some());
     add_bytes(&mut entries, root, "README.md", readme.into_bytes(), 0o644);
     add_bytes(
         &mut entries,
@@ -1526,6 +1677,26 @@ fn target_kit_entries(
         0o644,
     );
     Ok(entries)
+}
+
+fn add_compression_archive(
+    entries: &mut Vec<ArchiveEntry>,
+    root: &str,
+    directory: &str,
+    bytes: Option<&[u8]>,
+) {
+    if let Some(bytes) = bytes {
+        add_bytes(
+            entries,
+            root,
+            &format!(
+                "{directory}/{}",
+                scatto_abi::compress::COMPRESS_ADAPTER_ARCHIVE_BASENAME
+            ),
+            bytes.to_vec(),
+            0o644,
+        );
+    }
 }
 
 fn provenance(options: &PackageOptions) -> Provenance {
@@ -1570,7 +1741,7 @@ fn target_requirements() -> TargetRequirements {
     }
 }
 
-fn release_readme(metadata: &CompilerMetadata, root: &str) -> String {
+fn release_readme(metadata: &CompilerMetadata, root: &str, with_outbox: bool) -> String {
     format!(
         "# Scatto {version} for {target}\n\n\
          This internal toolchain archive contains `bin/scatto`, the matching\n\
@@ -1585,7 +1756,8 @@ fn release_readme(metadata: &CompilerMetadata, root: &str) -> String {
          ```\n\n\
          A system C linker is still used for native executables. Runtime ABI:\n\
          `{abi}`. This archive has SHA-256 provenance and is not a signed public\n\
-         release.\n",
+         release.\n{outbox}",
+        outbox = outbox_installation(with_outbox),
         version = metadata.compiler,
         target = metadata.target,
         abi = metadata.abi,
@@ -1593,7 +1765,7 @@ fn release_readme(metadata: &CompilerMetadata, root: &str) -> String {
     )
 }
 
-fn target_readme(metadata: &CompilerMetadata, root: &str) -> String {
+fn target_readme(metadata: &CompilerMetadata, root: &str, with_outbox: bool) -> String {
     format!(
         "# Scatto target kit for {target}\n\n\
          This archive contains `lib/libscatto_runtime.a`, runtime ABI `{abi}`,\n\
@@ -1602,11 +1774,23 @@ fn target_readme(metadata: &CompilerMetadata, root: &str) -> String {
          for matching Scatto toolchains only. No cross-compilation is implied.\n\
          No external standard-library modules are packaged: current `std`\n\
          builtins are compiler/runtime intrinsics.\n\n\
-         Root directory: `{root}`.\n",
+         Root directory: `{root}`.\n{outbox}",
+        outbox = outbox_installation(with_outbox),
         target = metadata.target,
         abi = metadata.abi,
         root = root,
     )
+}
+
+fn outbox_installation(with_outbox: bool) -> &'static str {
+    if with_outbox {
+        "\nThe bundled `registry/` is an offline registry. Set `SCATTO_REGISTRY` to\n\
+         its absolute path, then run `scatto add scatto-labs/scatto-outbox@0.1.0`\n\
+         and `scatto fetch` from your project. The outbox uses the bundled\n\
+         SQLite adapter and explicit filesystem grants.\n"
+    } else {
+        ""
+    }
 }
 
 fn add_source_file(
@@ -1800,9 +1984,15 @@ fn file_length(path: &Path) -> Result<u64, ReleaseError> {
 fn write_archive(path: &Path, entries: &[ArchiveEntry]) -> Result<(), ReleaseError> {
     let file =
         fs::File::create(path).map_err(|error| ReleaseError::io("create archive", path, error))?;
+    write_archive_to(file, entries)?
+        .flush()
+        .map_err(|error| ReleaseError::io("flush release archive", path, error))
+}
+
+fn write_archive_to<W: Write>(writer: W, entries: &[ArchiveEntry]) -> Result<W, ReleaseError> {
     let encoder = GzBuilder::new()
         .mtime(0)
-        .write(file, Compression::default());
+        .write(writer, Compression::default());
     let mut builder = tar::Builder::new(encoder);
     builder.mode(tar::HeaderMode::Deterministic);
     let mut sorted = entries.to_vec();
@@ -1837,12 +2027,10 @@ fn write_archive(path: &Path, entries: &[ArchiveEntry]) -> Result<(), ReleaseErr
     }
     let encoder = builder
         .into_inner()
-        .map_err(|error| ReleaseError::io("finish tar archive", path, error))?;
-    let mut file = encoder
+        .map_err(|error| ReleaseError::new(format!("finish tar archive: {error}")))?;
+    encoder
         .finish()
-        .map_err(|error| ReleaseError::io("finish gzip archive", path, error))?;
-    file.flush()
-        .map_err(|error| ReleaseError::io("flush release archive", path, error))
+        .map_err(|error| ReleaseError::new(format!("finish gzip archive: {error}")))
 }
 
 fn extract_archive(archive: &Path, destination: &Path) -> Result<PathBuf, ReleaseError> {
@@ -2289,6 +2477,8 @@ mod tests {
             net_adapter: Some(net_adapter.clone()),
             http_server_adapter: Some(http_server_adapter.clone()),
             sqlite_adapter: Some(sqlite_adapter.clone()),
+            compress_adapter: None,
+            with_outbox: false,
             source_root: source_root.clone(),
             output: output.clone(),
             source_commit: "a".repeat(40),
@@ -2309,6 +2499,8 @@ mod tests {
             net_adapter: Some(net_adapter.clone()),
             http_server_adapter: Some(http_server_adapter.clone()),
             sqlite_adapter: Some(sqlite_adapter),
+            compress_adapter: None,
+            with_outbox: false,
             source_root: source_root.clone(),
             output: output.clone(),
             source_commit: "a".repeat(40),
@@ -2587,6 +2779,8 @@ mod tests {
             net_adapter: Some(net_adapter),
             http_server_adapter: Some(http_server_adapter),
             sqlite_adapter: None,
+            compress_adapter: None,
+            with_outbox: false,
             source_root,
             output: without_sqlite.clone(),
             source_commit: "a".repeat(40),

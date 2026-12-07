@@ -1118,3 +1118,18 @@ the optional decoder result layout and are zero for encode-only types.
 Traversal uses Rust-owned scratch memory. The final managed allocation
 produces the complete JSON String or the error path. See
 [ADR 0170](../adr/0170-json-typed-encoding.md).
+
+## Bounded gzip and zlib (ABI 0.53.0, D208)
+
+```text
+scatto_rt_compress_call(operation: u32, input: *const u8, max_output: i64, output: *mut u8)
+```
+
+`input` is a rooted managed `Bytes`. The caller supplies initialized, writable
+result storage for `Result<Bytes, CompressError>`, with a `u32` tag at offset 0
+and its payload at offset 8. The runtime checks limits before native access.
+It passes owned buffers to the optional adapter during the native-quiescent
+transition. `scatto_compress_adapter_abi_v1` identifies the static adapter's
+separate ABI. `scatto_compress_v1` receives an operation, input bytes, a bounded
+output buffer and an output length slot. Operations 0–3 are gzip compress,
+gzip decompress, zlib compress and zlib decompress, respectively.

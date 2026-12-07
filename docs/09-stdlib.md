@@ -14,6 +14,7 @@ Minimal prelude always available: primitive types, Option/Result constructors, t
 | `std.time`, `std.random` | M3 | monotonic vs wall clock, secure random, deterministic test adapters |
 | `std.time.sleep` | X3.18 | cancellable monotonic sleep in async functions via `await`, with Clock and Task effects |
 | `std.json` | M3 | bounded parser, encoder and typed construction over opaque `Value`, path-aware `JsonError`, typed access to object fields and arrays; generic codecs deferred |
+| `std.compress` | X3.20 | bounded single-member gzip and zlib on Bytes via the optional static adapter |
 | `std.toml` | X3.17 | bounded parser, typed String/Int/Bool lookup, and scalar schema validation with explicit defaults |
 | `std.log` | M3 | structured logs, redact secrets, Console effect |
 | `std.cli` | M3 | typed args/options, help, validation, no reflection requirement |

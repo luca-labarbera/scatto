@@ -52,9 +52,9 @@ mod tests {
             keys,
             ["abi", "compiler", "edition", "schema", "std", "target"]
         );
-        assert_eq!(object["compiler"], "0.2.0");
+        assert_eq!(object["compiler"], "0.3.0");
         assert_eq!(object["abi"], "0.52.0");
-        assert_eq!(object["std"], "0.2.0");
+        assert_eq!(object["std"], "0.3.0");
         assert_eq!(object["schema"], 1);
         assert_eq!(object["edition"], "2026");
         assert_eq!(
@@ -74,7 +74,7 @@ mod tests {
         let version = run_cli(&["--version"]).unwrap();
         assert_eq!(version.exit_code, 0);
         assert!(version.stderr.is_empty());
-        assert_eq!(version.stdout, "scatto 0.2.0\n");
+        assert_eq!(version.stdout, "scatto 0.3.0\n");
     }
 
     #[test]

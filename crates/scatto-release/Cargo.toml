@@ -17,6 +17,7 @@ path = "src/main.rs"
 [dependencies]
 clap.workspace = true
 flate2.workspace = true
+object = { version = "=0.40.0", default-features = false, features = ["read", "std"] }
 scatto-abi.workspace = true
 semver.workspace = true
 serde.workspace = true

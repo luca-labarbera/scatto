@@ -1,0 +1,270 @@
+import std.array
+import std.sql
+import std.sqlite
+import std.text
+
+pub struct Message {
+    pub stream: String,
+    pub key: String,
+    pub sequence: Int,
+    pub payload: Bytes,
+}
+
+pub struct Checkpoint {
+    pub sequence: Int,
+    pub cursor: String,
+}
+
+pub enum EnqueueOutcome {
+    Queued,
+    AlreadyQueued,
+}
+
+pub enum OutboxError {
+    InvalidIdentity,
+    InvalidSequence,
+    InvalidLimit,
+    Conflict,
+    StaleCheckpoint,
+    Storage(DbError),
+}
+
+fn database_result < T > (result: Result < T, DbError >) -> Result < T, OutboxError > {
+    return match result {
+        Ok(value) => Ok(value),
+        Err(error) => Err(OutboxError.Storage(error)),
+    }
+}
+
+fn empty_parameters() -> Array < SqlValue > {
+    let values: Array < SqlValue > = array.empty()
+    return values
+}
+
+fn identity_parameters(stream: String, key: String) -> Array < SqlValue > {
+    let values = array.push(empty_parameters(), sql.text_value(stream))
+    return array.push(values, sql.text_value(key))
+}
+
+fn is_valid_identity(value: String) -> Bool {
+    let size = text.char_count(value)
+    return size >= 1 && size <= 256
+}
+
+fn first_cell(row: Array < SqlValue >, index: Int) -> Result < SqlValue, OutboxError > {
+    return match array.get(row, index) {
+        Some(value) => Ok(value),
+        None => Err(OutboxError.Storage(DbError.TypeMismatch)),
+    }
+}
+
+fn required_row(rows: Array < Array < SqlValue > >, index: Int) -> Result < Array < SqlValue >, OutboxError > {
+    return match array.get(rows, index) {
+        Some(value) => Ok(value),
+        None => Err(OutboxError.Storage(DbError.NotFound)),
+    }
+}
+
+// SQLite executes a trigger and its source statement atomically. The trigger
+// advances the checkpoint only for a newly inserted message. The INSERT
+// filters stale sequence values before either row can persist.
+fn enqueue_on_connection(
+    connection: Connection,
+    stream: String,
+    key: String,
+    sequence: Int,
+    cursor: String,
+    payload: Bytes
+) -> Result < EnqueueOutcome, OutboxError > effects [Database, FileRead, FileWrite] {
+    using database = connection
+    let message_schema = "CREATE TABLE IF NOT EXISTS scatto_outbox_messages_v1 (stream TEXT COLLATE BINARY NOT NULL CHECK(length(stream) BETWEEN 1 AND 256 AND instr(stream, char(0)) = 0), message_key TEXT COLLATE BINARY NOT NULL CHECK(length(message_key) BETWEEN 1 AND 256 AND instr(message_key, char(0)) = 0), sequence INTEGER NOT NULL CHECK(sequence >= 0), cursor TEXT NOT NULL CHECK(length(cursor) <= 4096 AND instr(cursor, char(0)) = 0), payload BLOB NOT NULL CHECK(typeof(payload) = 'blob' AND length(payload) <= 1048576), acknowledged INTEGER NOT NULL DEFAULT 0 CHECK(acknowledged IN (0, 1)), PRIMARY KEY(stream, message_key)) WITHOUT ROWID"
+    let cursor_schema = "CREATE TABLE IF NOT EXISTS scatto_outbox_cursors_v1 (stream TEXT COLLATE BINARY PRIMARY KEY NOT NULL, sequence INTEGER NOT NULL CHECK(sequence >= 0), cursor TEXT NOT NULL CHECK(length(cursor) <= 4096 AND instr(cursor, char(0)) = 0)) WITHOUT ROWID"
+    let _messages = database_result(sqlite.execute(database, message_schema, empty_parameters()))?
+    let _cursors = database_result(sqlite.execute(database, cursor_schema, empty_parameters()))?
+    let pending_index = "CREATE INDEX IF NOT EXISTS scatto_outbox_pending_v1 ON scatto_outbox_messages_v1(stream, sequence, message_key) WHERE acknowledged = 0"
+    let _index = database_result(sqlite.execute(database, pending_index, empty_parameters()))?
+    let trigger = "CREATE TRIGGER IF NOT EXISTS scatto_outbox_advance_cursor_v1 AFTER INSERT ON scatto_outbox_messages_v1 BEGIN INSERT INTO scatto_outbox_cursors_v1(stream, sequence, cursor) VALUES (NEW.stream, NEW.sequence, NEW.cursor) ON CONFLICT(stream) DO UPDATE SET sequence = excluded.sequence, cursor = excluded.cursor; END"
+    let _trigger = database_result(sqlite.execute(database, trigger, empty_parameters()))?
+    let payload_length_values = array.push(empty_parameters(), sql.blob_value(payload))
+    let payload_length = database_result(sqlite.query_int(database, "SELECT length(?1)", payload_length_values))?
+    if payload_length < 0 || payload_length > 1048576 {
+        return Err(OutboxError.Storage(DbError.Limit))
+    }
+
+    let insert_values = array.push(
+        array.push(
+            array.push(
+                array.push(identity_parameters(stream, key), sql.int_value(sequence)),
+                sql.text_value(cursor)
+            ),
+            sql.blob_value(payload)
+        ),
+        sql.int_value(0)
+    )
+    let insert_result = database_result(sqlite.execute(
+            database,
+            "INSERT INTO scatto_outbox_messages_v1(stream, message_key, sequence, cursor, payload, acknowledged) SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE NOT EXISTS (SELECT 1 FROM scatto_outbox_cursors_v1 WHERE stream = ?1 COLLATE BINARY AND sequence >= ?3) ON CONFLICT(stream, message_key) DO NOTHING",
+            insert_values
+        ))
+    let inserted = insert_result?
+    if inserted == 1 {
+        return Ok(EnqueueOutcome.Queued)
+    }
+    if inserted != 0 {
+        return Err(OutboxError.Storage(DbError.TypeMismatch))
+    }
+
+    let existing_rows = database_result(sqlite.query(
+            database,
+            "SELECT sequence, cursor, payload FROM scatto_outbox_messages_v1 WHERE stream = ?1 COLLATE BINARY AND message_key = ?2 COLLATE BINARY",
+            identity_parameters(stream, key)
+        ))?
+    if array.len(existing_rows) == 0 {
+        return Err(OutboxError.StaleCheckpoint)
+    }
+    let existing = required_row(existing_rows, 0)?
+    let existing_sequence = database_result(sql.as_int(first_cell(existing, 0)?))?
+    let existing_cursor = database_result(sql.as_text(first_cell(existing, 1)?))?
+    let existing_payload = database_result(sql.as_blob(first_cell(existing, 2)?))?
+    if existing_sequence != sequence || existing_cursor != cursor || existing_payload != payload {
+        return Err(OutboxError.Conflict)
+    }
+    return Ok(EnqueueOutcome.AlreadyQueued)
+}
+
+// The message and checkpoint share one atomic SQLite statement. An exact
+// replay leaves the prior checkpoint untouched; identity reuse with different
+// content is reported as a conflict.
+pub fn enqueue_with_checkpoint(
+    path: String,
+    stream: String,
+    key: String,
+    sequence: Int,
+    cursor: String,
+    payload: Bytes
+) -> Result < EnqueueOutcome, OutboxError > effects [Database, FileRead, FileWrite] {
+    if !is_valid_identity(stream) || !is_valid_identity(key) {
+        return Err(OutboxError.InvalidIdentity)
+    }
+    if sequence < 0 || text.char_count(cursor) > 4096 {
+        return Err(OutboxError.InvalidSequence)
+    }
+    return match sqlite.open_readwrite(path) {
+        Ok(connection) => enqueue_on_connection(connection, stream, key, sequence, cursor, payload),
+        Err(error) => Err(OutboxError.Storage(error)),
+    }
+}
+
+fn decode_message(row: Array < SqlValue >) -> Result < Message, OutboxError > {
+    if array.len(row) != 4 {
+        return Err(OutboxError.Storage(DbError.TypeMismatch))
+    }
+    let stream = database_result(sql.as_text(first_cell(row, 0)?))?
+    let key = database_result(sql.as_text(first_cell(row, 1)?))?
+    let sequence = database_result(sql.as_int(first_cell(row, 2)?))?
+    let payload = database_result(sql.as_blob(first_cell(row, 3)?))?
+    return Ok(Message {stream: stream, key: key, sequence: sequence, payload: payload})
+}
+
+fn pending_on_connection(connection: Connection, stream: String, limit: Int) -> Result < Array < Message >, OutboxError > effects [Database, FileRead, FileWrite] {
+    using database = connection
+    let count = database_result(sqlite.query_int(
+            database,
+            "SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name = 'scatto_outbox_messages_v1'",
+            empty_parameters()
+        ))?
+    if count == 0 {
+        return Ok(array.empty())
+    }
+    let parameters = array.push(array.push(empty_parameters(), sql.text_value(stream)), sql.int_value(limit))
+    let rows = database_result(sqlite.query(
+            database,
+            "SELECT stream, message_key, sequence, payload FROM scatto_outbox_messages_v1 WHERE stream = ?1 COLLATE BINARY AND acknowledged = 0 ORDER BY sequence, message_key LIMIT ?2",
+            parameters
+        ))?
+    let mut messages: Array < Message > = array.empty()
+    let mut index = 0
+    while index < array.len(rows) {
+        let row = required_row(rows, index)?
+        messages = array.push(messages, decode_message(row)?)
+        index = index + 1
+    }
+    return Ok(messages)
+}
+
+pub fn pending(path: String, stream: String, limit: Int) -> Result < Array < Message >, OutboxError > effects [Database, FileRead, FileWrite] {
+    if !is_valid_identity(stream) {
+        return Err(OutboxError.InvalidIdentity)
+    }
+    if limit < 1 || limit > 100 {
+        return Err(OutboxError.InvalidLimit)
+    }
+    return match sqlite.open_readonly(path) {
+        Ok(connection) => pending_on_connection(connection, stream, limit),
+        Err(DbError.NotFound) => Ok(array.empty()),
+        Err(error) => Err(OutboxError.Storage(error)),
+    }
+}
+
+pub fn acknowledge(path: String, stream: String, key: String) -> Result < Bool, OutboxError > effects [Database, FileRead, FileWrite] {
+    if !is_valid_identity(stream) || !is_valid_identity(key) {
+        return Err(OutboxError.InvalidIdentity)
+    }
+    return match sqlite.open_readwrite(path) {
+        Ok(connection) => acknowledge_on_connection(connection, stream, key),
+        Err(error) => Err(OutboxError.Storage(error)),
+    }
+}
+
+fn acknowledge_on_connection(connection: Connection, stream: String, key: String) -> Result < Bool, OutboxError > effects [Database, FileRead, FileWrite] {
+    using database = connection
+    let count = database_result(sqlite.query_int(
+            database,
+            "SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name = 'scatto_outbox_messages_v1'",
+            empty_parameters()
+        ))?
+    if count == 0 {
+        return Ok(false)
+    }
+    let changed = database_result(sqlite.execute(
+            database,
+            "UPDATE scatto_outbox_messages_v1 SET acknowledged = 1 WHERE stream = ?1 COLLATE BINARY AND message_key = ?2 COLLATE BINARY AND acknowledged = 0",
+            identity_parameters(stream, key)
+        ))?
+    return Ok(changed == 1)
+}
+
+fn checkpoint_on_connection(connection: Connection, stream: String) -> Result < Option < Checkpoint >, OutboxError > effects [Database, FileRead, FileWrite] {
+    using database = connection
+    let count = database_result(sqlite.query_int(
+            database,
+            "SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name = 'scatto_outbox_cursors_v1'",
+            empty_parameters()
+        ))?
+    if count == 0 {
+        return Ok(None)
+    }
+    let rows = database_result(sqlite.query(
+            database,
+            "SELECT sequence, cursor FROM scatto_outbox_cursors_v1 WHERE stream = ?1 COLLATE BINARY",
+            array.push(empty_parameters(), sql.text_value(stream))
+        ))?
+    if array.len(rows) == 0 {
+        return Ok(None)
+    }
+    let row = required_row(rows, 0)?
+    let sequence = database_result(sql.as_int(first_cell(row, 0)?))?
+    let cursor = database_result(sql.as_text(first_cell(row, 1)?))?
+    return Ok(Some(Checkpoint {sequence: sequence, cursor: cursor}))
+}
+
+pub fn checkpoint(path: String, stream: String) -> Result < Option < Checkpoint >, OutboxError > effects [Database, FileRead, FileWrite] {
+    if !is_valid_identity(stream) {
+        return Err(OutboxError.InvalidIdentity)
+    }
+    return match sqlite.open_readonly(path) {
+        Ok(connection) => checkpoint_on_connection(connection, stream),
+        Err(DbError.NotFound) => Ok(None),
+        Err(error) => Err(OutboxError.Storage(error)),
+    }
+}

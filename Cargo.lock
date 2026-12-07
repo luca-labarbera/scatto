@@ -2136,11 +2136,11 @@ dependencies = [
 
 [[package]]
 name = "scatto-abi"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "scatto-bench"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "blake3",
  "clap",
@@ -2152,7 +2152,7 @@ dependencies = [
 
 [[package]]
 name = "scatto-build"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "blake3",
  "libc",
@@ -2181,7 +2181,7 @@ dependencies = [
 
 [[package]]
 name = "scatto-cache"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "blake3",
  "serde",
@@ -2190,7 +2190,7 @@ dependencies = [
 
 [[package]]
 name = "scatto-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "blake3",
  "clap",
@@ -2220,7 +2220,7 @@ dependencies = [
 
 [[package]]
 name = "scatto-conformance"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "getrandom 0.4.3",
  "libc",
@@ -2240,7 +2240,7 @@ dependencies = [
 
 [[package]]
 name = "scatto-contracts"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "jsonschema",
  "semver",
@@ -2251,7 +2251,7 @@ dependencies = [
 
 [[package]]
 name = "scatto-cranelift"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
@@ -2264,7 +2264,7 @@ dependencies = [
 
 [[package]]
 name = "scatto-db"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "blake3",
  "salsa",
@@ -2276,7 +2276,7 @@ dependencies = [
 
 [[package]]
 name = "scatto-diagnostics"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "jsonschema",
  "serde",
@@ -2285,18 +2285,18 @@ dependencies = [
 
 [[package]]
 name = "scatto-effects"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "scatto-fmt"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "scatto-syntax",
 ]
 
 [[package]]
 name = "scatto-hir"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "scatto-diagnostics",
  "scatto-effects",
@@ -2305,7 +2305,7 @@ dependencies = [
 
 [[package]]
 name = "scatto-html"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ego-tree",
  "html5ever",
@@ -2314,7 +2314,7 @@ dependencies = [
 
 [[package]]
 name = "scatto-http-server"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "httparse",
  "libc",
@@ -2323,7 +2323,7 @@ dependencies = [
 
 [[package]]
 name = "scatto-http-server-adapter"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "scatto-abi",
  "scatto-http-server",
@@ -2331,7 +2331,7 @@ dependencies = [
 
 [[package]]
 name = "scatto-interface"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "blake3",
  "scatto-hir",
@@ -2340,11 +2340,11 @@ dependencies = [
 
 [[package]]
 name = "scatto-link"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "scatto-lsp"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "lsp-server",
  "lsp-types",
@@ -2358,7 +2358,7 @@ dependencies = [
 
 [[package]]
 name = "scatto-mir"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "scatto-abi",
  "scatto-hir",
@@ -2367,7 +2367,7 @@ dependencies = [
 
 [[package]]
 name = "scatto-net"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "cookie_store",
  "idna",
@@ -2384,7 +2384,7 @@ dependencies = [
 
 [[package]]
 name = "scatto-net-adapter"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "rcgen",
  "rustls",
@@ -2394,7 +2394,7 @@ dependencies = [
 
 [[package]]
 name = "scatto-package"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "blake3",
  "flate2",
@@ -2408,10 +2408,11 @@ dependencies = [
 
 [[package]]
 name = "scatto-release"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "clap",
  "flate2",
+ "object",
  "jsonschema",
  "scatto-abi",
  "semver",
@@ -2425,7 +2426,7 @@ dependencies = [
 
 [[package]]
 name = "scatto-runtime"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64",
  "getrandom 0.4.3",
@@ -2442,14 +2443,14 @@ dependencies = [
 
 [[package]]
 name = "scatto-source"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "blake3",
 ]
 
 [[package]]
 name = "scatto-syntax"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "rowan",
  "scatto-diagnostics",
@@ -2458,7 +2459,7 @@ dependencies = [
 
 [[package]]
 name = "scatto-types"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "scatto-diagnostics",
  "scatto-hir",

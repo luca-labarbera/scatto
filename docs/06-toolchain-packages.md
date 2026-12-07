@@ -107,6 +107,11 @@ path of the exported registry, run `scatto fetch`, then build with
 `scatto build --locked --offline`. Native pins still apply to the target
 recorded in the lock.
 
+Toolchain archives with the outbox package include an offline `registry/`.
+Set `SCATTO_REGISTRY` to that directory's absolute path, then run
+`scatto add scatto-labs/scatto-outbox@0.1.0` and `scatto fetch`. The package
+uses SQLite and requests filesystem access through the calling program.
+
 X0.1 adds read-only `scatto doctor [--json] [--verbose]`. ADR 0025 defines
 schema version 1 and the initial stable checks `compiler.identity`,
 `toolchain.runtime`, `toolchain.linker`, `toolchain.sdk`, `state.cache` and

@@ -2,7 +2,7 @@ use serde_json::{Map, Value};
 
 pub const COMPILER_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const ABI_VERSION: &str = scatto_abi::ABI_VERSION;
-pub const STD_VERSION: &str = "0.2.0";
+pub const STD_VERSION: &str = "0.3.0";
 pub const SCHEMA_VERSION: u32 = scatto_diagnostics::SCHEMA_VERSION;
 pub const EDITION: &str = "2026";
 pub const TARGET: &str = env!("SCATTO_BUILD_TARGET");
@@ -57,9 +57,9 @@ mod tests {
     fn current_metadata_matches_bootstrap_contract() {
         let info = VersionInfo::current();
 
-        assert_eq!(info.compiler, "0.2.0");
+        assert_eq!(info.compiler, "0.3.0");
         assert_eq!(info.abi, "0.52.0");
-        assert_eq!(info.std, "0.2.0");
+        assert_eq!(info.std, "0.3.0");
         assert_eq!(info.schema, 1);
         assert_eq!(info.edition, "2026");
         assert!(!info.target.is_empty());
@@ -67,6 +67,6 @@ mod tests {
 
     #[test]
     fn plain_version_has_stable_shape() {
-        assert_eq!(VersionInfo::current().plain(), "scatto 0.2.0");
+        assert_eq!(VersionInfo::current().plain(), "scatto 0.3.0");
     }
 }

@@ -204,6 +204,8 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D204 | IMPLEMENTED | ADR 0168 measures the bounded HTML snapshot and writes it directly to the final managed allocation using the existing format. HTML limits, inert parsing, validation and GC ownership are unchanged. |
 | D205 | IMPLEMENTED | ADR 0169 sizes both HTTPS write buffers at 16 KiB while preserving the bounded request and response contracts, TLS verification and pool policy. |
 | D206 | IMPLEMENTED | [ADR 0170](../adr/0170-json-typed-encoding.md) adds pure `std.json.encode<T>(T) -> Result<String, JsonError>` using the decoder's concrete type profile and compiler-generated graph. Runtime ABI 0.52.0 adds one entry. |
+| D207 | IMPLEMENTED | ADR 0171 adds a generic SQLite outbox source package with atomic message and checkpoint commits, exact replay, bounded pending reads and local acknowledgement. It can ship in an offline registry with the SQLite adapter. |
+| D208 | IMPLEMENTED | ADR 0172 adds optional bounded gzip/zlib operations with a versioned static adapter, checked result shapes and offline toolchain packaging. Runtime ABI 0.53.0 adds one entry. |
 
 D064 implementation note: the first slice now also rejects live `using`
 resources across `await`, rejects resource-bearing async payloads, validates

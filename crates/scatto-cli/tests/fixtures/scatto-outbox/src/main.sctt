@@ -1,0 +1,225 @@
+import std.array
+import std.env
+import std.io
+import std.text
+import scatto_outbox.lib as outbox
+
+fn enqueue_article(key: String, sequence: Int, cursor: String, payload: String) -> Result < outbox.EnqueueOutcome, outbox.OutboxError > effects [Database, FileRead, FileWrite] {
+    return outbox.enqueue_with_checkpoint(
+        "./data/outbox.sqlite",
+        "synthetic-feed",
+        key,
+        sequence,
+        cursor,
+        text.to_utf8(payload)
+    )
+}
+
+fn checkpoint_is(sequence: Int, cursor: String) -> Bool effects [Database, FileRead, FileWrite] {
+    return match outbox.checkpoint("./data/outbox.sqlite", "synthetic-feed") {
+        Ok(Some(value)) => value.sequence == sequence && value.cursor == cursor,
+        _ => false,
+    }
+}
+
+fn apply_first() -> Unit effects [Console, Database, FileRead, FileWrite] {
+    let result = enqueue_article("article-1", 1, "cursor-1", "synthetic article one")
+    let queued = match result {
+        Ok(outbox.EnqueueOutcome.Queued) => true,
+        _ => false,
+    }
+    if queued && checkpoint_is(1, "cursor-1") {
+        io.print("queued-and-checkpointed")
+    } else {
+        io.print("apply-failed")
+    }
+}
+
+fn replay_first() -> Unit effects [Console, Database, FileRead, FileWrite] {
+    let result = enqueue_article("article-1", 1, "cursor-1", "synthetic article one")
+    let replayed = match result {
+        Ok(outbox.EnqueueOutcome.AlreadyQueued) => true,
+        _ => false,
+    }
+    if replayed && checkpoint_is(1, "cursor-1") {
+        io.print("exact-replay-preserved")
+    } else {
+        io.print("replay-failed")
+    }
+}
+
+fn cursor_conflict_preserves_original() -> Unit effects [Console, Database, FileRead, FileWrite] {
+    let result = enqueue_article("article-1", 1, "different-cursor", "synthetic article one")
+    let conflict = match result {
+        Err(outbox.OutboxError.Conflict) => true,
+        _ => false,
+    }
+    if conflict && checkpoint_is(1, "cursor-1") {
+        io.print("cursor-conflict-preserved-original")
+    } else {
+        io.print("cursor-conflict-failed")
+    }
+}
+
+fn conflict_preserves_checkpoint() -> Unit effects [Console, Database, FileRead, FileWrite] {
+    let result = enqueue_article("article-1", 1, "cursor-conflict", "different article body")
+    let is_conflict = match result {
+        Err(outbox.OutboxError.Conflict) => true,
+        _ => false,
+    }
+    if is_conflict && checkpoint_is(1, "cursor-1") {
+        io.print("conflict-rolled-back")
+    } else {
+        io.print("conflict-failed")
+    }
+}
+
+fn apply_second() -> Unit effects [Console, Database, FileRead, FileWrite] {
+    let result = enqueue_article("article-2", 2, "cursor-2", "synthetic article two")
+    let queued = match result {
+        Ok(outbox.EnqueueOutcome.Queued) => true,
+        _ => false,
+    }
+    if queued && checkpoint_is(2, "cursor-2") {
+        io.print("second-queued")
+    } else {
+        io.print("second-failed")
+    }
+}
+
+fn stale_sequence_rolls_back() -> Unit effects [Console, Database, FileRead, FileWrite] {
+    let result = enqueue_article("article-stale", 1, "cursor-stale", "must not persist")
+    let stale = match result {
+        Err(outbox.OutboxError.StaleCheckpoint) => true,
+        _ => false,
+    }
+    let pending = outbox.pending("./data/outbox.sqlite", "synthetic-feed", 100)
+    let no_stale_row = match pending {
+        Ok(messages) => array.len(messages) == 2,
+        Err(_) => false,
+    }
+    if stale && no_stale_row && checkpoint_is(2, "cursor-2") {
+        io.print("stale-sequence-rolled-back")
+    } else {
+        io.print("stale-sequence-failed")
+    }
+}
+
+fn pending_is_bounded() -> Unit effects [Console, Database, FileRead, FileWrite] {
+    let pending = outbox.pending("./data/outbox.sqlite", "synthetic-feed", 1)
+    let valid = match pending {
+        Ok(messages) => match array.get(messages, 0) {
+            Some(message) => array.len(messages) == 1 && message.key == "article-1" && message.sequence == 1,
+            None => false,
+        },
+        Err(_) => false,
+    }
+    if valid {
+        io.print("pending-read-bounded")
+    } else {
+        io.print("pending-read-failed")
+    }
+}
+
+fn acknowledge_first() -> Unit effects [Console, Database, FileRead, FileWrite] {
+    let acknowledged = outbox.acknowledge("./data/outbox.sqlite", "synthetic-feed", "article-1")
+    let repeated = outbox.acknowledge("./data/outbox.sqlite", "synthetic-feed", "article-1")
+    let one_pending = outbox.pending("./data/outbox.sqlite", "synthetic-feed", 100)
+    let transitioned = match acknowledged {
+        Ok(true) => true,
+        _ => false,
+    }
+    let was_idempotent = match repeated {
+        Ok(false) => true,
+        _ => false,
+    }
+    let pending_is_correct = match one_pending {
+        Ok(messages) => contains_only_second(messages),
+        _ => false,
+    }
+    let state_is_correct = transitioned && was_idempotent && pending_is_correct
+    if state_is_correct {
+        io.print("local-acknowledgement-is-idempotent")
+    } else {
+        io.print("acknowledgement-failed")
+    }
+}
+
+fn contains_only_second(messages: Array < outbox.Message >) -> Bool {
+    let first_is_second = match array.get(messages, 0) {
+        Some(message) => message.key == "article-2",
+        None => false,
+    }
+    return array.len(messages) == 1 && first_is_second
+}
+
+fn race_enqueue(key: String, cursor: String) -> Unit effects [Console, Database, FileRead, FileWrite] {
+    let result = enqueue_article(key, 3, cursor, "synthetic race payload")
+    let _reported = match result {
+        Ok(outbox.EnqueueOutcome.Queued) => io.print("race-queued"),
+        Err(outbox.OutboxError.StaleCheckpoint) => io.print("race-stale"),
+        _ => io.print("race-error"),
+    }
+}
+
+fn verify_race() -> Unit effects [Console, Database, FileRead, FileWrite] {
+    let rows = outbox.pending("./data/outbox.sqlite", "synthetic-feed", 100)
+    let valid = match rows {
+        Ok(messages) => race_rows_are_valid(messages),
+        _ => false,
+    }
+    let cursor = match outbox.checkpoint("./data/outbox.sqlite", "synthetic-feed") {
+        Ok(Some(value)) => (value.sequence == 3 && (value.cursor == "race-cursor-a" || value.cursor == "race-cursor-b")),
+        _ => false,
+    }
+    if valid && cursor {
+        io.print("race-left-one-atomic-head")
+    } else {
+        io.print("race-verification-failed")
+    }
+}
+
+fn race_rows_are_valid(messages: Array < outbox.Message >) -> Bool {
+    let first = match array.get(messages, 0) {
+        Some(message) => message.key == "article-2" && message.sequence == 2,
+        None => false,
+    }
+    let second = match array.get(messages, 1) {
+        Some(message) => (message.key == "race-a" || message.key == "race-b") && message.sequence == 3,
+        None => false,
+    }
+    return array.len(messages) == 2 && first && second
+}
+
+fn main() -> Unit effects [Console, Database, Env, FileRead, FileWrite] {
+    let arguments = env.args()
+    let mode = match array.get(arguments, 0) {
+        Some(value) => value,
+        None => "",
+    }
+    if mode == "apply" {
+        apply_first()
+    } else if mode == "replay" {
+        replay_first()
+    } else if mode == "cursor-conflict" {
+        cursor_conflict_preserves_original()
+    } else if mode == "conflict" {
+        conflict_preserves_checkpoint()
+    } else if mode == "second" {
+        apply_second()
+    } else if mode == "stale" {
+        stale_sequence_rolls_back()
+    } else if mode == "pending" {
+        pending_is_bounded()
+    } else if mode == "ack" {
+        acknowledge_first()
+    } else if mode == "race-a" {
+        race_enqueue("race-a", "race-cursor-a")
+    } else if mode == "race-b" {
+        race_enqueue("race-b", "race-cursor-b")
+    } else if mode == "verify-race" {
+        verify_race()
+    } else {
+        io.print("invalid-mode")
+    }
+}

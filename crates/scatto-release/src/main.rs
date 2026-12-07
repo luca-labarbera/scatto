@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::{Arg, Command, value_parser};
+use clap::{Arg, ArgAction, Command, value_parser};
 use scatto_release::{PackageOptions, package, smoke};
 
 fn main() -> ExitCode {
@@ -44,6 +44,20 @@ fn main() -> ExitCode {
                         .value_name("PATH")
                         .help("Optional SQLite static archive (libscatto_sqlite_adapter.a) with adjacent .metadata.json sidecar (target, ABI v6, SHA-256)")
                         .value_parser(value_parser!(PathBuf)),
+                )
+                .arg(
+                    Arg::new("compress-adapter")
+                        .long("compress-adapter")
+                        .value_name("PATH")
+                        .help("Optional gzip/zlib static adapter archive")
+                        .value_parser(value_parser!(PathBuf)),
+                )
+                .arg(
+                    Arg::new("with-outbox")
+                        .long("with-outbox")
+                        .help("Include the generic SQLite outbox in an offline registry")
+                        .requires("sqlite-adapter")
+                        .action(ArgAction::SetTrue),
                 )
                 .arg(
                     Arg::new("source-root")
@@ -108,6 +122,8 @@ fn main() -> ExitCode {
             net_adapter: values.get_one::<PathBuf>("net-adapter").cloned(),
             http_server_adapter: values.get_one::<PathBuf>("http-server-adapter").cloned(),
             sqlite_adapter: values.get_one::<PathBuf>("sqlite-adapter").cloned(),
+            compress_adapter: values.get_one::<PathBuf>("compress-adapter").cloned(),
+            with_outbox: values.get_flag("with-outbox"),
             source_root: values
                 .get_one::<PathBuf>("source-root")
                 .expect("required source root")
