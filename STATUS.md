@@ -1,5 +1,48 @@
 # Implementation status
 
+## X3.13 typed JSON POST over loopback HTTPS
+
+`6d240d5` closes the X3.13 application gate. The
+[source fixture](crates/scatto-conformance/tests/fixtures/http-json-post.sctt)
+builds the request as a typed record, sends `text.to_utf8(json.encode<T>(...))`
+as the POST body, consumes the bounded HTTPS response and calls
+`json.decode<ReplyPayload>`. The Rust TLS fixture checks the method, path,
+Content-Type, framing and exact UTF-8 bytes for both requests. The payload
+includes a `U64` maximum value, an escaped Unicode string and an explicit
+`null`. The success reply has a different shape and a different quantity.
+The negative reply carries a string in `/summary/quantity`. The Scatto
+program requires `JsonError.WrongType` at that exact path.
+
+`native_typed_json_post_round_trips_under_gc_stress` passed in Debug and
+Release with `SCATTO_GC_STRESS=1` on macOS arm64 and on Linux x86_64 emulated
+via OrbStack on the Mac SSD. Rust 1.97.1 built and linked the fixture. The
+test-support network adapter accepted the fixture CA on `127.0.0.1`. Both
+hosts supplied its archive explicitly through `SCATTO_NET_ADAPTER_ARCHIVE`
+and set `SCATTO_NET_ADAPTER_TEST_SUPPORT=1`. The OrbStack source was a
+read-only Git archive of `6d240d5` run with `--platform linux/amd64 --network none`
+and writable `CARGO_TARGET_TMPDIR=/out/target/tmp` on the SSD.
+
+```sh
+cargo build --locked --offline -p scatto-net-adapter --features test-support
+cargo clippy --locked --offline -p scatto-conformance --all-targets -- -D warnings
+cargo test --locked --offline -p scatto-conformance --all-targets --no-fail-fast
+```
+
+The full conformance run passed 61 tests on macOS and 59 on Linux, with one
+manual benchmark ignored on each host. `native_http` passed all 20 tests on
+both. The exact JSON POST test also passed separately on Linux with
+`cargo test --locked --offline -p scatto-conformance --test native_http native_typed_json_post_round_trips_under_gc_stress -- --exact --nocapture`.
+Clippy passed on both hosts. `./scripts/cargo fmt --all -- --check`,
+`scatto fmt --check` on the source fixture and the Markdown link check passed
+on macOS, where the Cargo commands above used `scripts/cargo`.
+
+The network adapter archives used for the test had these SHA-256 digests:
+
+- macOS arm64 `60699fb8aa2d0daf906035ea22a5efab860882a5f15675400763efef016bd106`
+- Linux x86_64 `77c39792d5a1b93f81f610642ab6c2a6ff3da1f71f7a0c30f91ed7313c64cae3`
+
+No hosted CI or release workflow was started.
+
 ## X3.13 typed JSON encoding (D206 / ADR 0170)
 
 `494676f` implements pure `std.json.encode<T>(T) -> Result<String, JsonError>`
@@ -69,8 +112,8 @@ Debug and Release GC-stress runs.
 
 The [API guide](docs/17-library-api.md#typed-json-encoding) and
 [ADR 0170](adr/0170-json-typed-encoding.md) describe the wire format. The
-HTTP application request-building fixture and ServiceContract profile remain
-separate work. No hosted CI or release workflow was started.
+X3.13 HTTPS application fixture is recorded above. The ServiceContract
+profile remains separate work. No hosted CI or release workflow was started.
 
 ## HTTPS write buffers (D205 / ADR 0169)
 
@@ -219,9 +262,9 @@ python3 scripts/check_markdown_links.py
 python3 scripts/test_prepare_release_assets.py
 ```
 
-D206/ADR 0170 covers generic encoding. The ServiceContract wire profile and
-the HTTP application request-building fixture remain separate work. See the
-[API guide](docs/17-library-api.md#typed-json-decoding) and
+D206/ADR 0170 covers generic encoding. The X3.13 HTTPS application fixture
+is recorded above. The ServiceContract wire profile remains separate work.
+See the [API guide](docs/17-library-api.md#typed-json-decoding) and
 [ADR 0167](adr/0167-json-typed-decoding.md). No hosted CI or release workflow
 was started for this slice.
 
