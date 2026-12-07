@@ -19,7 +19,8 @@ use cranelift_object::{ObjectBuilder, ObjectModule};
 use scatto_mir::{
     BinaryOp, BlockId, BuiltinFunction, Constant, Function, FunctionId, Inst, JsonDecodeProfile,
     JsonEncodeProfile, Layout, Layouts, LocalId, LocalKind, NominalTypeId, NumericErrorVariant,
-    NumericOp, OpaqueKind, Program, Terminator, TrapCode, Type, TypeKind, UnaryOp, ValueId,
+    NumericOp, OpaqueKind, Program, Terminator, TextDecodeMode, TrapCode, Type, TypeKind, UnaryOp,
+    ValueId,
 };
 
 mod json_codec;
@@ -262,6 +263,7 @@ struct RuntimeIds {
     text_char_count: FuncId,
     text_from_utf8: FuncId,
     text_decode: FuncId,
+    text_decode_http: FuncId,
     text_to_utf8: FuncId,
     text_slice: FuncId,
     array_empty: FuncId,
@@ -381,6 +383,7 @@ struct RuntimeRefs {
     text_char_count: FuncRef,
     text_from_utf8: FuncRef,
     text_decode: FuncRef,
+    text_decode_http: FuncRef,
     text_to_utf8: FuncRef,
     text_slice: FuncRef,
     array_empty: FuncRef,
@@ -834,6 +837,8 @@ fn define_async_poll(
             text_char_count: module.declare_func_in_func(runtime_ids.text_char_count, builder.func),
             text_from_utf8: module.declare_func_in_func(runtime_ids.text_from_utf8, builder.func),
             text_decode: module.declare_func_in_func(runtime_ids.text_decode, builder.func),
+            text_decode_http: module
+                .declare_func_in_func(runtime_ids.text_decode_http, builder.func),
             text_to_utf8: module.declare_func_in_func(runtime_ids.text_to_utf8, builder.func),
             text_slice: module.declare_func_in_func(runtime_ids.text_slice, builder.func),
             array_empty: module.declare_func_in_func(runtime_ids.array_empty, builder.func),
@@ -3007,6 +3012,8 @@ fn define_mir_function(
             text_char_count: module.declare_func_in_func(runtime_ids.text_char_count, builder.func),
             text_from_utf8: module.declare_func_in_func(runtime_ids.text_from_utf8, builder.func),
             text_decode: module.declare_func_in_func(runtime_ids.text_decode, builder.func),
+            text_decode_http: module
+                .declare_func_in_func(runtime_ids.text_decode_http, builder.func),
             text_to_utf8: module.declare_func_in_func(runtime_ids.text_to_utf8, builder.func),
             text_slice: module.declare_func_in_func(runtime_ids.text_slice, builder.func),
             array_empty: module.declare_func_in_func(runtime_ids.array_empty, builder.func),
@@ -5060,15 +5067,18 @@ impl FunctionEmitter<'_, '_> {
             Inst::TextDecode {
                 result,
                 input,
-                charset,
+                encoding,
+                mode,
             } => {
                 let input = self.scalar(*input)?;
-                let charset = self.scalar(*charset)?;
+                let encoding = self.scalar(*encoding)?;
+                let callee = match mode {
+                    TextDecodeMode::Charset => self.runtime_refs.text_decode,
+                    TextDecodeMode::HttpContentType => self.runtime_refs.text_decode_http,
+                };
                 let slot = self.text_result_slot(Type::StringCharsetResult)?;
                 let output = self.builder.ins().stack_addr(types::I64, slot, 0);
-                self.builder
-                    .ins()
-                    .call(self.runtime_refs.text_decode, &[input, charset, output]);
+                self.builder.ins().call(callee, &[input, encoding, output]);
                 let value = self.builder.ins().stack_addr(types::I64, slot, 0);
                 self.define(
                     *result,
@@ -8497,6 +8507,13 @@ fn declare_runtime_imports(
         text_decode: import(
             module,
             scatto_abi::RUNTIME_TEXT_DECODE_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I64],
+            None,
+        )?,
+        text_decode_http: import(
+            module,
+            scatto_abi::RUNTIME_TEXT_DECODE_HTTP_SYMBOL,
             call_conv,
             &[types::I64, types::I64, types::I64],
             None,

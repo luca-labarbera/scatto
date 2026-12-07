@@ -454,7 +454,9 @@ pub(crate) fn instruction_uses(instruction: &Inst) -> Vec<ValueId> {
         | Inst::TextCharCount { argument, .. }
         | Inst::TextFromUtf8 { argument, .. }
         | Inst::TextToUtf8 { argument, .. } => vec![*argument],
-        Inst::TextDecode { input, charset, .. } => vec![*input, *charset],
+        Inst::TextDecode {
+            input, encoding, ..
+        } => vec![*input, *encoding],
         Inst::TextSlice {
             string, start, end, ..
         } => vec![*string, *start, *end],

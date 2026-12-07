@@ -1110,6 +1110,7 @@ pub enum BuiltinFunction {
     TextCharCount,
     TextFromUtf8,
     TextDecode,
+    TextDecodeHttp,
     TextToUtf8,
     TextSlice,
     ArrayEmpty,
@@ -1299,6 +1300,7 @@ impl BuiltinFunction {
         Self::TextCharCount,
         Self::TextFromUtf8,
         Self::TextDecode,
+        Self::TextDecodeHttp,
         Self::TextToUtf8,
         Self::TextSlice,
         Self::ArrayEmpty,
@@ -1484,6 +1486,7 @@ impl BuiltinFunction {
             Self::TextCharCount => "char_count",
             Self::TextFromUtf8 => "from_utf8",
             Self::TextDecode => "decode",
+            Self::TextDecodeHttp => "decode_http",
             Self::TextToUtf8 => "to_utf8",
             Self::TextSlice => "slice_bytes",
             Self::ArrayEmpty | Self::MapEmpty => "empty",
@@ -1664,6 +1667,7 @@ impl BuiltinFunction {
             Self::TextCharCount
             | Self::TextFromUtf8
             | Self::TextDecode
+            | Self::TextDecodeHttp
             | Self::TextToUtf8
             | Self::TextSlice => BuiltinModule::StdText,
             Self::ArrayEmpty
@@ -1866,6 +1870,7 @@ impl BuiltinFunction {
             Self::TextCharCount => &[Type::String],
             Self::TextFromUtf8 => &[Type::Bytes],
             Self::TextDecode => &[Type::Bytes, Type::String],
+            Self::TextDecodeHttp => &[Type::Bytes, Type::StringArray],
             Self::TextToUtf8 => &[Type::String],
             Self::TextSlice => &[Type::String, Type::Int, Type::Int],
             Self::ArrayEmpty
@@ -2057,7 +2062,7 @@ impl BuiltinFunction {
             Self::JsonAsFloat => Type::FloatJsonResult,
             Self::JsonIsNull => Type::Bool,
             Self::TextFromUtf8 | Self::TextSlice => Type::StringTextResult,
-            Self::TextDecode => Type::StringCharsetResult,
+            Self::TextDecode | Self::TextDecodeHttp => Type::StringCharsetResult,
             Self::TextCharCount => Type::Int,
             Self::TextToUtf8 => Type::Bytes,
             Self::ArrayEmpty
@@ -2188,6 +2193,7 @@ impl BuiltinFunction {
             | Self::TextCharCount
             | Self::TextFromUtf8
             | Self::TextDecode
+            | Self::TextDecodeHttp
             | Self::TextToUtf8
             | Self::TextSlice
             | Self::ArrayEmpty
@@ -2492,6 +2498,7 @@ impl BuiltinFunction {
             (BuiltinModule::StdText, "char_count") => Some(Self::TextCharCount),
             (BuiltinModule::StdText, "from_utf8") => Some(Self::TextFromUtf8),
             (BuiltinModule::StdText, "decode") => Some(Self::TextDecode),
+            (BuiltinModule::StdText, "decode_http") => Some(Self::TextDecodeHttp),
             (BuiltinModule::StdText, "to_utf8") => Some(Self::TextToUtf8),
             (BuiltinModule::StdText, "slice_bytes") => Some(Self::TextSlice),
             (BuiltinModule::StdArray, "empty") => Some(Self::ArrayEmpty),

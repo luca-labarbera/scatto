@@ -14,7 +14,7 @@ use scatto_types::{
 use crate::model::{
     BinaryOp, Block, BlockId, Constant, Function, FunctionId, HttpBodyMode, HttpServerValueOp,
     Inst, JsonBuildOperation, Local, LocalId, LocalKind, NumericOp, Program, Signature,
-    TaskCombinator, Terminator, TrapCode, UnaryOp, ValueId,
+    TaskCombinator, Terminator, TextDecodeMode, TrapCode, UnaryOp, ValueId,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1235,18 +1235,26 @@ impl<'a> FunctionLowerer<'a> {
                             argument: *argument,
                         })
                     }
-                    CallTarget::Builtin(BuiltinFunction::TextDecode) => {
-                        let [input, charset] = values.as_slice() else {
+                    CallTarget::Builtin(
+                        builtin @ (BuiltinFunction::TextDecode | BuiltinFunction::TextDecodeHttp),
+                    ) => {
+                        let [input, encoding] = values.as_slice() else {
                             return Err(self.invalid(
-                                "text.decode requires bytes and a charset",
+                                "text decoding requires bytes and encoding metadata",
                                 Some(expression.span.clone()),
                             ));
+                        };
+                        let mode = if *builtin == BuiltinFunction::TextDecodeHttp {
+                            TextDecodeMode::HttpContentType
+                        } else {
+                            TextDecodeMode::Charset
                         };
                         let result = self.new_value();
                         self.emit_value(Inst::TextDecode {
                             result,
                             input: *input,
-                            charset: *charset,
+                            encoding: *encoding,
+                            mode,
                         })
                     }
                     CallTarget::Builtin(BuiltinFunction::TextToUtf8) => {

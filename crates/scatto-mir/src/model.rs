@@ -217,6 +217,12 @@ pub enum JsonDecodeProfile {
     ServiceResponse,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TextDecodeMode {
+    Charset,
+    HttpContentType,
+}
+
 impl JsonBuildOperation {
     pub const fn as_u32(self) -> u32 {
         match self {
@@ -566,7 +572,8 @@ pub enum Inst {
     TextDecode {
         result: ValueId,
         input: ValueId,
-        charset: ValueId,
+        encoding: ValueId,
+        mode: TextDecodeMode,
     },
     TextToUtf8 {
         result: ValueId,

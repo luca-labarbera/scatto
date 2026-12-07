@@ -997,6 +997,14 @@ operands and writes the existing 16-byte String result layout. The error
 payload uses tags 0 (UnknownEncoding), 1 (InvalidSequence) and 2 (Limit).
 The caller roots both operands across the String allocation. No adapter changes.
 
+## HTTP Content-Type charset decoding (ABI 0.55.0, D210)
+
+`scatto_rt_text_decode_http(Bytes*, Array<String>*, output)` reads rooted
+managed bytes and a rooted array of response field values. It writes the same
+16-byte String result and CharsetError tags as `scatto_rt_text_decode`.
+The caller keeps both operands live across allocation. This entry point adds
+no network capability or adapter requirement.
+
 ## Managed HTML (ABI 0.43.0, D183)
 
 The compiler roots managed input operands and emits these calls:

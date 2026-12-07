@@ -21,7 +21,7 @@ pub use model::{
     AsyncFrameField, AsyncFrameFieldKind, AsyncResumePoint, BinaryOp, Block, BlockId, Constant,
     Function, FunctionId, HttpBodyMode, Inst, JsonBuildOperation, JsonDecodeProfile,
     JsonEncodeProfile, Local, LocalId, LocalKind, NumericOp, Program, Signature, TaskCombinator,
-    Terminator, TrapCode, UnaryOp, ValueId,
+    Terminator, TextDecodeMode, TrapCode, UnaryOp, ValueId,
 };
 pub use range::{
     CheckedProof, Interval, RangeProofError, RangeProofs, prove_program, verify_proofs,

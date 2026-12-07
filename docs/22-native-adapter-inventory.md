@@ -1,6 +1,6 @@
 # Native adapter and runtime entry-point inventory
 
-Status: P0 inventory for runtime ABI `0.54.0`. This is a point-in-time audit,
+Status: P0 inventory for runtime ABI `0.55.0`. This is a point-in-time audit,
 not evidence that any entry point is safe under multiple managed workers.
 ADR 0053 adds the internal native-quiescent transition used by the current
 blocking filesystem and entropy rows; it does not complete their P7 worker
@@ -51,6 +51,7 @@ options setter that the API contract does not define.
 | `scatto_rt_text_char_count` | H | C | read | pure | P2: frozen-object validation |
 | `scatto_rt_text_from_utf8` | H | A | create/read | pure | P2: worker-safe allocation |
 | `scatto_rt_text_decode` | H | C+A | read/create | pure | ABI 0.42.0: bounded charset decoding; P2/P7 gates worker-safe allocation |
+| `scatto_rt_text_decode_http` | H | C+A | read/create | pure | ABI 0.55.0: bounded HTTP Content-Type charset parsing and decoding |
 | `scatto_rt_toml_parse` | H | C+A | read/create | pure | ABI 0.45.0: bounded TOML parsing and immutable managed snapshot |
 | `scatto_rt_toml_get` | H | C+A | read/create | pure | ABI 0.45.0: bounded typed lookup; String results own their text |
 | `scatto_rt_toml_apply_schema` | H | C+A | read/create | pure | ABI 0.47.0: validates an immutable snapshot, applies defaults and reports bounded paths |

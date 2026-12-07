@@ -11,7 +11,7 @@ use crate::layout::Layouts;
 use crate::model::{
     ASYNC_FRAME_MAX_ALIGN, BinaryOp, BlockId, Constant, Function, FunctionId, HttpBodyMode,
     HttpServerValueOp, Inst, JsonDecodeProfile, JsonEncodeProfile, LocalId, NumericOp, Program,
-    TaskCombinator, Terminator, UnaryOp, ValueId,
+    TaskCombinator, Terminator, TextDecodeMode, UnaryOp, ValueId,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1922,20 +1922,25 @@ fn verify_instruction(
         Inst::TextDecode {
             result,
             input,
-            charset,
+            encoding,
+            mode,
         } => {
             if value_type(function, block, *input, values)? != Type::Bytes {
                 return Err(function_error(
                     function,
                     Some(block),
-                    "text.decode input must be Bytes",
+                    "text decoding input must be Bytes",
                 ));
             }
-            if value_type(function, block, *charset, values)? != Type::String {
+            let encoding_type = match mode {
+                TextDecodeMode::Charset => Type::String,
+                TextDecodeMode::HttpContentType => Type::StringArray,
+            };
+            if value_type(function, block, *encoding, values)? != encoding_type {
                 return Err(function_error(
                     function,
                     Some(block),
-                    "text.decode charset must be String",
+                    format!("text decoding metadata must be {encoding_type:?}"),
                 ));
             }
             define_value(

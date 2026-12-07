@@ -284,7 +284,12 @@ removed. Otherwise the supplied charset selects the decoder, with an empty
 label defaulting to UTF-8. Both input and UTF-8 output are capped at 16 MiB.
 The closed errors are `UnknownEncoding`, `InvalidSequence` and `Limit`.
 See [ADR 0143](../adr/0143-bounded-charset-decoding.md) for accepted labels and
-the boundary with HTTP and HTML charset discovery.
+byte decoding rules.
+
+`std.text.decode_http(Bytes, Array<String>) -> Result<String, CharsetError>`
+accepts all the values of an HTTP response's `Content-Type` header. It uses
+the same decoder with a UTF-8 default when the header has no charset. A
+malformed or repeated declaration yields `InvalidSequence`. See [ADR 0174](../adr/0174-http-content-type-charset.md).
 
 ## JSON design
 

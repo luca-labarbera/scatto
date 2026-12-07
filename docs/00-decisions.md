@@ -207,6 +207,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D207 | IMPLEMENTED | ADR 0171 adds a generic SQLite outbox source package with atomic message and checkpoint commits, exact replay, bounded pending reads and local acknowledgement. It can ship in an offline registry with the SQLite adapter. |
 | D208 | IMPLEMENTED | ADR 0172 adds optional bounded gzip/zlib operations with a versioned static adapter, checked result shapes and offline toolchain packaging. Runtime ABI 0.53.0 adds one entry. |
 | D209 | IMPLEMENTED | [ADR 0173](../adr/0173-service-contract-json-codecs.md) adds explicit ServiceContract v1 typed JSON encoding, strict request decoding and additive response decoding. The existing typed codec graph serves both wire profiles. Runtime ABI 0.54.0 adds two entries. |
+| D210 | IMPLEMENTED | [ADR 0174](../adr/0174-http-content-type-charset.md) adds `std.text.decode_http` for bounded HTTP Content-Type charset decoding with typed errors and explicit handling of repeated metadata. Runtime ABI 0.55.0 adds one entry. |
 
 D064 implementation note: the first slice now also rejects live `using`
 resources across `await`, rejects resource-bearing async payloads, validates

@@ -987,7 +987,9 @@ fn inst_uses(instruction: &Inst) -> Vec<ValueId> {
         | Inst::TextCharCount { argument, .. }
         | Inst::TextFromUtf8 { argument, .. }
         | Inst::TextToUtf8 { argument, .. } => vec![*argument],
-        Inst::TextDecode { input, charset, .. } => vec![*input, *charset],
+        Inst::TextDecode {
+            input, encoding, ..
+        } => vec![*input, *encoding],
         Inst::TextSlice {
             string, start, end, ..
         } => vec![*string, *start, *end],
@@ -1222,9 +1224,11 @@ fn remap_instruction(mut instruction: Inst, remap: &BTreeMap<ValueId, ValueId>) 
         | Inst::TextCharCount { argument, .. }
         | Inst::TextFromUtf8 { argument, .. }
         | Inst::TextToUtf8 { argument, .. } => apply(argument),
-        Inst::TextDecode { input, charset, .. } => {
+        Inst::TextDecode {
+            input, encoding, ..
+        } => {
             apply(input);
-            apply(charset);
+            apply(encoding);
         }
         Inst::TextSlice {
             string, start, end, ..

@@ -1389,6 +1389,85 @@ async fn main() -> Unit effects [Console, Network, Task] {{
 }
 
 #[test]
+fn native_http_content_type_charset_decodes_real_response_under_gc_stress() {
+    let Some(adapter) = adapter_or_skip() else {
+        return;
+    };
+    let directory = test_directory("response-charset");
+    let server = TlsServer::start(
+        &directory,
+        ServerMode::RespondWithHeaders(
+            b"caff\xe8 \x80",
+            &[(
+                "Content-Type",
+                "Text/Plain; note=\"x;y\"; ChArSeT=\"Windows-1252\"",
+            )],
+        ),
+    );
+    let source = format!(
+        r#"
+import std.array
+import std.http
+import std.io
+import std.text
+
+fn show(decoded: Result<String, CharsetError>) -> Unit effects [Console] {{
+    let value = match decoded {{
+        Ok(text) => text,
+        Err(CharsetError.UnknownEncoding) => "unknown",
+        Err(CharsetError.InvalidSequence) => "invalid",
+        Err(CharsetError.Limit) => "limit",
+    }}
+    io.print(value)
+}}
+
+fn show_utf8_default() -> Unit effects [Console] {{
+    show(text.decode_http(text.to_utf8("utf-8 di default"), array.empty<String>()))
+}}
+
+async fn fetch(url: String) -> Result<Unit, HttpError> effects [Console, Network, Task] {{
+    let response = (await http.get(url, http.defaults()))?
+    let types = http.response_header_values(response, "content-type")
+    let bytes = (await http.body_bytes(response, 1024))?
+    show(text.decode_http(bytes, types))
+    let repeated = array.push(types, "text/plain;charset=utf-8")
+    show(text.decode_http(bytes, repeated))
+    show(text.decode_http(bytes, array.empty<String>()))
+    show_utf8_default()
+    return Ok(())
+}}
+
+async fn main() -> Unit effects [Console, Network, Task] {{
+    let outcome = await fetch("{}")
+    let _status = match outcome {{
+        Ok(_) => io.print_int(0),
+        Err(_) => io.print_int(1),
+    }}
+}}
+"#,
+        server.url
+    );
+    for profile in [CodegenProfile::Debug, CodegenProfile::Release] {
+        let output = compile_and_run_with_profile(
+            &source,
+            &directory,
+            &adapter,
+            &server.ca_path,
+            &[("SCATTO_GC_STRESS", "1")],
+            profile,
+        );
+        assert_success_with_status(&output, '0', None);
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "caffè €\ninvalid\ninvalid\nutf-8 di default\n0\n",
+            "{profile:?}"
+        );
+    }
+    drop(server);
+    fs::remove_dir_all(directory).expect("remove HTTP charset test directory");
+}
+
+#[test]
 fn local_tls_program_runs_through_get_and_body_bytes() {
     let Some(adapter) = adapter_or_skip() else {
         return;

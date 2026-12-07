@@ -16,6 +16,7 @@ std.text.char_count(s: String) -> Int
 std.text.slice_bytes(s: String, start: Int, end: Int) -> Result<String, TextError>
 std.text.from_utf8(b: Bytes) -> Result<String, TextError>
 std.text.decode(input: Bytes, charset: String) -> Result<String, CharsetError>
+std.text.decode_http(input: Bytes, content_types: Array<String>) -> Result<String, CharsetError>
 std.text.to_utf8(s: String) -> Bytes
 std.array.empty<T>() -> Array<T>
 std.array.len<T>(xs: Array<T>) -> Int
@@ -34,6 +35,13 @@ std.map.remove<K: Hash,V>(m: Map<K,V>, key: K) -> Map<K,V>
 ```
 
 Numeric errors Overflow, DivisionByZero, OutOfRange, NotIntegral. TextError InvalidUtf8, InvalidBoundary, OutOfRange. Half-open byte ranges, get out of range None, set out of range Err; array push no mutation of original. Hash implies equality capability for allowed key types. Console print emits newline, terminal failure in first intrinsic may trap; production fallible writer API separate.
+
+D210 adds `decode_http`. Copy the values with
+`http.response_header_values(response, "content-type")` before awaiting
+`http.body_bytes`. A missing declaration defaults to UTF-8. With valid
+metadata, a supported BOM takes precedence. Malformed or repeated declarations
+return `CharsetError.InvalidSequence`. The field limit is 4,096 bytes. The
+body and decoded output limits are each 16 MiB. See [ADR 0174](../adr/0174-http-content-type-charset.md).
 
 Status (2026-12-01): the five `std.num` signatures above are implemented as
 compiler builtins under ADR 0015. `NumericError` is a fixed prelude algebraic
