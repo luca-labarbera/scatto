@@ -1,5 +1,52 @@
 # Implementation status
 
+## BE-03 checked Array slices (D214 / ADR 0178)
+
+`d59dafb` adds [`std.array.slice<T>`](adr/0178-be03-array-slice.md) with
+checked half-open bounds and `IndexError.OutOfBounds`. The runtime ABI 0.57.0
+entry validates the source layout and range, then copies the selected
+elements into one managed allocation using the source descriptor.
+
+The [source fixture](crates/scatto-cli/tests/fixtures/array-slice/src/main.sctt)
+exercises empty, full and interior ranges, negative and reversed bounds,
+the largest `Int` endpoint, and reads a sliced record with nested managed
+values after the source goes out of scope. The CLI runs it with GC stress
+in Debug and Release. The checker fixture asserts error codes and spans,
+including an explicit element type mismatch. The MIR fixture verifies
+lowering and rejects a malformed bound operand.
+
+On macOS arm64 with Rust 1.97.1, the native CLI test, checker diagnostics,
+both M3.2 MIR tests, the ABI inventory and targeted Clippy passed. The Scatto fixture passed
+`scatto fmt --check` in a scratch project. Rust formatting, Markdown links
+and five release metadata tests passed.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-types -p scatto-cli --test checking --test cli array_slice -- --test-threads=1
+./scripts/cargo test --locked --offline -p scatto-mir --test m3_2
+./scripts/cargo test --locked --offline -p scatto-abi --lib runtime_symbol_inventory_matches_docs_22 -- --exact tests::runtime_symbol_inventory_matches_docs_22
+./scripts/cargo clippy --locked --offline -p scatto-mir -p scatto-runtime -p scatto-cranelift -p scatto-cli --lib -- -D warnings
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+python3 scripts/test_prepare_release_assets.py
+```
+
+In the SSD-backed OrbStack `linux/amd64` container with no external network,
+the same CLI and checker filter, the two MIR tests and the nine ABI library
+tests passed, as did the three P7 inventory checks. The snapshot used
+Rust 1.97.1.
+
+```sh
+cargo test --locked --offline -p scatto-types -p scatto-cli --test checking --test cli array_slice -- --test-threads=1
+cargo test --locked --offline -p scatto-mir --test m3_2
+cargo test --locked --offline -p scatto-abi --lib
+cargo test --locked --offline -p scatto-runtime --test p_ticket_docs
+```
+
+The broad macOS workspace run was stopped in favor of the focused checks.
+
+BE-03 still includes Map iteration, integer ranges and the remaining
+collection APIs.
+
 ## X3.14 HTML charset discovery (D213 / ADR 0177)
 
 `9a185d3` adds [`std.text.decode_html`](adr/0177-bounded-html-charset-discovery.md)
