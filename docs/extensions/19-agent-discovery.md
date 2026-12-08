@@ -12,7 +12,7 @@ An unfamiliar agent should learn Scatto without reading its whole repository, gu
 | `scatto cli search "run only affected tests"` | Actual commands and flags from the running executable |
 | `scatto docs search "close a file on error"` | Version-matched sections and examples |
 | `scatto api search "parse a JSON response"` | Actual public symbols, signatures, effects and package/version |
-| `scatto recipes search "serve JSON from SQLite"` | Tested task recipes; planned recipes clearly marked |
+| `scatto recipes search "toml defaults"` | Search the bundled verified recipe catalog |
 | `scatto symbols search "user service"` | Workspace symbol search with revision |
 | `scatto explain E1042` | Diagnostic meaning, causes, minimal examples and permitted repairs |
 | `scatto explain UserService.create` | Existing semantic inspect + human-oriented explanation |
@@ -64,7 +64,9 @@ ADR 0183 adds `scatto_recipe` with the same installed catalog as
 `scatto recipes search QUERY` and `scatto recipes show ID`. Use a `query`
 to search or an exact `id` to retrieve the source, manifest, and native
 verification record. The first catalog covers log cleanup, TOML defaults,
-and configured waits. See the [recipe response schema](../../schemas/extensions/recipe-result.schema.json).
+and configured waits. Send `{"query":"toml defaults"}` to find the
+configuration example and `{"id":"config/toml-defaults"}` to retrieve its
+project. See the [recipe response schema](../../schemas/extensions/recipe-result.schema.json).
 
 ## Acceptance
 
@@ -80,8 +82,9 @@ exact checked revision. Search uses only `available` results.
 
 Search includes diagnostic codes, condition and repair terms from the shared
 `scatto_diagnostics::DIAGNOSTIC_REGISTRY`, with source references to the
-diagnostic registry section in `docs/02-types-and-checks.md`. The separate bundled recipe catalog from ADR 0183 uses verified example
-programs. Unified search directs clients to that catalog. Installed dependency indexes,
+diagnostic registry section in `docs/02-types-and-checks.md`. The separate
+bundled recipe catalog from ADR 0183 uses verified example programs. Unified
+search directs clients to that catalog. Installed dependency indexes,
 private workspace symbols, standalone Markdown, scope/availability flags and
 planned entries remain deferred. CLI JSON pagination uses a bounded cursor
 tied to the query, limit, compiler version, checked API revision and full

@@ -1,5 +1,34 @@
 # Implementation status
 
+## X2.3 bundled verified recipes (D219 / ADR 0183)
+
+`5114298` adds [`scatto_recipe`](adr/0183-mcp-verified-recipes.md) and
+`scatto recipes search/show` over three bundled, dependency-free projects:
+TOML defaults, a configured timer and log cleanup. Exact lookup returns
+the original `.sctt` source, manifest, expected output and verification
+record. Recipe hits in unified search and ask remain open under X2.3.
+
+On macOS arm64 with Rust 1.97.1, the native test ran `scatto check` and
+`scatto run` on all three catalog projects reproduced from the response
+and verified exact stdout. The MCP test verified CLI parity, schema,
+input bounds, fixed-root scope and absence of project writes. The
+verification record lists macOS arm64.
+
+The full CLI crate suite passed 205 tests across 21 test binaries,
+including the 60-query relevance fixture. That run used the local debug
+network, HTTP server, SQLite and compression archives on the SSD.
+Focused Clippy, Rust formatting and Markdown links passed.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-cli --test cli bundled_recipe_programs_compile_and_run_offline -- --exact
+./scripts/cargo test --locked --offline -p scatto-cli --test cli mcp_stdio_exposes_only_implemented_read_only_tools -- --exact
+./scripts/cargo test --locked --offline -p scatto-cli --lib catalog_covers_every_visible_leaf_command
+./scripts/cargo test --locked --offline -p scatto-cli --all-targets
+./scripts/cargo clippy --locked --offline -p scatto-cli --all-targets -- -D warnings
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+```
+
 ## BE-03 checked Array concatenation (D217 / ADR 0181)
 
 `5bf6119` adds [`std.array.concat<T>`](adr/0181-be03-array-concat.md) and
@@ -97,8 +126,8 @@ All commands exited 0. The stdio test verifies CLI answer parity, schema,
 limits, revision and root errors, and reads without project changes. All 133
 CLI integration tests also passed on the preceding base `6a9bac9`. The
 workspace run on that base was stopped after `std.array.slice` reached main.
-The combined tree has the focused checks above. Verified recipe tooling
-remains open under X2.3.
+The combined tree has the focused checks above. D219 adds the separate
+verified recipe catalog.
 
 ## BE-03 checked Array slices (D214 / ADR 0178)
 
