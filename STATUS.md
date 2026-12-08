@@ -1,5 +1,43 @@
 # Implementation status
 
+## BE-03 checked Array concatenation (D217 / ADR 0181)
+
+`5bf6119` adds [`std.array.concat<T>`](adr/0181-be03-array-concat.md) and
+runtime ABI 0.59.0. Two nonempty arrays of the same type produce an immutable
+result with the left elements followed by the right elements. Empty operands
+can reuse the other array. The runtime validates both source layouts and
+checks the destination cap before allocating. An oversized result is
+`Err(CollectionError.Limit)`.
+
+The [source fixture](crates/scatto-cli/tests/fixtures/array-concat/src/main.sctt)
+checks both empty-operand paths, self-concatenation, input immutability and
+nested managed elements after the source values go out of scope. The native
+Release test enables GC stress. The checker fixture asserts error codes and
+spans for incompatible arrays, a non-array operand, an incompatible explicit
+element type and wrong arity. The runtime test checks that exceeding the cap
+produces a null result without increasing managed heap usage.
+
+On macOS arm64 with Rust 1.97.1, the three CLI/checker/runtime tests,
+the MIR lowering test, the ABI inventory and both P7 inventory checks
+passed. The focused Clippy check, Rust and fixture formatting, and
+Markdown link checks passed.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-types -p scatto-cli --test checking --test cli array_concat -- --test-threads=1
+./scripts/cargo test --locked --offline -p scatto-runtime --lib array_concat_rejects_oversized_results_before_allocation
+./scripts/cargo test --locked --offline -p scatto-mir --test m3_2 container_operations_lower_to_verified_explicit_mir -- --exact
+./scripts/cargo test --locked --offline -p scatto-abi --lib tests::runtime_symbol_inventory_matches_docs_22 -- --exact
+./scripts/cargo test --locked --offline -p scatto-runtime --test p_ticket_docs p7_
+./scripts/cargo clippy --locked --offline -p scatto-types -p scatto-mir -p scatto-runtime -p scatto-cranelift --lib -- -D warnings
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+```
+
+In the SSD-backed OrbStack `linux/amd64` container using Rust 1.97.1
+and no external network, the first two Cargo commands above passed
+all three focused tests. BE-03 remains open for its other collection
+operations and iteration forms.
+
 ## BE-03 immutable Array reversal (D216 / ADR 0180)
 
 `72ed930` adds [`std.array.reverse<T>`](adr/0180-be03-array-reverse.md) under
