@@ -41,7 +41,7 @@ pub use manifest::{
 pub use packages::{
     add_dependency, export_locked_registry, fetch_dependencies, parse_add_argument,
     pin_native_adapter, registry_root, remove_dependency, unpin_native_adapter,
-    update_dependencies,
+    update_dependencies, validate_locked_adapter,
 };
 pub use permission::{PermissionError, Permissions, RunPolicy};
 pub use process::{PROCESS_OUTPUT_LIMIT, ProcessError, ProcessOutcome, run_with_timeout};

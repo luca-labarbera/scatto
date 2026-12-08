@@ -221,17 +221,24 @@ executes exactly the selected tests only when neither reporting flag is supplied
 Selection and conservative fallback are specified in ADR 0065.
 
 X1.1 adds the local offline subset of `scatto audit [--json] [--strict]`.
-ADR 0047 defines schema version 1 and rule version 1. The command validates the
+ADR 0047 defines schema version 1. The command validates the
 project manifest, lock presence/staleness, exact local-registry package
 identity, registry archive SHA-256 and structural safety, read-only cache
 archive/tree integrity, and canonical filesystem permission roots. It rejects
 roots that escape the project, grant the project root, are non-directory write
 roots, or overlap `src/` and `.scatto/`.
 
+Audit rule version 2 checks every pinned native adapter whose package is
+available in the verified cache. It uses the target in the lock to verify
+the manifest, artifact and declared ABI probe report. A mismatch produces
+`native_adapter.invalid`. The report lists `pinned_adapter_integrity` as
+incomplete when the lock or a pinned package cache entry is unavailable.
+See [ADR 0190](../adr/0190-audit-pinned-native-adapter-integrity.md).
+
 The command never contacts the network, executes project or toolchain code,
 fetches packages or repairs cache state. Normal mode exits 1 for high-severity
 findings and 0 for only medium warnings; `--strict` also fails on any finding
-or incomplete coverage. Advisory, license, SBOM, native-adapter, effect,
+or incomplete coverage. Advisory, license, SBOM, native-adapter trust, effect,
 network-policy and source-secret coverage remains explicitly `incomplete` in
 the JSON report. Archive inspection shares the bounded extraction scanner and
 does not create an extraction tree.

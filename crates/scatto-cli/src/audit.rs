@@ -2,7 +2,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use scatto_build::{Manifest, registry_root};
+use scatto_build::{Manifest, registry_root, validate_locked_adapter};
 use scatto_effects::Capability;
 use scatto_package::{
     LOCK_FILE_NAME, LockedPackage, Lockfile, PackageCache, PackageError, Registry,
@@ -13,7 +13,8 @@ use serde_json::{Value, json};
 use crate::EXIT_DIAGNOSTIC;
 
 const SCHEMA_VERSION: u32 = 1;
-const RULE_VERSION: u32 = 1;
+const RULE_VERSION: u32 = 2;
+const PINNED_ADAPTER_INTEGRITY: &str = "pinned_adapter_integrity";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Severity {
@@ -105,7 +106,7 @@ const COVERAGE_GAPS: &[CoverageGap] = &[
     },
     CoverageGap {
         area: "native_adapters",
-        reason: "No trusted native-adapter registry exists before X3.1.",
+        reason: "Native adapter approval, publisher trust and revocation are outside the local audit.",
     },
     CoverageGap {
         area: "effects",
@@ -122,9 +123,17 @@ const COVERAGE_GAPS: &[CoverageGap] = &[
 ];
 
 #[derive(Debug)]
+enum AdapterCoverage {
+    NotApplicable,
+    Checked,
+    Incomplete,
+}
+
+#[derive(Debug)]
 struct Report {
     strict: bool,
     findings: Vec<Finding>,
+    adapter_coverage: AdapterCoverage,
 }
 
 impl Report {
@@ -162,7 +171,14 @@ impl Report {
                 })
             })
             .collect::<Vec<_>>();
-        let not_performed = COVERAGE_GAPS
+        let mut performed = vec![
+            "manifest",
+            "lock",
+            "local_registry_hashes",
+            "package_cache",
+            "filesystem_permissions",
+        ];
+        let mut not_performed = COVERAGE_GAPS
             .iter()
             .map(|gap| {
                 json!({
@@ -171,6 +187,14 @@ impl Report {
                 })
             })
             .collect::<Vec<_>>();
+        match self.adapter_coverage {
+            AdapterCoverage::NotApplicable => {}
+            AdapterCoverage::Checked => performed.push(PINNED_ADAPTER_INTEGRITY),
+            AdapterCoverage::Incomplete => not_performed.push(json!({
+                "area": PINNED_ADAPTER_INTEGRITY,
+                "reason": "The project needs a readable lock and verified cache entries for all pinned adapters.",
+            })),
+        }
         json!({
             "schema_version": SCHEMA_VERSION,
             "rule_version": RULE_VERSION,
@@ -180,13 +204,7 @@ impl Report {
             "findings": findings,
             "coverage": {
                 "status": "incomplete",
-                "performed": [
-                    "manifest",
-                    "lock",
-                    "local_registry_hashes",
-                    "package_cache",
-                    "filesystem_permissions",
-                ],
+                "performed": performed,
                 "not_performed": not_performed,
             },
         })
@@ -248,12 +266,25 @@ pub(crate) fn inspect_json(root: &Path, manifest: &Manifest, strict: bool) -> Va
 fn inspect(root: &Path, manifest: &Manifest, strict: bool) -> Report {
     let mut findings = Vec::new();
     let lock = inspect_lock(root, manifest, &mut findings);
-    if let Some(lock) = &lock {
-        inspect_registry(root, lock, &mut findings);
-        inspect_cache(root, lock, &mut findings);
-    }
+    let adapter_coverage = match &lock {
+        Some(lock) => {
+            inspect_registry(root, lock, &mut findings);
+            let checked = inspect_cache(root, lock, &mut findings);
+            match lock.adapters().len() {
+                0 => AdapterCoverage::NotApplicable,
+                count if count == checked => AdapterCoverage::Checked,
+                _ => AdapterCoverage::Incomplete,
+            }
+        }
+        None if manifest.dependencies().is_empty() => AdapterCoverage::NotApplicable,
+        None => AdapterCoverage::Incomplete,
+    };
     inspect_permissions(root, manifest, &mut findings);
-    Report { strict, findings }
+    Report {
+        strict,
+        findings,
+        adapter_coverage,
+    }
 }
 
 fn inspect_lock(root: &Path, manifest: &Manifest, findings: &mut Vec<Finding>) -> Option<Lockfile> {
@@ -431,9 +462,9 @@ fn audit_registry_package(
     }
 }
 
-fn inspect_cache(root: &Path, lock: &Lockfile, findings: &mut Vec<Finding>) {
+fn inspect_cache(root: &Path, lock: &Lockfile, findings: &mut Vec<Finding>) -> usize {
     if lock.is_empty() {
-        return;
+        return 0;
     }
     let cache = match PackageCache::open_read_only(default_package_cache_root()) {
         Ok(cache) => cache,
@@ -450,47 +481,76 @@ fn inspect_cache(root: &Path, lock: &Lockfile, findings: &mut Vec<Finding>) {
                 ),
                 "Run `scatto fetch` before relying on cached package integrity.",
             ));
-            return;
+            return 0;
         }
     };
+    let mut checked_adapters = 0;
     for locked in lock.packages() {
         let subject = package_subject(locked);
-        if let Err(error) = cache.inspect_locked(locked) {
-            let (rule, severity, summary, remediation) = match &error {
-                PackageError::PackageNotFetched { .. } => (
-                    "cache.package_missing",
-                    Severity::Medium,
-                    "Locked package is not installed in the verified cache",
-                    "Run `scatto fetch`; this audit remains incomplete until the package is present.",
-                ),
-                PackageError::CacheCorrupt { .. }
-                | PackageError::UnsafeArchive(_)
-                | PackageError::ArchiveChecksumMismatch { .. } => (
-                    "cache.corrupt",
-                    Severity::High,
-                    "Cached package integrity verification failed",
-                    "Remove the corrupt cache entry through the supported fetch/cache workflow, then fetch it again.",
-                ),
-                _ => (
-                    "cache.unreadable",
-                    Severity::Medium,
-                    "Cached package cannot be inspected",
-                    "Repair cache access and rerun the audit.",
-                ),
-            };
+        let installed = match cache.inspect_locked(locked) {
+            Ok(installed) => installed,
+            Err(error) => {
+                let (rule, severity, summary, remediation) = match &error {
+                    PackageError::PackageNotFetched { .. } => (
+                        "cache.package_missing",
+                        Severity::Medium,
+                        "Locked package is not installed in the verified cache",
+                        "Run `scatto fetch`; this audit remains incomplete until the package is present.",
+                    ),
+                    PackageError::CacheCorrupt { .. }
+                    | PackageError::UnsafeArchive(_)
+                    | PackageError::ArchiveChecksumMismatch { .. } => (
+                        "cache.corrupt",
+                        Severity::High,
+                        "Cached package integrity verification failed",
+                        "Remove the corrupt cache entry through the supported fetch/cache workflow, then fetch it again.",
+                    ),
+                    _ => (
+                        "cache.unreadable",
+                        Severity::Medium,
+                        "Cached package cannot be inspected",
+                        "Repair cache access and rerun the audit.",
+                    ),
+                };
+                findings.push(
+                    Finding::new(
+                        rule,
+                        severity,
+                        "package_cache",
+                        summary,
+                        sanitize(error.to_string(), root),
+                        remediation,
+                    )
+                    .subject(subject),
+                );
+                continue;
+            }
+        };
+        let Some(adapter) = lock
+            .adapters()
+            .iter()
+            .find(|adapter| &adapter.package == locked.package())
+        else {
+            continue;
+        };
+        checked_adapters += 1;
+        if let Err(error) =
+            validate_locked_adapter(adapter, installed.root(), adapter.target.as_str())
+        {
             findings.push(
                 Finding::new(
-                    rule,
-                    severity,
+                    "native_adapter.invalid",
+                    Severity::High,
                     "package_cache",
-                    summary,
+                    "Pinned adapter failed integrity verification",
                     sanitize(error.to_string(), root),
-                    remediation,
+                    "Review the lock entry and pin a verified package version with matching adapter metadata.",
                 )
                 .subject(subject),
             );
         }
     }
+    checked_adapters
 }
 
 fn inspect_permissions(root: &Path, manifest: &Manifest, findings: &mut Vec<Finding>) {

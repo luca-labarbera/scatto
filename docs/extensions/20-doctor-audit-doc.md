@@ -11,10 +11,11 @@
 X1.1 implements only the offline local slice under ADR 0047: manifest/lock
 validation, exact local-registry archive hashes and structural checks,
 read-only cache integrity, and filesystem permission-root policy. Its schema is
-`schemas/extensions/audit-report.schema.json`, schema/rule version 1. It has
-no refresh, semantic-DB, advisory, license, SBOM, native-adapter, effect,
-network-policy or secret-scanning coverage; the JSON report lists those gaps and
-never claims a vulnerability-free result.
+`schemas/extensions/audit-report.schema.json` at schema version 1.
+[ADR 0190](../../adr/0190-audit-pinned-native-adapter-integrity.md) adds
+rule version 2 for pinned adapter integrity in verified package caches.
+The report retains incomplete coverage for advisory, license, SBOM,
+native-adapter trust, effect, network-policy and secret-scanning checks.
 
 ADR 0075 exposes the existing doctor and audit JSON contracts through the
 fixed-root MCP server as `scatto_doctor` and `scatto_audit`. Both are read-only,

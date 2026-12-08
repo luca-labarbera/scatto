@@ -1263,11 +1263,40 @@ fn adapter_export_registry_checks_probe_reports_and_replays_in_a_clean_cache() {
     ]));
     let lock = fs::read_to_string(publisher.root.join("scatto.lock")).unwrap();
     let project_manifest = fs::read_to_string(publisher.root.join("scatto.toml")).unwrap();
+    let audit = assert_ok(publisher.command_with_env(&["audit", "--json"], registry_env));
+    let audit_report: Value = serde_json::from_slice(&audit.stdout).unwrap();
+    validate_audit_schema(&audit_report);
+    assert_eq!(audit_report["rule_version"], 2);
+    assert_eq!(audit_report["overall"], "pass");
+    assert!(
+        audit_report["coverage"]["performed"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("pinned_adapter_integrity"))
+    );
 
     let exporter = TempProject::new("adapter-registry-export");
     exporter.source(SOURCE);
     exporter.write("scatto.toml", &project_manifest);
     exporter.write("scatto.lock", &lock);
+    let audit = assert_ok(exporter.command_with_env(&["audit", "--json"], registry_env));
+    let audit_report: Value = serde_json::from_slice(&audit.stdout).unwrap();
+    validate_audit_schema(&audit_report);
+    assert_eq!(audit_report["overall"], "warning");
+    assert!(
+        !audit_report["coverage"]["performed"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("pinned_adapter_integrity"))
+    );
+    assert!(
+        audit_report["coverage"]["not_performed"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|gap| gap["area"] == "pinned_adapter_integrity")
+    );
+    assert!(!exporter.root.join("home/packages").exists());
     assert_ok(exporter.command_with_env(
         &["adapter", "export-registry", "--out", "offline-registry"],
         registry_env,
@@ -1335,6 +1364,57 @@ fn adapter_export_registry_checks_probe_reports_and_replays_in_a_clean_cache() {
     assert_eq!(
         fs::read_to_string(exporter.root.join("scatto.lock")).unwrap(),
         stale_lock
+    );
+
+    let assert_invalid_audit = |project: &TempProject, registry: &Path, evidence: &str| {
+        let audit = project.command_with_env(
+            &["audit", "--json"],
+            &[("SCATTO_REGISTRY", registry.to_str().unwrap())],
+        );
+        assert_eq!(audit.status.code(), Some(1), "{audit:?}");
+        assert!(audit.stderr.is_empty());
+        let report: Value = serde_json::from_slice(&audit.stdout).unwrap();
+        validate_audit_schema(&report);
+        assert_eq!(report["overall"], "fail");
+        let findings = report["findings"].as_array().unwrap();
+        assert_eq!(findings.len(), 1, "{report}");
+        assert_eq!(findings[0]["rule"], "native_adapter.invalid");
+        assert_eq!(findings[0]["severity"], "high");
+        assert_eq!(findings[0]["source"], "package_cache");
+        assert_eq!(findings[0]["subject"], format!("{PACKAGE}@{VERSION}"));
+        assert!(findings[0]["evidence"].as_str().unwrap().contains(evidence));
+        assert!(
+            report["coverage"]["performed"]
+                .as_array()
+                .unwrap()
+                .contains(&serde_json::json!("pinned_adapter_integrity"))
+        );
+    };
+
+    assert_ok(exporter.command_with_env(
+        &["fetch"],
+        &[("SCATTO_REGISTRY", stale_registry.to_str().unwrap())],
+    ));
+    let cache_root = exporter.root.join("home/packages");
+    let cached_files = tree_fingerprint(&cache_root);
+    assert_invalid_audit(&exporter, &stale_registry, "abi_probe.manifest_sha256");
+    assert_eq!(tree_fingerprint(&cache_root), cached_files);
+    assert_eq!(
+        fs::read_to_string(exporter.root.join("scatto.lock")).unwrap(),
+        stale_lock
+    );
+
+    // The verified cache and report still match. Only the permission in the
+    // consumer lock has changed, which a manifest-only check would miss.
+    assert_eq!(lock.matches("native.library").count(), 1);
+    publisher.write(
+        "scatto.lock",
+        &lock.replace("native.library", "native.other"),
+    );
+    assert_invalid_audit(
+        &publisher,
+        &registry,
+        "manifest metadata differs from its lock entry",
     );
 }
 
@@ -3247,7 +3327,7 @@ fn mcp_stdio_exposes_only_implemented_read_only_tools() {
             .expect("audit structured content");
         validate_audit_schema(audit_value);
         assert_eq!(audit_value, &cli_audit_value);
-        assert_eq!(audit_value["rule_version"], 1);
+        assert_eq!(audit_value["rule_version"], 2);
         assert_eq!(audit_value["coverage"]["status"], "incomplete");
 
         let arguments = serde_json::from_value(serde_json::json!({
@@ -4367,7 +4447,7 @@ fn audit_json_is_deterministic_read_only_and_reports_incomplete_coverage() {
     let report: Value = serde_json::from_slice(&audit.stdout).unwrap();
     validate_audit_schema(&report);
     assert_eq!(report["schema_version"], 1);
-    assert_eq!(report["rule_version"], 1);
+    assert_eq!(report["rule_version"], 2);
     assert_eq!(report["offline"], true);
     assert_eq!(report["strict"], false);
     assert_eq!(report["overall"], "pass");

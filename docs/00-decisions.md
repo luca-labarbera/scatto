@@ -221,6 +221,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D223 | IMPLEMENTED | [ADR 0187](../adr/0187-native-adapter-abi-probe-reports.md) adds optional C ABI probe reports bound to the exact manifest bytes, archive digest, target and bridge ABI. Validation is offline and extensions preserve the runtime ABI and lockfile layout. |
 | D224 | IMPLEMENTED | [ADR 0188](../adr/0188-validate-native-adapters-on-registry-export.md) validates pinned native adapters from the copied package archives before publishing an offline registry index. The lock supplies the target and the build validator checks declared ABI probe reports. |
 | D225 | IMPLEMENTED | [ADR 0189](../adr/0189-extracted-toolchain-native-adapter-smoke.md) adds an offline replay of a pinned C ABI package with its probe report to the extracted-toolchain release smoke. The compiler must reject a missing cached dependency, then fetch, build and run with the pinned lock. |
+| D226 | IMPLEMENTED | [ADR 0190](../adr/0190-audit-pinned-native-adapter-integrity.md) adds offline audit of pinned adapter manifests, artifacts and ABI reports in verified cache trees. Rule version 2 reports invalid pins and missing integrity coverage through the existing CLI and MCP schema. |
 
 D064 implementation note: the first slice now also rejects live `using`
 resources across `await`, rejects resource-bearing async payloads, validates

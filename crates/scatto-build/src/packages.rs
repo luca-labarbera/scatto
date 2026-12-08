@@ -205,7 +205,10 @@ fn adapter_link_order(lock: &Lockfile) -> Result<Vec<&LockedNativeAdapter>, Pack
     Ok(ordered)
 }
 
-fn validate_locked_adapter(
+/// Checks a locked adapter in a verified package tree without executing it.
+/// The caller supplies the target to verify and the root of the package
+/// identified by the lock.
+pub fn validate_locked_adapter(
     adapter: &LockedNativeAdapter,
     package_root: &Path,
     target: &str,
