@@ -5,165 +5,211 @@ import std.io
 import std.json
 import std.text
 
-pub struct Token {
-    pub kind: String,
-    pub text: String,
-    pub byte_len: Int,
-    pub keyword: Bool,
+// Token kind, start and end byte, layout of the preceding gap, trimmable suffix length.
+type Token = (Int, Int, Int, Int, Int)
+// Replace the given byte range with newlines followed by spaces.
+type Edit = (Int, Int, Int, Int)
+
+pub struct Snapshot {
+    pub source_bytes: Int,
+    pub tokens: Array < Token >,
 }
 
-pub struct FormatPlan {
-    pub fragments: Array < String >,
-    pub trim_bytes: Int,
-    pub final_newline: Bool,
+enum Kind {
+    Comment,
+    LeftParen,
+    LeftBrace,
+    LeftBracket,
+    RightParen,
+    RightBrace,
+    RightBracket,
+    Separator,
+    Dot,
+    Question,
+    Hole,
+    Bang,
+    Minus,
+    Binary,
+    Ident,
+    Literal,
+    Underscore,
+    Effects,
+    Else,
+    Keyword,
+    Other,
 }
 
-fn opening(kind: String) -> Bool {
-    return kind == "L_PAREN" || kind == "L_BRACE" || kind == "L_BRACKET"
+// Keep the wire tags in sync with the Rust exporter.
+fn token_kind(tag: Int) -> Result < Kind, String > {
+    return match tag {
+        1 => Ok(Kind.Comment),
+        2 => Ok(Kind.LeftParen),
+        3 => Ok(Kind.LeftBrace),
+        4 => Ok(Kind.LeftBracket),
+        5 => Ok(Kind.RightParen),
+        6 => Ok(Kind.RightBrace),
+        7 => Ok(Kind.RightBracket),
+        8 => Ok(Kind.Separator),
+        9 => Ok(Kind.Dot),
+        10 => Ok(Kind.Question),
+        11 => Ok(Kind.Hole),
+        12 => Ok(Kind.Bang),
+        13 => Ok(Kind.Minus),
+        14 => Ok(Kind.Binary),
+        15 => Ok(Kind.Ident),
+        16 => Ok(Kind.Literal),
+        17 => Ok(Kind.Underscore),
+        18 => Ok(Kind.Effects),
+        19 => Ok(Kind.Else),
+        20 => Ok(Kind.Keyword),
+        21 => Ok(Kind.Other),
+        _ => Err("invalid token kind"),
+    }
 }
 
-fn closing(kind: String) -> Bool {
-    return kind == "R_PAREN" || kind == "R_BRACE" || kind == "R_BRACKET"
+fn opening(kind: Kind) -> Bool {
+    return kind == Kind.LeftParen || kind == Kind.LeftBrace || kind == Kind.LeftBracket
 }
 
-fn comment(kind: String) -> Bool {
-    return kind == "LINE_COMMENT" || kind == "DOC_COMMENT" || kind == "BLOCK_COMMENT"
+fn closing(kind: Kind) -> Bool {
+    return kind == Kind.RightParen || kind == Kind.RightBrace || kind == Kind.RightBracket
 }
 
-fn scalar_or_name(kind: String) -> Bool {
-    return kind == "IDENT" || kind == "INT_LITERAL" || kind == "FLOAT_LITERAL" || kind == "STRING_LITERAL"
+fn wordlike(kind: Kind) -> Bool {
+    return kind == Kind.Ident || kind == Kind.Literal || kind == Kind.Underscore ||
+    kind == Kind.Effects || kind == Kind.Else || kind == Kind.Keyword
 }
 
-fn can_end_expression(kind: String) -> Bool {
-    return scalar_or_name(kind) || kind == "TRUE" || kind == "FALSE" || kind == "R_PAREN" ||
-    kind == "R_BRACKET" || kind == "QUESTION"
+fn can_end_expression(kind: Kind) -> Bool {
+    return kind == Kind.Ident || kind == Kind.Literal || kind == Kind.RightParen ||
+    kind == Kind.RightBracket || kind == Kind.Question
 }
 
-fn can_start_expression(kind: String) -> Bool {
-    return scalar_or_name(kind) || kind == "TRUE" || kind == "FALSE" || kind == "UNDERSCORE" ||
-    kind == "L_PAREN" || kind == "MINUS" || kind == "BANG" || kind == "QUESTION_QUESTION"
+fn can_start_expression(kind: Kind) -> Bool {
+    return kind == Kind.Ident || kind == Kind.Literal || kind == Kind.Underscore ||
+    kind == Kind.LeftParen || kind == Kind.Minus || kind == Kind.Bang || kind == Kind.Hole
 }
 
-fn binary(kind: String) -> Bool {
-    return kind == "EQ" || kind == "EQ_EQ" || kind == "BANG_EQ" || kind == "LT" || kind == "LT_EQ" ||
-    kind == "GT" || kind == "GT_EQ" || kind == "PLUS" || kind == "MINUS" || kind == "STAR" ||
-    kind == "SLASH" || kind == "PERCENT" || kind == "AMP_AMP" || kind == "PIPE_PIPE" ||
-    kind == "ARROW" || kind == "FAT_ARROW"
+fn binary(kind: Kind) -> Bool {
+    return kind == Kind.Binary || kind == Kind.Minus
 }
 
-fn separator(kind: String) -> Bool {
-    return kind == "COMMA" || kind == "SEMICOLON" || kind == "COLON"
-}
-
-fn needs_space(last: String, last_wordlike: Bool, last_unary: Bool, current: Token) -> Bool {
-    let kind = current.kind
-    if last == "" || (last_unary && can_start_expression(kind)) {
+fn needs_space(last: Kind, last_unary: Bool, kind: Kind) -> Bool {
+    if last_unary && can_start_expression(kind) {
         return false
     }
-    if closing(kind) || separator(kind) || kind == "DOT" || kind == "QUESTION" {
+    if closing(kind) || kind == Kind.Separator || kind == Kind.Dot || kind == Kind.Question {
         return false
     }
-    if opening(last) || last == "DOT" {
+    if opening(last) || last == Kind.Dot {
         return false
     }
-    if (last == "R_BRACE" && kind == "ELSE") || kind == "QUESTION_QUESTION" || (kind == "BANG" && last_wordlike) {
+    if (last == Kind.RightBrace && kind == Kind.Else) || kind == Kind.Hole ||
+    (kind == Kind.Bang && wordlike(last)) {
         return true
     }
-    if kind == "L_PAREN" {
-        return last != "IDENT"
+    if kind == Kind.LeftParen {
+        return last != Kind.Ident
     }
-    if kind == "L_BRACKET" {
-        return last == "EFFECTS"
+    if kind == Kind.LeftBracket {
+        return last == Kind.Effects
     }
-    if kind == "L_BRACE" {
-        return last != "L_BRACE"
+    if kind == Kind.LeftBrace {
+        return true
     }
-    return binary(last) || binary(kind) || separator(last) ||
-    (last_wordlike && (current.keyword || scalar_or_name(kind) || kind == "UNDERSCORE"))
+    return binary(last) || binary(kind) || last == Kind.Separator || (wordlike(last) && wordlike(kind))
 }
 
-fn trailing_space_or_newline(fragment: String, byte_len: Int) -> Int {
-    let mut end = byte_len
-    while end > 0 {
-        let trimmable = match text.slice_bytes(fragment, end - 1, end) {
-            Ok(value) => value == " " || value == "\n",
-            Err(_) => false,
-        }
-        if !trimmable {
-            break
-        }
-        end = end - 1
+fn format_tokens(snapshot: Snapshot) -> Result < Array < Array < Edit > >, String > {
+    let source_bytes = snapshot.source_bytes
+    if source_bytes < 0 || source_bytes > 4194304 {
+        return Err("invalid source byte length")
     }
-    return byte_len - end
-}
 
-fn format_tokens(tokens: Array < Token >) -> FormatPlan {
-    let mut fragments: Array < String > = array.empty()
+    // Bound the bytes copied by each append to an immutable edit array.
+    let mut batches: Array < Array < Edit > > = array.empty()
+    let mut edits: Array < Edit > = array.empty()
     let mut depth = 0
-    let mut at_line_start = true
-    let mut newline_run = 0
-    let mut last_kind = ""
-    let mut last_wordlike = false
+    let mut last_kind: Option < Kind > = None
     let mut last_unary = false
     let mut after_comment = false
-    let mut tail = 0
-    let mut has_content = false
+    let mut previous_end = 0
+    let mut previous_tail = 0
 
-    for token in tokens {
-        let kind = token.kind
-        if kind == "WHITESPACE" {
-            continue
+    for token in snapshot.tokens {
+        let tag = token.0
+        let start = token.1
+        let end = token.2
+        let gap = token.3
+        let tail = token.4
+        if start < previous_end || end <= start || end > source_bytes || tail < 0 || tail >= end - start {
+            return Err("invalid token range")
         }
-        if kind == "NEWLINE" {
-            if !array.is_empty(fragments) {
-                if newline_run < 2 {
-                    fragments = array.push(fragments, "\n")
-                    tail = tail + 1
-                    newline_run = newline_run + 1
-                }
-                at_line_start = true
-                after_comment = false
-            }
-            continue
+        let kind = token_kind(tag)?
+        let gap_bytes = start - previous_end
+        let actual_lines = match gap >= 0 {
+            true => gap,
+            false => -1 - gap,
+        }
+        if actual_lines > gap_bytes {
+            return Err("invalid token gap")
         }
 
-        let is_comment = comment(kind)
         if closing(kind) && depth > 0 {
             depth = depth - 1
         }
-        if at_line_start {
-            let mut indent = depth
-            while indent > 0 {
-                fragments = array.push(fragments, "    ")
-                tail = tail + 4
-                indent = indent - 1
+        let mut lines = 0
+        let mut spaces = 0
+        if previous_end == 0 || actual_lines > 0 {
+            if previous_end != 0 {
+                lines = match actual_lines > 2 {
+                    true => 2,
+                    false => actual_lines,
+                }
             }
-        } else if tail == 0 && (is_comment || after_comment || needs_space(last_kind, last_wordlike, last_unary, token)) {
-            fragments = array.push(fragments, " ")
-            tail = 1
+            spaces = depth * 4
+        } else if previous_tail == 0 {
+            let separates = match last_kind {
+                Some(last) => needs_space(last, last_unary, kind),
+                None => false,
+            }
+            if kind == Kind.Comment || after_comment || separates {
+                spaces = 1
+            }
         }
 
-        fragments = array.push(fragments, token.text)
-        let token_tail = trailing_space_or_newline(token.text, token.byte_len)
-        if token_tail < token.byte_len {
-            has_content = true
-            tail = token_tail
-        } else {
-            tail = tail + token_tail
+        if gap != lines || gap_bytes != lines + spaces {
+            edits = array.push(edits, (previous_end, start, lines, spaces))
+            if array.len(edits) == 128 {
+                batches = array.push(batches, edits)
+                edits = array.empty()
+            }
         }
-        at_line_start = false
-        newline_run = 0
-        after_comment = is_comment
-        if !is_comment {
-            last_unary = kind == "BANG" || (kind == "MINUS" && !can_end_expression(last_kind))
-            last_kind = kind
-            last_wordlike = token.keyword || scalar_or_name(kind) || kind == "UNDERSCORE"
+        previous_end = end
+        previous_tail = tail
+        after_comment = kind == Kind.Comment
+        if !after_comment {
+            let prior_ends = match last_kind {
+                Some(last) => can_end_expression(last),
+                None => false,
+            }
+            last_unary = kind == Kind.Bang || (kind == Kind.Minus && !prior_ends)
+            last_kind = Some(kind)
             if opening(kind) {
                 depth = depth + 1
             }
         }
     }
-    return FormatPlan {fragments: fragments, trim_bytes: tail, final_newline: has_content}
+
+    if previous_end > 0 {
+        edits = array.push(edits, (previous_end - previous_tail, source_bytes, 1, 0))
+    } else if source_bytes > 0 {
+        edits = array.push(edits, (0, source_bytes, 0, 0))
+    }
+    if !array.is_empty(edits) {
+        batches = array.push(batches, edits)
+    }
+    return Ok(batches)
 }
 
 fn render(path: String) -> Result < String, String > effects [FileRead] {
@@ -175,11 +221,11 @@ fn render(path: String) -> Result < String, String > effects [FileRead] {
         Ok(source) => Ok(source),
         Err(_) => Err("token snapshot is not UTF-8"),
     }
-    let tokens: Result < Array < Token >, String > = match json.decode < Array < Token > > (decoded?) {
+    let snapshot: Result < Snapshot, String > = match json.decode < Snapshot > (decoded?) {
         Ok(value) => Ok(value),
         Err(_) => Err("invalid token snapshot"),
     }
-    return match json.encode(format_tokens(tokens?)) {
+    return match json.encode(format_tokens(snapshot?)?) {
         Ok(value) => Ok(value),
         Err(_) => Err("cannot encode the format plan"),
     }
@@ -193,7 +239,8 @@ fn print_plan(path: String) -> Unit effects [Console, FileRead] {
 }
 
 fn main() -> Unit effects [Console, Env, FileRead] {
-    let _ = match array.get(env.args(), 0) {
+    let args: Array < String > = env.args()
+    let _ = match array.get(args, 0) {
         Some(path) => print_plan(path),
         None => io.print("expected a token snapshot path"),
     }

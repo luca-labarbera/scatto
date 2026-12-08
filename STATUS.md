@@ -1,5 +1,32 @@
 # Implementation status
 
+## Formatter prototype with compact edits
+
+The [Scatto formatter experiment](tools/scatto-formatter/README.md) now
+represents tokens as byte ranges with numeric kinds and whitespace metadata.
+Scatto emits edits in batches of 128, which bounds copying when appending to
+each array. The consumer checks ranges, rejects edits to token text and caps
+formatted output at 64 MiB.
+
+On macOS arm64, Scatto 0.3.0 matched the Rust formatter byte for byte on eight
+fixtures and on a second pass. Invalid syntax and overlapping token ranges
+were rejected. A separate test with 260 comment lines preserved byte parity
+under GC stress across three edit batches.
+
+Apple M4 Pro, Scatto 0.3.0 (ABI 0.53.0), release renderers and Rust exporters,
+warm caches and eight interleaved samples per path. Prototype times include
+export, rendering with the prebuilt binary and application of the edits.
+The large workload was generated from 1,000 functions.
+
+| Source | Rust CLI median | Original prototype | Compact, unbatched | Compact, batched |
+|---|---:|---:|---:|---:|
+| 6,429 bytes | 11.73 ms | 24.15 ms | 10.56 ms | 10.16 ms |
+| 79,890 bytes | 50.09 ms | 4,386.70 ms | 270.54 ms | 57.00 ms |
+
+For the large source, the snapshot fell from 2,222,891 to 511,002 bytes.
+The largest per-process peak RSS, in median across samples, was 20.29 MiB
+for the batched prototype and 8.34 MiB for the Rust CLI.
+
 ## Formatter prototype in Scatto
 
 [`tools/scatto-formatter`](tools/scatto-formatter/README.md) runs indentation,
