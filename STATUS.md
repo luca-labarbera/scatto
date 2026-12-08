@@ -1,5 +1,41 @@
 # Implementation status
 
+## BE-03 immutable Map value snapshots (D218 / ADR 0182)
+
+`aa88e8f` adds [`std.map.values<K, V>`](adr/0182-be03-map-values.md) with
+runtime ABI 0.60.0. It produces an immutable Array of the live values in
+insertion order. Replacing a key updates its existing position. The runtime
+validates Map geometry and copies the concrete value layout into one
+managed Array allocation.
+
+The [source fixture](crates/scatto-cli/tests/fixtures/map-values/src/main.sctt)
+covers empty Maps, replacement and the original snapshot, zero-sized values,
+and management of nested values under GC stress after the Map leaves scope.
+The checker verifies exact diagnostic spans for bad operands and arity.
+
+On macOS arm64 with Rust 1.97.1, the native Release fixture and checker
+test passed, as did MIR lowering and focused Clippy. The ABI and P7 symbol
+inventories and the Map length/key geometry tests passed on the same
+runtime. Rust and fixture formatting and Markdown link checks passed.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-types -p scatto-cli --test map_keys --test cli map_values -- --test-threads=1
+./scripts/cargo test --locked --offline -p scatto-mir --test m3_2 container_operations_lower_to_verified_explicit_mir -- --exact
+./scripts/cargo test --locked --offline -p scatto-abi --lib tests::runtime_symbol_inventory_matches_docs_22 -- --exact
+./scripts/cargo test --locked --offline -p scatto-runtime --test p_ticket_docs p7_
+./scripts/cargo test --locked --offline -p scatto-runtime --lib rejects_a_logical_length_past_entry_capacity
+./scripts/cargo clippy --locked --offline -p scatto-mir -p scatto-cranelift --lib -- -D warnings
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+```
+
+In the SSD-backed OrbStack `linux/amd64` container using Rust 1.97.1
+and no external network, the first Cargo command above passed both tests.
+After rebasing onto `8d27e08`, the native Release fixture passed again
+on macOS with `cargo test -p scatto-cli --test cli map_values_preserves_insertion_order_and_managed_values -- --exact`.
+The runtime, verifier, codegen and fixture match the Linux-tested tree.
+BE-03 remains open for its other collection APIs and iteration forms.
+
 ## X2.3 bundled verified recipes (D219 / ADR 0183)
 
 `5114298` adds [`scatto_recipe`](adr/0183-mcp-verified-recipes.md) and
