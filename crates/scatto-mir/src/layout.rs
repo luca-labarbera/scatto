@@ -213,7 +213,8 @@ impl Layouts {
                             roots.insert(*key);
                             roots.insert(*value);
                         }
-                        crate::Inst::MapValues { array_type, .. } => {
+                        crate::Inst::MapValues { array_type, .. }
+                        | crate::Inst::MapEntries { array_type, .. } => {
                             roots.insert(*array_type);
                         }
                         crate::Inst::TaskCreate { payload, .. }

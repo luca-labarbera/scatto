@@ -26,6 +26,43 @@ fn assert_error_at(source: &str, result: &CheckResult, code: DiagnosticCode, nee
 }
 
 #[test]
+fn map_entries_reports_operand_and_arity_spans() {
+    for (call, code, target) in [
+        ("map.entries(false)", DiagnosticCode::E2001, "false"),
+        (
+            "map.entries<Int, Int>(entries)",
+            DiagnosticCode::E2001,
+            "entries",
+        ),
+        (
+            "map.entries(entries, 0)",
+            DiagnosticCode::E2006,
+            "map.entries(entries, 0)",
+        ),
+    ] {
+        let binding = if call.contains("entries)") || call.contains("entries,") {
+            "entries"
+        } else {
+            "_entries"
+        };
+        let source = format!(
+            "import std.map\nfn probe({binding}: Map<Int, String>) -> Unit {{\n    let _pairs = {call}\n}}\n"
+        );
+        let result = check_one(&source);
+        let diagnostics = result
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .map(|d| {
+                let span = d.primary.as_ref().expect("primary span");
+                (d.code, &source[span.start_byte()..span.end_byte()])
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(diagnostics, [(code, target)], "{call}");
+    }
+}
+
+#[test]
 fn map_values_rejects_non_maps_explicit_type_mismatches_and_wrong_arity() {
     for (call, code, target) in [
         ("map.values(false)", DiagnosticCode::E2001, "false"),

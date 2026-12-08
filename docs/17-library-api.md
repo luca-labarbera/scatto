@@ -33,6 +33,7 @@ std.map.len<K: Hash,V>(m: Map<K,V>) -> Int
 std.map.is_empty<K: Hash,V>(m: Map<K,V>) -> Bool
 std.map.keys<K: Hash,V>(m: Map<K,V>) -> Array<K>
 std.map.values<K: Hash,V>(m: Map<K,V>) -> Array<V>
+std.map.entries<K: Hash,V>(m: Map<K,V>) -> Array<(K,V)>
 std.map.get<K: Hash,V>(m: Map<K,V>, key: K) -> Option<V>
 std.map.contains_key<K: Hash,V>(m: Map<K,V>, key: K) -> Bool
 std.map.insert<K: Hash,V>(m: Map<K,V>, key: K, value: V) -> Map<K,V>
@@ -55,6 +56,9 @@ allocation cap returns `CollectionError.Limit`.
 
 D218 adds pure `map.values`. A replacement supplies the current value at
 the key’s original insertion position. The values form an immutable array.
+
+D220 adds pure `map.entries` for immutable `(K, V)` pairs in the same
+insertion order, with the retained key and current value.
 
 D210 adds `decode_http`. Copy the values with
 `http.response_header_values(response, "content-type")` before awaiting

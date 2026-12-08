@@ -1199,3 +1199,11 @@ Map geometry and checks value size and alignment against the destination
 descriptor. The caller roots the Map throughout allocation and supplies the
 exact static descriptor for its value Array, including the GC root layout.
 Only the value slots of live entries are copied, in insertion order.
+
+## Map entry snapshots (ABI 0.61.0, D220)
+
+`scatto_rt_map_entries(Map*, ArrayDescriptor*) -> Array*` validates the live
+Map geometry and tuple size and alignment. The caller roots the Map through
+allocation and supplies the exact static descriptor for `Array<(K,V)>`.
+The runtime copies each retained key and current value into its tuple field
+in insertion order.

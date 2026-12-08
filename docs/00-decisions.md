@@ -217,6 +217,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D217 | IMPLEMENTED | [ADR 0181](../adr/0181-be03-array-concat.md) adds pure `std.array.concat` with pre-allocation checks and the closed `CollectionError.Limit` variant. Runtime ABI 0.59.0 adds one entry. |
 | D218 | IMPLEMENTED | [ADR 0182](../adr/0182-be03-map-values.md) adds pure `std.map.values`, an immutable snapshot in insertion order. Runtime ABI 0.60.0 adds one entry. |
 | D219 | IMPLEMENTED | [ADR 0183](../adr/0183-mcp-verified-recipes.md) adds bundled verified examples through `scatto recipes search/show` and the read-only MCP tool `scatto_recipe`. Entries carry executable source, expected output and native fixture evidence. |
+| D220 | IMPLEMENTED | [ADR 0184](../adr/0184-be03-map-entries.md) adds pure `std.map.entries`, an immutable snapshot of key/value pairs in insertion order. Runtime ABI 0.61.0 adds one entry. |
 
 D064 implementation note: the first slice now also rejects live `using`
 resources across `await`, rejects resource-bearing async payloads, validates
