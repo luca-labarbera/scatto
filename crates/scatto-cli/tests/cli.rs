@@ -936,7 +936,7 @@ fn version_json_is_machine_readable_and_clean() {
         ["abi", "compiler", "edition", "schema", "std", "target"]
     );
     assert_eq!(object["compiler"], "0.3.0");
-    assert_eq!(object["abi"], "0.58.0");
+    assert_eq!(object["abi"], "0.59.0");
     assert_eq!(object["std"], "0.3.0");
     assert_eq!(object["schema"], 1);
     assert_eq!(object["edition"], "2026");
@@ -3306,6 +3306,22 @@ fn array_reverse_preserves_original_order_and_managed_elements() {
 }
 
 #[test]
+fn array_concat_joins_immutable_arrays_and_preserves_managed_values() {
+    let project = TempProject::new("array-concat");
+    project.source(include_str!("fixtures/array-concat/src/main.sctt"));
+    let output = project.command_with_env(&["run", "--release"], &[("SCATTO_GC_STRESS", "1")]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "1\n1\n1\nprima\nè\nseconda\n€\nprima\nè\nseconda\n€\n"
+    );
+}
+
+#[test]
 fn regex_builtins_execute_natively_under_gc_stress() {
     let project = TempProject::new("regex-native");
     project.source(include_str!("fixtures/regex/src/main.sctt"));
@@ -3673,7 +3689,7 @@ fn doctor_json_reports_stable_checks_without_mutating_the_cache() {
     assert_eq!(report["schema"], 1);
     assert_eq!(report["overall"], "ok");
     assert_eq!(report["compiler"]["version"], "0.3.0");
-    assert_eq!(report["compiler"]["abi"], "0.58.0");
+    assert_eq!(report["compiler"]["abi"], "0.59.0");
     let checks = report["checks"].as_array().unwrap();
     let ids = checks
         .iter()

@@ -654,6 +654,7 @@ fn constructor_markdown(analysis: &Analysis, constructor: Constructor) -> String
         Constructor::CharsetError(variant) => {
             format!("```scatto\nCharsetError.{variant:?}\n```")
         }
+        Constructor::CollectionError => "```scatto\nCollectionError.Limit\n```".to_owned(),
         Constructor::IndexError(variant) => {
             format!("```scatto\nIndexError.{variant:?}\n```")
         }

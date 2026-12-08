@@ -1123,6 +1123,7 @@ fn instruction_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::ArraySet { result, .. }
         | Inst::ArraySlice { result, .. }
         | Inst::ArrayReverse { result, .. }
+        | Inst::ArrayConcat { result, .. }
         | Inst::ArrayLen { result, .. }
         | Inst::ArrayEmpty { result, .. }
         | Inst::MapEmpty { result, .. }

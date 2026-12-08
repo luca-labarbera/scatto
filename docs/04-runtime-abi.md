@@ -1183,3 +1183,11 @@ the requested half-open range.
 returns the elements in reverse order. The caller roots the input through
 the call. The result uses the same element descriptor, and trivial inputs
 can reuse the original value.
+
+## Checked Array concatenation (ABI 0.59.0, D217)
+
+`scatto_rt_array_concat(Array*, Array*) -> Array*` validates the two live
+array payloads and their shared descriptor. The caller roots both operands
+through allocation. A null result maps to `CollectionError.Limit` (tag 0).
+The payload cap is checked before allocation, counting at least one byte
+per element for a zero-sized layout.

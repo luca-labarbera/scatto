@@ -27,6 +27,7 @@ std.array.push<T>(xs: Array<T>, x: T) -> Array<T>
 std.array.set<T>(xs: Array<T>, i: Int, x: T) -> Result<Array<T>, IndexError>
 std.array.slice<T>(xs: Array<T>, start: Int, end: Int) -> Result<Array<T>, IndexError>
 std.array.reverse<T>(xs: Array<T>) -> Array<T>
+std.array.concat<T>(left: Array<T>, right: Array<T>) -> Result<Array<T>, CollectionError>
 std.map.empty<K: Hash,V>() -> Map<K,V>
 std.map.len<K: Hash,V>(m: Map<K,V>) -> Int
 std.map.is_empty<K: Hash,V>(m: Map<K,V>) -> Bool
@@ -46,6 +47,10 @@ D214 adds the pure `array.slice` operation. The result contains elements from
 
 D216 adds pure `array.reverse`, preserving the source order for its aliases
 and returning the same elements in reverse order.
+
+D217 adds pure `array.concat`. It returns left elements followed by right
+elements and preserves both input arrays. A result above the managed
+allocation cap returns `CollectionError.Limit`.
 
 D210 adds `decode_http`. Copy the values with
 `http.response_header_values(response, "content-type")` before awaiting

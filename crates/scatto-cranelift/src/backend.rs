@@ -277,6 +277,7 @@ struct RuntimeIds {
     array_set: FuncId,
     array_slice: FuncId,
     array_reverse: FuncId,
+    array_concat: FuncId,
     array_set_unique: FuncId,
     map_empty: FuncId,
     map_len: FuncId,
@@ -400,6 +401,7 @@ struct RuntimeRefs {
     array_set: FuncRef,
     array_slice: FuncRef,
     array_reverse: FuncRef,
+    array_concat: FuncRef,
     array_set_unique: FuncRef,
     map_empty: FuncRef,
     map_len: FuncRef,
@@ -863,6 +865,7 @@ fn define_async_poll(
                 .declare_func_in_func(runtime_ids.array_push_unique, builder.func),
             array_set: module.declare_func_in_func(runtime_ids.array_set, builder.func),
             array_slice: module.declare_func_in_func(runtime_ids.array_slice, builder.func),
+            array_concat: module.declare_func_in_func(runtime_ids.array_concat, builder.func),
             array_reverse: module.declare_func_in_func(runtime_ids.array_reverse, builder.func),
             array_set_unique: module
                 .declare_func_in_func(runtime_ids.array_set_unique, builder.func),
@@ -1480,6 +1483,7 @@ fn collect_container_types(
         | TypeKind::TextError
         | TypeKind::CharsetError
         | TypeKind::IndexError
+        | TypeKind::CollectionError
         | TypeKind::FsError
         | TypeKind::EnvError
         | TypeKind::RandomError
@@ -2128,6 +2132,18 @@ fn instruction_result_type(
                 .ok_or_else(|| CodegenError::Internal("array.set result has no type".to_owned()))?;
             (*result, ty)
         }
+        Inst::ArrayConcat { result, left, .. } => {
+            let array_ty = values.get(left).copied().ok_or_else(|| {
+                CodegenError::Internal("array.concat argument has no inferred type".to_owned())
+            })?;
+            let ty = program
+                .types
+                .result_type(array_ty, Type::CollectionError)
+                .ok_or_else(|| {
+                    CodegenError::Internal("array.concat result has no type".to_owned())
+                })?;
+            (*result, ty)
+        }
         Inst::MapEmpty { result, key, value } => {
             let ty = program.types.map_type(*key, *value).ok_or_else(|| {
                 CodegenError::Internal("map.empty type is not registered".to_owned())
@@ -2382,6 +2398,7 @@ fn contains_managed(program: &Program, layouts: &Layouts, ty: Type) -> Result<bo
         | TypeKind::TextError
         | TypeKind::CharsetError
         | TypeKind::IndexError
+        | TypeKind::CollectionError
         | TypeKind::HtmlError
         | TypeKind::RegexError
         | TypeKind::CompressError
@@ -2558,6 +2575,7 @@ fn root_descriptor_node(
         | TypeKind::TextError
         | TypeKind::CharsetError
         | TypeKind::IndexError
+        | TypeKind::CollectionError
         | TypeKind::FsError
         | TypeKind::EnvError
         | TypeKind::RandomError
@@ -2786,6 +2804,7 @@ fn layout_descriptor_node(
         | TypeKind::TextError
         | TypeKind::CharsetError
         | TypeKind::IndexError
+        | TypeKind::CollectionError
         | TypeKind::FsError
         | TypeKind::EnvError
         | TypeKind::RandomError
@@ -3042,6 +3061,7 @@ fn define_mir_function(
                 .declare_func_in_func(runtime_ids.array_push_unique, builder.func),
             array_set: module.declare_func_in_func(runtime_ids.array_set, builder.func),
             array_slice: module.declare_func_in_func(runtime_ids.array_slice, builder.func),
+            array_concat: module.declare_func_in_func(runtime_ids.array_concat, builder.func),
             array_reverse: module.declare_func_in_func(runtime_ids.array_reverse, builder.func),
             array_set_unique: module
                 .declare_func_in_func(runtime_ids.array_set_unique, builder.func),
@@ -5253,7 +5273,7 @@ impl FunctionEmitter<'_, '_> {
                     .ins()
                     .call(callee, &[array, index, descriptor, element]);
                 let pointer = self.call_result(call)?;
-                let value = self.array_index_result(result_ty, pointer)?;
+                let value = self.array_result(result_ty, pointer)?;
                 self.define(*result, MachineValue::Aggregate(value), result_ty)
             }
             Inst::ArraySlice {
@@ -5280,7 +5300,7 @@ impl FunctionEmitter<'_, '_> {
                     .ins()
                     .call(self.runtime_refs.array_slice, &[array, start, end]);
                 let pointer = self.call_result(call)?;
-                let value = self.array_index_result(result_ty, pointer)?;
+                let value = self.array_result(result_ty, pointer)?;
                 self.define(*result, MachineValue::Aggregate(value), result_ty)
             }
             Inst::ArrayReverse { result, array } => {
@@ -5292,6 +5312,31 @@ impl FunctionEmitter<'_, '_> {
                     .call(self.runtime_refs.array_reverse, &[array]);
                 let value = self.call_result(call)?;
                 self.define(*result, MachineValue::Scalar(value), array_ty)
+            }
+            Inst::ArrayConcat {
+                result,
+                left,
+                right,
+            } => {
+                let array_ty = self.value_type(*left)?;
+                let result_ty = self
+                    .program
+                    .types
+                    .result_type(array_ty, Type::CollectionError)
+                    .ok_or_else(|| {
+                        CodegenError::Internal(
+                            "array.concat result type is not registered".to_owned(),
+                        )
+                    })?;
+                let left = self.scalar(*left)?;
+                let right = self.scalar(*right)?;
+                let call = self
+                    .builder
+                    .ins()
+                    .call(self.runtime_refs.array_concat, &[left, right]);
+                let pointer = self.call_result(call)?;
+                let value = self.array_result(result_ty, pointer)?;
+                self.define(*result, MachineValue::Aggregate(value), result_ty)
             }
             Inst::MapEmpty { result, key, value } => {
                 let map_ty = self.program.types.map_type(*key, *value).ok_or_else(|| {
@@ -8125,7 +8170,7 @@ impl FunctionEmitter<'_, '_> {
         Ok(base)
     }
 
-    fn array_index_result(
+    fn array_result(
         &mut self,
         result_ty: Type,
         pointer: cranelift_codegen::ir::Value,
@@ -8133,7 +8178,7 @@ impl FunctionEmitter<'_, '_> {
         let layout = self
             .layouts
             .layout(result_ty)
-            .ok_or_else(|| CodegenError::Internal("array index result has no layout".to_owned()))?;
+            .ok_or_else(|| CodegenError::Internal("array result has no layout".to_owned()))?;
         let slot = create_stack_slot(self.builder, layout);
         let base = self.builder.ins().stack_addr(types::I64, slot, 0);
         let success = self.builder.ins().icmp_imm_u(IntCC::NotEqual, pointer, 0);
@@ -8144,12 +8189,12 @@ impl FunctionEmitter<'_, '_> {
             .ins()
             .store(MemFlagsData::trusted(), tag, base, 0);
         let payload_offset = self.layouts.payload_offset(result_ty).ok_or_else(|| {
-            CodegenError::Internal("array index result payload has no offset".to_owned())
+            CodegenError::Internal("array result payload has no offset".to_owned())
         })?;
         let payload = self.builder.ins().iadd_imm_u(
             base,
             i64::try_from(payload_offset).map_err(|_| {
-                CodegenError::Internal("array index payload offset exceeds i64".to_owned())
+                CodegenError::Internal("array result payload offset exceeds i64".to_owned())
             })?,
         );
         self.builder
@@ -8660,6 +8705,13 @@ fn declare_runtime_imports(
             scatto_abi::RUNTIME_ARRAY_SLICE_SYMBOL,
             call_conv,
             &[types::I64, types::I64, types::I64],
+            Some(types::I64),
+        )?,
+        array_concat: import(
+            module,
+            scatto_abi::RUNTIME_ARRAY_CONCAT_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64],
             Some(types::I64),
         )?,
         array_reverse: import(
@@ -9466,6 +9518,7 @@ fn machine_type(program: &Program, ty: Type) -> Option<cranelift_codegen::ir::Ty
         | TypeKind::TextError
         | TypeKind::CharsetError
         | TypeKind::IndexError
+        | TypeKind::CollectionError
         | TypeKind::FsError
         | TypeKind::EnvError
         | TypeKind::RandomError
@@ -9493,6 +9546,7 @@ fn is_aggregate_type(program: &Program, ty: Type) -> bool {
         | TypeKind::TextError
         | TypeKind::CharsetError
         | TypeKind::IndexError
+        | TypeKind::CollectionError
         | TypeKind::FsError
         | TypeKind::EnvError
         | TypeKind::RandomError

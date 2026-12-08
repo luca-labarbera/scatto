@@ -64,6 +64,34 @@ fn check_accepts_typed_arithmetic_and_infers_let_types() {
 }
 
 #[test]
+fn array_concat_rejects_mismatched_operands_and_wrong_arity() {
+    for (call, code, span) in [
+        (
+            "array.concat(ints, array.empty<String>())",
+            DiagnosticCode::E2001,
+            "array.empty<String>()",
+        ),
+        ("array.concat(ints, false)", DiagnosticCode::E2001, "false"),
+        (
+            "array.concat<String>(ints, array.empty<String>())",
+            DiagnosticCode::E2001,
+            "ints",
+        ),
+        (
+            "array.concat(ints)",
+            DiagnosticCode::E2006,
+            "array.concat(ints)",
+        ),
+    ] {
+        let source = format!(
+            "import std.array\n\nfn probe(ints: Array<Int>) -> Unit {{\n    let _test = {call}\n}}\n"
+        );
+        let result = check(&analyze_one(&source));
+        assert_eq!(diagnostics(&source, &result), [(code, span)], "{call}");
+    }
+}
+
+#[test]
 fn array_reverse_reports_operand_and_arity_spans() {
     for (call, code, span) in [
         ("array.reverse(7)", DiagnosticCode::E2001, "7"),

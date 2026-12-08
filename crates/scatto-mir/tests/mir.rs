@@ -374,6 +374,7 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
                 | Inst::ArraySet { result, .. }
                 | Inst::ArraySlice { result, .. }
                 | Inst::ArrayReverse { result, .. }
+                | Inst::ArrayConcat { result, .. }
                 | Inst::MapEmpty { result, .. }
                 | Inst::MapLen { result, .. }
                 | Inst::MapKeys { result, .. }

@@ -148,6 +148,7 @@ impl Type {
     pub const UnitHttpResult: Self = Self(134);
     pub const CompressError: Self = Self(135);
     pub const BytesCompressResult: Self = Self(136);
+    pub const CollectionError: Self = Self(137);
 
     pub const Int: Self = Self::I64;
     pub const Float: Self = Self::F64;
@@ -251,6 +252,7 @@ pub enum TypeKind {
     TextError,
     CharsetError,
     IndexError,
+    CollectionError,
     Resource(ResourceKind),
     FsError,
     EnvError,
@@ -778,6 +780,7 @@ impl Default for TypeTable {
                 Type::BytesCompressResult,
                 TypeKind::Result(Type::Bytes, Type::CompressError),
             ),
+            (Type::CollectionError, TypeKind::CollectionError),
         ] {
             table.insert_fixed(id, kind);
         }
@@ -862,6 +865,7 @@ impl TypeTable {
             | TypeKind::Bytes
             | TypeKind::TextError
             | TypeKind::CharsetError
+            | TypeKind::CollectionError
             | TypeKind::IndexError
             | TypeKind::FsError
             | TypeKind::EnvError
@@ -951,6 +955,7 @@ impl TypeTable {
             | TypeKind::Bytes
             | TypeKind::TextError
             | TypeKind::CharsetError
+            | TypeKind::CollectionError
             | TypeKind::IndexError
             | TypeKind::FsError
             | TypeKind::EnvError
@@ -1020,6 +1025,7 @@ impl TypeTable {
             | TypeKind::Bytes
             | TypeKind::TextError
             | TypeKind::CharsetError
+            | TypeKind::CollectionError
             | TypeKind::IndexError
             | TypeKind::FsError
             | TypeKind::EnvError
@@ -1093,6 +1099,7 @@ impl TypeTable {
             | TypeKind::Bytes
             | TypeKind::TextError
             | TypeKind::CharsetError
+            | TypeKind::CollectionError
             | TypeKind::IndexError => ty,
             TypeKind::FsError
             | TypeKind::EnvError
@@ -1168,6 +1175,7 @@ impl TypeTable {
             TypeKind::TextError => "TextError".to_owned(),
             TypeKind::CharsetError => "CharsetError".to_owned(),
             TypeKind::IndexError => "IndexError".to_owned(),
+            TypeKind::CollectionError => "CollectionError".to_owned(),
             TypeKind::Resource(ResourceKind::ReadFile) => "ReadFile".to_owned(),
             TypeKind::Resource(ResourceKind::Response) => "Response".to_owned(),
             TypeKind::Resource(ResourceKind::Server) => "Server".to_owned(),

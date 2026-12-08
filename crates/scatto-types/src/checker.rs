@@ -502,6 +502,7 @@ fn type_weight(types: &TypeTable, ty: Type, depth: usize) -> usize {
         | TypeKind::TextError
         | TypeKind::CharsetError
         | TypeKind::IndexError
+        | TypeKind::CollectionError
         | TypeKind::FsError
         | TypeKind::EnvError
         | TypeKind::RandomError
@@ -641,6 +642,7 @@ impl CallInference {
             | TypeKind::TextError
             | TypeKind::CharsetError
             | TypeKind::IndexError
+            | TypeKind::CollectionError
             | TypeKind::FsError
             | TypeKind::EnvError
             | TypeKind::RandomError
@@ -690,6 +692,7 @@ fn type_is_concrete(types: &TypeTable, ty: Type) -> bool {
         | TypeKind::TextError
         | TypeKind::CharsetError
         | TypeKind::IndexError
+        | TypeKind::CollectionError
         | TypeKind::FsError
         | TypeKind::EnvError
         | TypeKind::RandomError
@@ -823,6 +826,7 @@ fn preflight_json_codec_type(
         | TypeKind::TextError
         | TypeKind::CharsetError
         | TypeKind::IndexError
+        | TypeKind::CollectionError
         | TypeKind::Resource(_)
         | TypeKind::FsError
         | TypeKind::EnvError
@@ -1165,6 +1169,7 @@ fn validate_json_codec_type(
         | TypeKind::TextError
         | TypeKind::CharsetError
         | TypeKind::IndexError
+        | TypeKind::CollectionError
         | TypeKind::FsError
         | TypeKind::EnvError
         | TypeKind::RandomError
@@ -2977,14 +2982,21 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 }
                 self.finish_constructor(constructor, Vec::new(), Ty::Known(Type::CharsetError))
             }
-            Constructor::IndexError(_) => {
+            Constructor::IndexError(_) | Constructor::CollectionError => {
+                let error_type = match constructor {
+                    Constructor::CollectionError => Type::CollectionError,
+                    _ => Type::IndexError,
+                };
                 if !arguments.is_empty() {
                     self.constructor_arity(0, arguments.len(), span);
                 }
                 if !type_arguments.is_empty() {
                     self.diagnostics.push(Diagnostic::error(
                         DiagnosticCode::E2006,
-                        "IndexError does not accept type arguments",
+                        format!(
+                            "{} does not accept type arguments",
+                            self.types.name(error_type)
+                        ),
                         Some(span.clone()),
                     ));
                 }
@@ -2993,14 +3005,9 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                         .public()
                         .is_some_and(|ty| type_is_concrete(self.types, ty))
                 {
-                    self.expect_type(
-                        Ty::Known(Type::IndexError),
-                        expected,
-                        span,
-                        "constructor result",
-                    );
+                    self.expect_type(Ty::Known(error_type), expected, span, "constructor result");
                 }
-                self.finish_constructor(constructor, Vec::new(), Ty::Known(Type::IndexError))
+                self.finish_constructor(constructor, Vec::new(), Ty::Known(error_type))
             }
             Constructor::FsError(_) => {
                 if !arguments.is_empty() {
@@ -4846,8 +4853,12 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     None
                 }
             }
-            Constructor::IndexError(_) => {
-                if matches!(self.types.kind(expected_type), TypeKind::IndexError) {
+            Constructor::IndexError(_) | Constructor::CollectionError => {
+                let error_type = match target {
+                    Constructor::CollectionError => Type::CollectionError,
+                    _ => Type::IndexError,
+                };
+                if expected_type == error_type {
                     Some(Vec::new())
                 } else {
                     self.invalid_pattern(expected, span);
@@ -5259,6 +5270,12 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                         Vec::new(),
                     ),
                 ],
+                rest,
+                budget,
+            ),
+            TypeKind::CollectionError => self.constructor_rows_exhaustive(
+                rows,
+                &[(Constructor::CollectionError, Vec::new())],
                 rest,
                 budget,
             ),
@@ -6528,12 +6545,15 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             | BuiltinFunction::ArrayPush
             | BuiltinFunction::ArraySet
             | BuiltinFunction::ArraySlice
-            | BuiltinFunction::ArrayReverse => {
+            | BuiltinFunction::ArrayReverse
+            | BuiltinFunction::ArrayConcat => {
                 let arity = match function {
                     BuiltinFunction::ArrayLen
                     | BuiltinFunction::ArrayIsEmpty
                     | BuiltinFunction::ArrayReverse => 1,
-                    BuiltinFunction::ArrayGet | BuiltinFunction::ArrayPush => 2,
+                    BuiltinFunction::ArrayGet
+                    | BuiltinFunction::ArrayPush
+                    | BuiltinFunction::ArrayConcat => 2,
                     BuiltinFunction::ArraySet | BuiltinFunction::ArraySlice => 3,
                     _ => unreachable!("matched array builtin"),
                 };
@@ -6558,7 +6578,9 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     });
                 let element = if matches!(
                     function,
-                    BuiltinFunction::ArraySlice | BuiltinFunction::ArrayReverse
+                    BuiltinFunction::ArraySlice
+                        | BuiltinFunction::ArrayReverse
+                        | BuiltinFunction::ArrayConcat
                 ) {
                     explicit_element.or(inferred_element)
                 } else {
@@ -6589,8 +6611,8 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     return ExprKindDraft::Invalid;
                 }
                 let mut checked = Vec::with_capacity(arguments.len());
+                let array_type = self.types.array(element);
                 if let Some(first) = first {
-                    let array_type = self.types.array(element);
                     self.expect_type(
                         first.ty,
                         Ty::Known(array_type),
@@ -6606,6 +6628,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                         BuiltinFunction::ArraySet if index == 1 => Some(Ty::Known(Type::Int)),
                         BuiltinFunction::ArraySet if index == 2 => Some(Ty::Known(element)),
                         BuiltinFunction::ArraySlice => Some(Ty::Known(Type::Int)),
+                        BuiltinFunction::ArrayConcat if index == 1 => Some(Ty::Known(array_type)),
                         _ => None,
                     };
                     let checked_argument =
@@ -6620,12 +6643,14 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     }
                     checked.push(checked_argument);
                 }
-                let array_type = self.types.array(element);
                 let return_type = match function {
                     BuiltinFunction::ArrayLen => Type::Int,
                     BuiltinFunction::ArrayIsEmpty => Type::Bool,
                     BuiltinFunction::ArrayGet => self.types.option(element),
                     BuiltinFunction::ArrayPush | BuiltinFunction::ArrayReverse => array_type,
+                    BuiltinFunction::ArrayConcat => {
+                        self.types.result(array_type, Type::CollectionError)
+                    }
                     BuiltinFunction::ArraySet | BuiltinFunction::ArraySlice => {
                         self.types.result(array_type, Type::IndexError)
                     }
@@ -7340,6 +7365,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             | TypeKind::TextError
             | TypeKind::CharsetError
             | TypeKind::IndexError
+            | TypeKind::CollectionError
             | TypeKind::FsError
             | TypeKind::EnvError
             | TypeKind::RandomError

@@ -835,6 +835,7 @@ fn is_builtin_type_name(name: &str) -> bool {
             | "TextError"
             | "CharsetError"
             | "IndexError"
+            | "CollectionError"
             | "ReadFile"
             | "Connection"
             | "Statement"
@@ -1473,6 +1474,7 @@ fn builtin_type(name: &str) -> Option<Type> {
         "TextError" => Some(Type::TextError),
         "CharsetError" => Some(Type::CharsetError),
         "IndexError" => Some(Type::IndexError),
+        "CollectionError" => Some(Type::CollectionError),
         "ReadFile" => Some(Type::ReadFile),
         "Connection" => Some(Type::SqliteConnection),
         "Statement" => Some(Type::SqliteStatement),

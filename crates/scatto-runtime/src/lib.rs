@@ -3105,6 +3105,57 @@ pub unsafe extern "C" fn scatto_rt_array_reverse(value: *const u8) -> *mut u8 {
 }
 
 #[unsafe(no_mangle)]
+/// Joins two immutable arrays and returns null if the result exceeds the limit.
+///
+/// # Safety
+/// Both operands must be live, rooted Array payloads with the same compiler
+/// descriptor. The caller must keep both roots live through allocation.
+pub unsafe extern "C" fn scatto_rt_array_concat(left: *const u8, right: *const u8) -> *mut u8 {
+    let (left, right) = (left as usize, right as usize);
+    let (left_view, right_view) = object_view_pair(left, right);
+    if !ptr::eq(left_view.descriptor, right_view.descriptor) {
+        runtime_failure("scatto runtime: array concat descriptor mismatch\n");
+    }
+    let descriptor = left_view.descriptor;
+    let (left_header, data_offset, _, stride) =
+        array_header_with_size(left, left_view.payload_size, descriptor);
+    let (right_header, _, _, _) =
+        array_header_with_size(right, right_view.payload_size, descriptor);
+    let Some(length) = left_header.length.checked_add(right_header.length) else {
+        return ptr::null_mut();
+    };
+    // Charge at least one byte per element so zero-sized arrays also have
+    // bounded logical length and traversal work.
+    if array_payload_size(data_offset, length, stride.max(1))
+        .is_none_or(|size| size > GC_MAX_ALLOCATION)
+    {
+        return ptr::null_mut();
+    }
+    if right_header.length == 0 {
+        return left as *mut u8;
+    }
+    if left_header.length == 0 {
+        return right as *mut u8;
+    }
+
+    let destination = allocate_array(descriptor, length);
+    let right_destination = destination
+        .checked_add(left_header.length * stride)
+        .unwrap_or_else(|| runtime_failure("scatto runtime: array concat address overflow\n"));
+    // Both source ranges were validated above. The allocated destination holds
+    // both ranges in adjacent slots and does not overlap either source.
+    copy_array_data(destination, left, left_header.length, data_offset, stride);
+    copy_array_data(
+        right_destination,
+        right,
+        right_header.length,
+        data_offset,
+        stride,
+    );
+    destination as *mut u8
+}
+
+#[unsafe(no_mangle)]
 /// Allocates an empty managed array using a compiler-provided descriptor.
 ///
 /// # Safety
@@ -7924,6 +7975,36 @@ mod tests {
         let exact_payload = array_payload_size(16, new_length, 8).expect("exact size fits usize");
         assert!(exact_payload <= GC_MAX_ALLOCATION);
         assert_eq!(push_capacity(16, 8, current, new_length), new_length);
+    }
+
+    #[test]
+    fn array_concat_rejects_oversized_results_before_allocation() {
+        let _guard = test_lock();
+        scatto_rt_gc_stress(0);
+        scatto_rt_gc_collect();
+        let descriptor = container_descriptor(OBJECT_KIND_ARRAY, &INT_ARRAY_BLOB);
+        // SAFETY: the aligned repr(C) test descriptor matches ObjectDescriptor
+        // and points at a static root blob. It outlives the managed array.
+        let descriptor =
+            unsafe { &*(&descriptor as *const TestObjectDescriptor).cast::<ObjectDescriptor>() };
+        let (offset, _, _, stride) = array_layout(descriptor);
+        let half_capacity = (GC_MAX_ALLOCATION - offset) / stride / 2;
+        let mut source = allocate_array(descriptor, half_capacity + 1);
+        let mut entry = RootEntry {
+            address: &mut source as *mut usize as usize,
+            descriptor: &POINTER_DESCRIPTOR as *const TestRootDescriptor as usize,
+        };
+        // SAFETY: the initialized payload is rooted with live stack storage
+        // and a valid pointer descriptor.
+        unsafe { scatto_rt_roots_push(&mut entry, 1) };
+        let before = HEAP_BYTES.load(Ordering::Acquire);
+        // SAFETY: both operands refer to the same live, rooted Int array.
+        let result = unsafe { scatto_rt_array_concat(source as *const u8, source as *const u8) };
+        let after = HEAP_BYTES.load(Ordering::Acquire);
+        scatto_rt_roots_pop();
+        scatto_rt_gc_collect();
+        assert!(result.is_null());
+        assert_eq!(before, after);
     }
 
     #[test]

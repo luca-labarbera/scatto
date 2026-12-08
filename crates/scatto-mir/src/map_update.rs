@@ -305,6 +305,7 @@ pub(crate) fn instruction_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::ArraySet { result, .. }
         | Inst::ArraySlice { result, .. }
         | Inst::ArrayReverse { result, .. }
+        | Inst::ArrayConcat { result, .. }
         | Inst::MapEmpty { result, .. }
         | Inst::MapLen { result, .. }
         | Inst::MapKeys { result, .. }
@@ -465,6 +466,7 @@ pub(crate) fn instruction_uses(instruction: &Inst) -> Vec<ValueId> {
         Inst::ArrayEmpty { .. } | Inst::MapEmpty { .. } | Inst::EnvArgs { .. } => Vec::new(),
         Inst::TimeMonotonicMs { .. } | Inst::TimeUnixMs { .. } => Vec::new(),
         Inst::ArrayLen { array, .. } | Inst::ArrayReverse { array, .. } => vec![*array],
+        Inst::ArrayConcat { left, right, .. } => vec![*left, *right],
         Inst::MapLen { map, .. } => vec![*map],
         Inst::MapKeys { map, .. } => vec![*map],
         Inst::ArrayGet { array, index, .. } => vec![*array, *index],

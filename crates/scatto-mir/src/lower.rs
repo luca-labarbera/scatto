@@ -1403,6 +1403,20 @@ impl<'a> FunctionLowerer<'a> {
                             array: *array,
                         })
                     }
+                    CallTarget::Builtin(BuiltinFunction::ArrayConcat) => {
+                        let [left, right] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "array.concat requires two checked arguments",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::ArrayConcat {
+                            result,
+                            left: *left,
+                            right: *right,
+                        })
+                    }
                     CallTarget::Builtin(BuiltinFunction::MapEmpty) => {
                         let scatto_hir::TypeKind::Map(key, value) = self.types.kind(expression.ty)
                         else {
@@ -3224,9 +3238,12 @@ impl<'a> FunctionLowerer<'a> {
                     None,
                 )),
             },
-            scatto_hir::TypeKind::IndexError => match tag {
+            scatto_hir::TypeKind::IndexError | scatto_hir::TypeKind::CollectionError => match tag {
                 0 => Ok(Vec::new()),
-                _ => Err(self.invalid("invalid IndexError tag during MIR lowering", None)),
+                _ => Err(self.invalid(
+                    "invalid IndexError or CollectionError tag during MIR lowering",
+                    None,
+                )),
             },
             scatto_hir::TypeKind::FsError => match tag {
                 0..=4 => Ok(Vec::new()),
@@ -3590,6 +3607,7 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::ArraySet { result, .. }
             | Inst::ArraySlice { result, .. }
             | Inst::ArrayReverse { result, .. }
+            | Inst::ArrayConcat { result, .. }
             | Inst::MapEmpty { result, .. }
             | Inst::MapGet { result, .. }
             | Inst::MapLen { result, .. }
@@ -3763,6 +3781,7 @@ fn constructor_tag(constructor: Constructor) -> u32 {
         Constructor::TextError(variant) => variant.index(),
         Constructor::CharsetError(variant) => variant.index(),
         Constructor::IndexError(variant) => variant.index(),
+        Constructor::CollectionError => 0,
         Constructor::FsError(variant) => variant.index(),
         Constructor::EnvError(variant) => variant.index(),
         Constructor::RandomError(variant) => variant.index(),

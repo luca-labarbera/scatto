@@ -923,6 +923,9 @@ impl<'a, 'd> Resolver<'a, 'd> {
             {
                 return Some(Constructor::CharsetError(variant));
             }
+            if first == "CollectionError" && parts.segments[1].text == "Limit" {
+                return Some(Constructor::CollectionError);
+            }
             if first == "IndexError"
                 && let Some(variant) = IndexErrorVariant::from_name(&parts.segments[1].text)
             {

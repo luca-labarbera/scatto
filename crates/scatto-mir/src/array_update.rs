@@ -293,6 +293,7 @@ fn unique_push_element_is_copyable(program: &Program, element: crate::Type) -> b
             | TypeKind::TextError
             | TypeKind::CharsetError
             | TypeKind::IndexError
+            | TypeKind::CollectionError
             | TypeKind::FsError
             | TypeKind::EnvError
             | TypeKind::RandomError

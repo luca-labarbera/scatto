@@ -209,7 +209,7 @@ fn type_layout(
         | TypeKind::CharsetError
         | TypeKind::RegexError
         | TypeKind::CompressError => tagged_layout(0, 1)?,
-        TypeKind::IndexError => tagged_layout(0, 1)?,
+        TypeKind::IndexError | TypeKind::CollectionError => tagged_layout(0, 1)?,
         TypeKind::FsError => tagged_layout(0, 1)?,
         TypeKind::EnvError => tagged_layout(0, 1)?,
         TypeKind::RandomError => tagged_layout(0, 1)?,

@@ -2154,6 +2154,33 @@ fn verify_instruction(
             }
             define_value(function, block, *result, array_type, values, seen_values)
         }
+        Inst::ArrayConcat {
+            result,
+            left,
+            right,
+        } => {
+            let array_type = value_type(function, block, *left, values)?;
+            if !matches!(program.types.kind(array_type), TypeKind::Array(_))
+                || value_type(function, block, *right, values)? != array_type
+            {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "array.concat requires two arrays of the same type",
+                ));
+            }
+            let result_type = program
+                .types
+                .result_type(array_type, Type::CollectionError)
+                .ok_or_else(|| {
+                    function_error(
+                        function,
+                        Some(block),
+                        "array.concat result type is not registered",
+                    )
+                })?;
+            define_value(function, block, *result, result_type, values, seen_values)
+        }
         Inst::MapEmpty { result, key, value } => {
             if !is_hash_capable(program, *key) {
                 return Err(function_error(
@@ -3661,12 +3688,12 @@ fn aggregate_field_types(
                 "TextError or CharsetError construction requires tag 0..=2",
             )),
         },
-        TypeKind::IndexError => match variant {
+        TypeKind::IndexError | TypeKind::CollectionError => match variant {
             Some(0) => Ok(Vec::new()),
             _ => Err(function_error(
                 function,
                 Some(block),
-                "IndexError construction requires tag 0",
+                "IndexError or CollectionError construction requires tag 0",
             )),
         },
         TypeKind::FsError => match variant {
@@ -3901,12 +3928,12 @@ fn tag_payload_types(
                 format!("TextError or CharsetError tag {tag} is outside the closed tag set"),
             )),
         },
-        TypeKind::IndexError => match tag {
+        TypeKind::IndexError | TypeKind::CollectionError => match tag {
             0 => Ok(Vec::new()),
             _ => Err(function_error(
                 function,
                 Some(block),
-                format!("IndexError tag {tag} is outside the closed tag set"),
+                format!("IndexError or CollectionError tag {tag} is outside the closed tag set"),
             )),
         },
         TypeKind::FsError => match tag {
@@ -4134,6 +4161,7 @@ fn is_equality_capable(program: &Program, layouts: &Layouts, ty: Type, depth: us
         | TypeKind::TextError
         | TypeKind::CharsetError
         | TypeKind::IndexError
+        | TypeKind::CollectionError
         | TypeKind::FsError
         | TypeKind::EnvError
         | TypeKind::RandomError

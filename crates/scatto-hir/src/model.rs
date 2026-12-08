@@ -206,6 +206,7 @@ pub enum Constructor {
     TextError(TextErrorVariant),
     CharsetError(CharsetErrorVariant),
     IndexError(IndexErrorVariant),
+    CollectionError,
     FsError(FsErrorVariant),
     EnvError(EnvErrorVariant),
     RandomError(RandomErrorVariant),
@@ -1122,6 +1123,7 @@ pub enum BuiltinFunction {
     ArraySet,
     ArraySlice,
     ArrayReverse,
+    ArrayConcat,
     MapEmpty,
     MapLen,
     MapKeys,
@@ -1315,6 +1317,7 @@ impl BuiltinFunction {
         Self::ArraySet,
         Self::ArraySlice,
         Self::ArrayReverse,
+        Self::ArrayConcat,
         Self::MapEmpty,
         Self::MapLen,
         Self::MapKeys,
@@ -1508,6 +1511,7 @@ impl BuiltinFunction {
             Self::ArraySet => "set",
             Self::ArraySlice => "slice",
             Self::ArrayReverse => "reverse",
+            Self::ArrayConcat => "concat",
             Self::MapInsert => "insert",
             Self::MapRemove => "remove",
             Self::FsOpen => "open",
@@ -1687,7 +1691,8 @@ impl BuiltinFunction {
             | Self::ArrayPush
             | Self::ArraySet
             | Self::ArraySlice
-            | Self::ArrayReverse => BuiltinModule::StdArray,
+            | Self::ArrayReverse
+            | Self::ArrayConcat => BuiltinModule::StdArray,
             Self::MapEmpty
             | Self::MapLen
             | Self::MapKeys
@@ -1893,6 +1898,7 @@ impl BuiltinFunction {
             | Self::ArraySet
             | Self::ArraySlice
             | Self::ArrayReverse
+            | Self::ArrayConcat
             | Self::MapEmpty
             | Self::MapLen
             | Self::MapKeys
@@ -2089,6 +2095,7 @@ impl BuiltinFunction {
             | Self::ArraySet
             | Self::ArraySlice
             | Self::ArrayReverse
+            | Self::ArrayConcat
             | Self::MapEmpty
             | Self::MapLen
             | Self::MapKeys
@@ -2223,6 +2230,7 @@ impl BuiltinFunction {
             | Self::ArraySet
             | Self::ArraySlice
             | Self::ArrayReverse
+            | Self::ArrayConcat
             | Self::MapEmpty
             | Self::MapLen
             | Self::MapKeys
@@ -2531,6 +2539,7 @@ impl BuiltinFunction {
             (BuiltinModule::StdArray, "set") => Some(Self::ArraySet),
             (BuiltinModule::StdArray, "slice") => Some(Self::ArraySlice),
             (BuiltinModule::StdArray, "reverse") => Some(Self::ArrayReverse),
+            (BuiltinModule::StdArray, "concat") => Some(Self::ArrayConcat),
             (BuiltinModule::StdMap, "empty") => Some(Self::MapEmpty),
             (BuiltinModule::StdMap, "len") => Some(Self::MapLen),
             (BuiltinModule::StdMap, "keys") => Some(Self::MapKeys),
@@ -2752,6 +2761,7 @@ impl BuiltinFunction {
                 | Self::ArraySet
                 | Self::ArraySlice
                 | Self::ArrayReverse
+                | Self::ArrayConcat
                 | Self::MapEmpty
                 | Self::MapLen
                 | Self::MapKeys

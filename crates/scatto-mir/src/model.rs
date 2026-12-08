@@ -620,6 +620,11 @@ pub enum Inst {
         result: ValueId,
         array: ValueId,
     },
+    ArrayConcat {
+        result: ValueId,
+        left: ValueId,
+        right: ValueId,
+    },
     MapEmpty {
         result: ValueId,
         key: Type,

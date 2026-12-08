@@ -43,6 +43,9 @@ order and invalid bounds yield `IndexError.OutOfBounds`.
 [ADR 0180](../adr/0180-be03-array-reverse.md) adds pure
 `std.array.reverse` with the same element type and immutable value semantics.
 
+[ADR 0181](../adr/0181-be03-array-concat.md) adds pure `std.array.concat`
+with a typed limit checked before allocation.
+
 ADR 0094 adds the pure `std.array.is_empty` predicate with the existing runtime
 ABI. Map and integer-range iteration remain staged. `std.num` uses fixed
 prelude types `Result<Int, NumericError>`

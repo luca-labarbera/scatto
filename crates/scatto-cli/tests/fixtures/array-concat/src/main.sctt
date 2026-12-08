@@ -1,0 +1,40 @@
+import std.array
+import std.io
+
+struct Row {
+    name: String,
+    pieces: Array < String >,
+}
+
+fn join_rows() -> Result < Array < Row >, CollectionError > effects [Console] {
+    let empty = array.empty < Row > ()
+    let pieces = array.empty < String > ()
+    let left = array.push(empty, Row {name: "prima", pieces: array.push(pieces, "è")})
+    let right = array.push(empty, Row {name: "seconda", pieces: array.push(pieces, "€")})
+    let left_empty = array.concat(empty, left)?
+    let right_empty = array.concat < Row > (right, empty)?
+    let joined = array.concat(left_empty, right_empty)?
+    let duplicated = array.concat(joined, joined)?
+    io.print_int(array.len(left))
+    io.print_int(array.len(right))
+    return Ok(duplicated)
+}
+
+fn print_rows(rows: Array < Row >) -> Unit effects [Console] {
+    for row in rows {
+        io.print(row.name)
+        for piece in row.pieces {
+            io.print(piece)
+        }
+    }
+}
+
+fn main() -> Unit effects [Console] {
+    let result = join_rows()
+    let allocated = array.push(array.empty < Int > (), 42)
+    io.print_int(array.len(allocated))
+    let _printed = match result {
+        Ok(rows) => print_rows(rows),
+        Err(CollectionError.Limit) => io.print("limit"),
+    }
+}
