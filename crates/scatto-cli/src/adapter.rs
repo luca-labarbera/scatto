@@ -1,8 +1,10 @@
 use std::io::{self, Write};
 use std::path::Path;
 
-use scatto_build::{NativeAdapterBridge, Project, registry_root, validate_native_adapter_manifest};
-use scatto_package::{Lockfile, PackageId, Registry};
+use scatto_build::{
+    NativeAdapterBridge, Project, export_locked_registry, validate_native_adapter_manifest,
+};
+use scatto_package::PackageId;
 
 use crate::{EXIT_DIAGNOSTIC, EXIT_USAGE};
 
@@ -12,12 +14,7 @@ pub fn export_registry(
     stdout: &mut impl Write,
     stderr: &mut impl Write,
 ) -> io::Result<u8> {
-    let result = (|| {
-        let lock = Lockfile::load(project.root())?;
-        lock.matches_manifest(project.manifest().dependencies())?;
-        Registry::open(registry_root())?.export_locked(&lock, destination)
-    })();
-    match result {
+    match export_locked_registry(project, destination) {
         Ok(count) => {
             writeln!(
                 stdout,
@@ -65,9 +62,14 @@ pub fn validate(
         NativeAdapterBridge::CAbi { abi, .. } => format!("C ABI {abi}"),
         NativeAdapterBridge::Process { .. } => "process protocol".to_owned(),
     };
+    let probe = if manifest.abi_probe.is_some() {
+        ", ABI probe report matched"
+    } else {
+        ""
+    };
     writeln!(
         stdout,
-        "validated adapter {}@{} ({bridge}, target {}, format/symbols verified, sha256 {})",
+        "validated adapter {}@{} ({bridge}, target {}, format/symbols verified, sha256 {}{probe})",
         manifest.id, manifest.version, manifest.target, manifest.sha256
     )?;
     Ok(0)

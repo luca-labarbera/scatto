@@ -12,10 +12,11 @@ use object::read::{Object, ObjectSymbol};
 use object::{Architecture, BinaryFormat, ObjectKind};
 use scatto_effects::Effect;
 use semver::Version;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use sha2::{Digest, Sha256};
 
 pub const MAX_NATIVE_ADAPTER_MANIFEST_SCHEMA: u32 = 1;
+const MAX_ABI_PROBE_BYTES: u64 = 4096;
 pub const MAX_NATIVE_ADAPTER_MANIFEST_BYTES: u64 = 1024 * 1024;
 pub const MAX_NATIVE_ADAPTER_ARTIFACT_BYTES: u64 = 256 * 1024 * 1024;
 pub const MAX_NATIVE_ADAPTER_IO_BYTES: u64 = 64 * 1024 * 1024;
@@ -88,6 +89,8 @@ pub struct NativeAdapterManifest {
     /// Canonical artifact path after containment and digest validation.
     pub artifact_path: PathBuf,
     pub sha256: String,
+    /// Package-relative path to the checked probe report, when declared.
+    pub abi_probe: Option<String>,
     pub license: String,
     pub dependencies: Vec<NativeAdapterDependency>,
     pub effects: Vec<Effect>,
@@ -285,20 +288,31 @@ struct RawManifest {
     id: String,
     version: String,
     bridge: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_present")]
     bridge_abi: Option<u32>,
     target: String,
     artifact: String,
     sha256: String,
+    #[serde(default, deserialize_with = "deserialize_present")]
+    abi_probe: Option<String>,
     license: String,
     #[serde(default)]
     dependencies: Vec<RawDependency>,
     effects: Vec<String>,
     permissions: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_present")]
     symbols: Option<Vec<RawSymbol>>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_present")]
     process: Option<RawProcess>,
+}
+
+// Omitted fields use the default. An explicit field must have its declared type.
+fn deserialize_present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
 }
 
 #[derive(Deserialize)]
@@ -340,6 +354,17 @@ struct RawProcess {
     timeout_ms: u64,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawAbiProbe {
+    schema: u32,
+    target: String,
+    bridge_abi: u32,
+    manifest_sha256: String,
+    artifact_sha256: String,
+    probe_sha256: String,
+}
+
 /// Parse, validate and hash a native adapter package without loading or
 /// executing its artifact.
 pub fn validate_native_adapter_manifest(
@@ -372,12 +397,13 @@ pub fn validate_native_adapter_manifest(
         MAX_NATIVE_ADAPTER_MANIFEST_BYTES,
         true,
     )?;
-    let manifest_bytes = read_bounded(&manifest_file, MAX_NATIVE_ADAPTER_MANIFEST_BYTES, true)?;
+    let manifest_bytes = read_bounded(&manifest_file, MAX_NATIVE_ADAPTER_MANIFEST_BYTES)?;
     let raw: RawManifest =
         serde_json::from_slice(&manifest_bytes).map_err(NativeAdapterManifestError::InvalidJson)?;
 
     let manifest = validate_metadata(raw, expected_target, expected_bridge_abi)?;
-    let artifact_path = contained_relative_artifact(&root, &manifest.artifact)?;
+    let artifact_path =
+        contained_relative_file(&root, &manifest.artifact, MAX_NATIVE_ADAPTER_ARTIFACT_BYTES)?;
     let artifact_bytes = read_artifact_bounded(&artifact_path)?;
     let actual_digest = sha256_bytes(&artifact_bytes);
     if actual_digest != manifest.sha256 {
@@ -387,8 +413,11 @@ pub fn validate_native_adapter_manifest(
         });
     }
     match &manifest.bridge {
-        NativeAdapterBridge::CAbi { symbols, .. } => {
+        NativeAdapterBridge::CAbi { abi, symbols } => {
             validate_c_abi_archive(&artifact_path, &artifact_bytes, manifest.target, symbols)?;
+            if let Some(report) = &manifest.abi_probe {
+                validate_abi_probe(&root, report, &manifest, *abi, &manifest_bytes)?;
+            }
         }
         NativeAdapterBridge::Process { .. } => {
             require_executable(&artifact_path)?;
@@ -399,6 +428,52 @@ pub fn validate_native_adapter_manifest(
         artifact_path,
         ..manifest
     })
+}
+
+fn validate_abi_probe(
+    root: &Path,
+    report: &str,
+    manifest: &NativeAdapterManifest,
+    abi: u32,
+    manifest_bytes: &[u8],
+) -> Result<(), NativeAdapterManifestError> {
+    let path = contained_relative_file(root, report, MAX_ABI_PROBE_BYTES)
+        .map_err(|error| invalid("abi_probe", &error.to_string()))?;
+    let bytes = read_bounded(&path, MAX_ABI_PROBE_BYTES)
+        .map_err(|error| invalid("abi_probe", &error.to_string()))?;
+    let evidence: RawAbiProbe =
+        serde_json::from_slice(&bytes).map_err(|error| invalid("abi_probe", &error.to_string()))?;
+    if evidence.schema != 1 {
+        return Err(invalid("abi_probe.schema", "must be 1"));
+    }
+    if NativeAdapterTarget::parse(&evidence.target) != Some(manifest.target) {
+        return Err(invalid("abi_probe.target", "does not match the manifest"));
+    }
+    if evidence.bridge_abi != abi {
+        return Err(invalid(
+            "abi_probe.bridge_abi",
+            "does not match the manifest",
+        ));
+    }
+    if evidence.manifest_sha256 != sha256_bytes(manifest_bytes) {
+        return Err(invalid(
+            "abi_probe.manifest_sha256",
+            "does not match the manifest bytes",
+        ));
+    }
+    if evidence.artifact_sha256 != manifest.sha256 {
+        return Err(invalid(
+            "abi_probe.artifact_sha256",
+            "does not match the adapter archive",
+        ));
+    }
+    if !valid_sha256(&evidence.probe_sha256) {
+        return Err(invalid(
+            "abi_probe.probe_sha256",
+            "must be 64 lowercase hexadecimal characters",
+        ));
+    }
+    Ok(())
 }
 
 fn validate_c_abi_archive(
@@ -625,6 +700,12 @@ fn validate_metadata(
                     "must be omitted for the process bridge",
                 ));
             }
+            if raw.abi_probe.is_some() {
+                return Err(invalid(
+                    "abi_probe",
+                    "must be omitted for the process bridge",
+                ));
+            }
             let process = validate_process(
                 raw.process
                     .ok_or_else(|| invalid("process", "is required for the process bridge"))?,
@@ -659,6 +740,7 @@ fn validate_metadata(
         artifact: raw.artifact,
         artifact_path: PathBuf::new(),
         sha256: raw.sha256,
+        abi_probe: raw.abi_probe,
         license: raw.license,
         dependencies,
         effects,
@@ -922,9 +1004,10 @@ fn contained_regular_file(
     Ok(canonical)
 }
 
-fn contained_relative_artifact(
+fn contained_relative_file(
     root: &Path,
     artifact: &str,
+    limit: u64,
 ) -> Result<PathBuf, NativeAdapterManifestError> {
     if artifact.is_empty()
         || artifact.len() > 240
@@ -950,14 +1033,10 @@ fn contained_relative_artifact(
             path.to_path_buf(),
         ));
     }
-    contained_regular_file(root, path, MAX_NATIVE_ADAPTER_ARTIFACT_BYTES, false)
+    contained_regular_file(root, path, limit, false)
 }
 
-fn read_bounded(
-    path: &Path,
-    max_bytes: u64,
-    _is_manifest: bool,
-) -> Result<Vec<u8>, NativeAdapterManifestError> {
+fn read_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>, NativeAdapterManifestError> {
     let mut file = File::open(path).map_err(|source| NativeAdapterManifestError::ManifestIo {
         path: path.to_path_buf(),
         source,

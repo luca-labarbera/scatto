@@ -216,6 +216,8 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D216 | IMPLEMENTED | [ADR 0180](../adr/0180-be03-array-reverse.md) adds pure `std.array.reverse` with immutable Array semantics. Runtime ABI 0.58.0 adds one entry. |
 | D217 | IMPLEMENTED | [ADR 0181](../adr/0181-be03-array-concat.md) adds pure `std.array.concat` with pre-allocation checks and the closed `CollectionError.Limit` variant. Runtime ABI 0.59.0 adds one entry. |
 | D219 | IMPLEMENTED | [ADR 0183](../adr/0183-mcp-verified-recipes.md) adds bundled verified examples through `scatto recipes search/show` and the read-only MCP tool `scatto_recipe`. Entries carry executable source, expected output and native fixture evidence. |
+| D220 | IMPLEMENTED | [ADR 0184](../adr/0184-native-adapter-abi-probe-reports.md) adds optional C ABI probe reports bound to the exact manifest bytes, archive digest, target and bridge ABI. Validation is offline and extensions preserve the runtime ABI and lockfile layout. |
+| D221 | IMPLEMENTED | [ADR 0185](../adr/0185-validate-native-adapters-on-registry-export.md) validates pinned native adapters from the copied package archives before publishing an offline registry index. The lock supplies the target and the build validator checks declared ABI probe reports. |
 
 D064 implementation note: the first slice now also rejects live `using`
 resources across `await`, rejects resource-bearing async payloads, validates

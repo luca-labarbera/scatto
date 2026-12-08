@@ -1,4 +1,4 @@
-# Native library ecosystem and agency-bot tickets
+# Native library ecosystem tickets
 
 This ticket plan turns owner direction in ADR 0134 into small, ordered
 implementation slices. Existing benchmarks and adapter-specific support are
@@ -19,8 +19,8 @@ future gates unless STATUS.md records implementation evidence.
 
 | Ticket | Depends on | Status | Deliverable and acceptance gate |
 |---|---|---|---|
-| X3.9 — adapter manifest v1 | ADR 0134, X3.1 | IN PROGRESS | `scatto-build` validates the closed manifest, target and bridge ABI, dependencies, effects/permissions, bounded symbol/process declarations, package-contained regular artifacts and SHA-256; C-ABI archives are parsed as static non-thin archives with every object target-checked and every declared symbol required as a global definition; process artifacts must be executable binaries of the declared target. `scatto adapter validate` exposes this offline. `scatto adapter pin/unpin` records or removes a verified manifest/artifact pin for an already fetched direct dependency; resolver/catalog metadata, full schema-conformance matrix, ABI/signature-layout probes and cross-platform release gates remain open. Schema: schemas/extensions/native-adapter-manifest.schema.json. |
-| X3.10 — generic native adapter linker | X3.9, M4.5 | IN PROGRESS | `scatto.lock` schema 2 pins adapter metadata and artifact hashes. Offline builds verify pins, order the C ABI archives by dependency and link private copies checked against those hashes. `scatto adapter export-registry` packages the locked dependency set into a registry usable by `scatto fetch` on another machine. Toolchain release integration, catalog resolution, application policy enforcement and extracted cross-platform smokes remain open. |
+| X3.9 — adapter manifest v1 | ADR 0134, X3.1 | IN PROGRESS | `scatto-build` validates manifest fields, target, bridge ABI, dependencies, effects/permissions, artifact paths and hashes. Static archives are target-checked and each declared C symbol must be a global definition. Process artifacts must be executable target binaries. `scatto adapter validate` is offline. `scatto adapter pin/unpin` manages a pin for an installed direct dependency. [Native C ABI probes and reports](#x39-native-c-abi-probes) cover C, Rust and C++ fixtures and bind optional reports to the manifest and archive. Resolver/catalog metadata, broader schema conformance and cross-platform release gates remain open. |
+| X3.10 — generic native adapter linker | X3.9, M4.5 | IN PROGRESS | `scatto.lock` schema 2 pins adapter metadata and artifact hashes. Offline builds verify pins, order the C ABI archives by dependency and link private copies checked against those hashes. `scatto adapter export-registry` validates pins and declared ABI probe reports in the copied archives. [Pinned adapter registry replay](#x310-pinned-adapter-registry-replay) exercises export, fetch and a locked offline build. Toolchain release integration, catalog resolution, application policy enforcement and extracted toolchain smokes remain open. |
 | X3.11 — scatto bind workflow | X3.9, X3.10 | PLANNED | inspect/plan/verify/doctor report supported declarations, explicit gaps, ABI layouts, hashes, targets and missing dependencies. Generation creates reviewable wrapper/shim proposals only; it never compiles or executes untrusted build scripts automatically. |
 | X3.12 — language-neutral process adapters | X3.3, M4.2, M4.5 | PLANNED | A declared executable uses a versioned framed protocol with bounded stdin/stdout/stderr, deadlines, cancellation/termination, exit status, explicit executable allowlist and no shell. JSON control messages and byte/file streaming have separate limits; process adapters require the explicit process.exec permission. |
 | X3.13 — complete practical JSON API | M5.3, M6.4 | VERIFIED | D173, D175 and D178–D180 add bounded array, scalar and object access. D202/ADR 0166 adds typed construction. D203/ADR 0167 and D206/ADR 0170 add `decode<T>` and `encode<T>` for finite concrete types. The verified HTTPS loopback fixture checks the encoded request, decodes a distinct reply and asserts the exact path of an invalid field. BE-08/D209 adds the ServiceContract wire profile. |
@@ -31,9 +31,49 @@ future gates unless STATUS.md records implementation evidence.
 | X3.18 — cancellable task timers | M4.2 | IMPLEMENTED (N=1) | ADR 0153 adds `await std.time.sleep` with Clock and Task effects, bounded monotonic timers and structured cancellation. |
 | X3.19 — crawler resilience package | X3.12, X3.13, X3.15, X3.18 | IMPLEMENTED (local crawler package) | D196/ADR 0158 implements sequential HTTPS GET retry with timer backoff, jitter, `Retry-After` and caller-owned per-host pacing in [`scatto_crawler`](../../packages/scatto-crawler/README.md). D197/ADR 0159 adds same-origin pagination and atomic SQLite checkpoints. D198/ADR 0160 adds keyed local writes with byte-exact replay. |
 | X3.20 — first-party native package catalog | X3.9, X3.10 | PLANNED | Ship a maintained catalog with a Rust-backed HTML parser/regex where appropriate, SQLite and compression; add image/audio/video packages by family with target, license, size and update-owner records. FFmpeg starts through X3.12 process isolation; in-process libav bindings require a separate package gate. |
-| X3.21 — polyglot adapter examples | X3.10, X3.11, X3.12 | PLANNED | Offline examples prove C, Rust-through-C-ABI and C++-through-C-facade adapters. Additional languages use the process protocol unless they provide a reviewed C ABI shim. Add FFmpeg process and a Rust async-client adapter sample; WhatsApp remains an integration example, not part of the agency-bot port. |
-| X3.22 — agency-bot port in Scatto | M6.4, X3.13–X3.19 | PLANNED | Port the watcher without WhatsApp: Datastampa session/cookie fetch via ADR 0163, charset decoding, HTML/JSON extraction, relevance API, deduplication, SQLite checkpoints, scheduling, rate limits and bounded retries. Persist selected batches to a durable delivery outbox; compare saved fixtures and outputs against Rust. Keep external delivery and deployment outside this ticket. |
+| X3.21 — polyglot adapter examples | X3.10, X3.11, X3.12 | PLANNED | Offline examples prove C, Rust-through-C-ABI and C++-through-C-facade adapters. Additional languages use the process protocol unless they provide a reviewed C ABI shim. Add an FFmpeg process adapter and a Rust async-client adapter example. |
+| X3.22 — external parity check | M6.4, X3.13–X3.19 | EXTERNAL VALIDATION | After the Scatto ticket work, the separately maintained Datastampa watcher can be compared with its Rust implementation using saved fixtures and outputs. |
 | X3.23 — broader native library families | X3.10, X3.20 | PLANNED | Add reviewed adapters for cryptography/TLS, image/audio/video codecs, archives and database drivers from explicit sub-tickets. Each package has independent API, license, security-update and target gates; no undifferentiated “supports all libraries” claim. |
+
+### X3.9 native C ABI probes
+
+The [probe test](../../crates/scatto-build/tests/native_adapter_abi.rs)
+builds separate static archives from a C implementation, a Rust
+`repr(C)` shim and a C++ facade. The v1 manifest validator checks each
+archive's target, digest and exports. A C consumer compares size,
+alignment and field offsets before it passes structures by value.
+The calls check signed and unsigned integers, floating-point arguments,
+fixed byte arrays and error tags returned by value.
+
+The negative fixtures check signature rejection in all three compilers
+and reject reordered Rust fields before calling the adapter. The
+reordered structure preserves size and alignment, so the offset check
+is what catches the drift. Run with C, C++, Rust and archive tools
+available on the host.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-build --test native_adapter_abi -- --nocapture
+```
+
+The [optional ABI probe report](../../adr/0184-native-adapter-abi-probe-reports.md)
+associates a successful publisher probe with the exact manifest and archive.
+The suite writes the report after executing each fixture. The offline
+validator checks the report binding alongside the archive metadata and
+symbols. The manifest's signature string describes the symbol.
+
+### X3.10 pinned adapter registry replay
+
+The [export check](../../adr/0185-validate-native-adapters-on-registry-export.md)
+validates pinned native adapters from the archives staged for the new
+registry. The test fetches the exported package into an empty cache,
+builds and runs a locked Scatto application offline, and calls the
+fetched C archive from a trusted native probe. A stale report fails export
+even when the changed package digest matches the lock. The test checks
+that the failed destination is removed and the lock remains byte-identical.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-cli --test cli adapter_export_registry_checks_probe_reports_and_replays_in_a_clean_cache -- --exact
+```
 
 ### X3.10 verification on macOS arm64
 
@@ -71,18 +111,17 @@ The [Datastampa example](../../examples/extensions/datastampa-http/README.md)
 uses the application HTTP methods, form encoding and response metadata from
 [ADR 0163](../../adr/0163-http-client-requests.md). It exercises credential and
 SAML forms, agency listing and article detail with the same service requests
-as the Rust client. X3.22 retains the watcher, checkpoint, classification and
-outbox requirements.
+as the Rust client. This example provides evidence for the HTTPS API.
 
 ## Sequencing
 
 1. Finish X3.9's descriptor contract and implementation before exposing new
    foreign symbols.
 2. Implement X3.10 and X3.12 as the two reusable integration paths.
-3. Grow Scatto's own JSON, text, HTML, regex, TOML and timer APIs; use those as
-   the agency port's substrate and as evidence for package ergonomics.
-4. Build X3.20–X3.23 by small reviewed library-family tickets, then do the
-   agency-bot parity port.
+3. Grow Scatto's own JSON, text, HTML, regex, TOML and timer APIs and
+   verify them through package and integration fixtures.
+4. Build the native catalog and polyglot examples through reviewed
+   library-family tickets.
 
 The in-process adapter path is for narrow, high-performance native APIs. The
 process path is the default for complex tools such as FFmpeg or libraries with

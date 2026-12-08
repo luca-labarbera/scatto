@@ -8103,9 +8103,9 @@ exit 0.
 ADR 0134 records the owner-directed two-mode integration model: reviewed
 versioned C-ABI packages for in-process libraries, and bounded framed-process
 packages for external tools or runtimes. D172 records that direction. Tickets
-X3.9–X3.23 now separate manifest validation, package linking, bind tooling,
-process adapters, standard library gaps, the curated native catalog and the
-Datastampa agency-bot port.
+X3.9–X3.23 separate manifest validation, package linking, bind tooling,
+process adapters, standard library gaps and the curated native catalog.
+Datastampa is a separate application for a later parity check.
 
 The v1 JSON Schema is
 `schemas/extensions/native-adapter-manifest.schema.json`. The offline
@@ -8139,11 +8139,117 @@ passed
 passed
 ```
 
-Remaining gates: broader JSON-Schema/validator conformance matrix, C ABI
-signature/layout probes, dependency resolution, release-packager/project-linker
-integration, and extracted macOS arm64/Linux x86_64 package smokes. The current
-probe verifies target format/architecture and global symbol presence but cannot
-prove that declared signatures match machine layouts. X3.9 remains open.
+The bridge-field parity test checks 15 invalid manifests against both the
+published schema and the validator using valid C-ABI and process artifacts.
+The loader rejects explicit JSON null on the optional bridge fields.
+The schema checks the `u32` ABI-number range, nonempty C-ABI symbol lists
+and error-tag cardinality for each error convention. The positive fixtures
+include a C-ABI symbol with an empty tag list and a `none` error convention.
+SemVer parsing, byte limits, logical identifier uniqueness, target and ABI
+expectations and artifact verification are separate loader checks.
+
+On macOS arm64, four focused adapter CLI tests passed alongside
+1,480 workspace unit and integration tests, with 45 ignored and no
+failures in the workspace run. Scoped Clippy with warnings denied,
+formatting and Markdown checks passed.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-cli --test cli adapter
+./scripts/cargo clippy --locked --offline -p scatto-build -p scatto-cli --all-targets -- -D warnings
+./scripts/cargo test --locked --offline --workspace --lib --tests --no-fail-fast
+```
+
+The [native ABI probe suite](docs/implementation/09-native-ecosystem-ticket-plan.md#x39-native-c-abi-probes)
+validates one archive each for C, a Rust `repr(C)` shim and a C++ facade.
+Its C consumer compares 15 size, alignment and offset values per archive,
+then verifies by-value calls with mixed scalar and aggregate values.
+All three compilers reject the deliberately wrong signature. The C
+consumer rejects a Rust record with reordered fields before calling the
+adapter, even though its size and alignment match.
+
+On macOS arm64 with Apple Clang 21 and Rust 1.97.1, the native
+probe and all 61 `scatto-build` tests passed. Scoped Clippy with
+warnings denied passed.
+
+The same native probe passed on Linux x86_64 emulated through
+OrbStack with GCC/G++ 12.2.0 and Rust 1.97.1. The container used
+`--network none`, read-only source and Cargo output on the Mac
+SSD. The probe creates its temporary files in Cargo's test directory.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-build --test native_adapter_abi -- --nocapture
+./scripts/cargo test --locked --offline -p scatto-build --lib --tests
+./scripts/cargo clippy --locked --offline -p scatto-build --all-targets -- -D warnings
+```
+
+#### D220 / ADR 0184 ABI probe reports
+
+`scatto adapter validate`, `adapter pin` and locked builds verify an
+optional [C ABI probe report](adr/0184-native-adapter-abi-probe-reports.md).
+The closed report format records the exact manifest SHA-256, archive
+SHA-256, target, bridge ABI and the publisher's probe executable hash.
+The loader checks those bindings offline and bounds report reads to
+4 KiB. A manifest without the optional field uses the previous flow.
+
+The native suite passed on macOS arm64 and on Linux x86_64 emulated
+with OrbStack, using Rust 1.97.1 and network disabled in the Linux
+container. All three native fixtures produce reports after successful
+execution. Rejection cases include stale signatures, changed archive
+identity, invalid probe digests, missing files and symlinks. The CLI
+schema matrix also checks path validation and C ABI bridge scope.
+
+A separate macOS smoke published a controlled fixture to a temporary
+local registry, then fetched, pinned, built offline and ran it. A
+package with a stale manifest digest was rejected during pinning and
+its lockfile remained byte-identical.
+
+Workspace Clippy and formatting passed. The first workspace test build
+ended during compilation with a bus error. A fresh SSD target completed
+the suite with 1,465 passing tests, 45 ignored and one compression test
+that failed to start its Scatto process. Both compression tests passed
+in the isolated rerun.
+
+```sh
+./scripts/cargo clippy --locked --offline --workspace --all-targets -- -D warnings
+./scripts/cargo test --locked --offline --workspace --lib --tests --no-fail-fast
+./scripts/cargo test --locked --offline -p scatto-cli --test compress
+```
+
+Remaining gates: broader manifest coverage, dependency resolution,
+release integration and smoke tests with the extracted macOS and Linux
+toolchains. X3.9 remains open.
+
+## X3.10 pinned adapter registry export (D221 / ADR 0185)
+
+[D221](adr/0185-validate-native-adapters-on-registry-export.md) validates
+each pinned adapter against its lock entry using the copied archive
+during `scatto adapter export-registry`. The check uses the locked
+target and bridge ABI together with the existing manifest, artifact and
+probe-report validator. Each package tree used for the check is temporary.
+Export uses the local registry and the project lock as inputs.
+
+The CLI regression test pins a C archive with an ABI report, exports it
+from an empty cache, fetches it into a second empty cache and builds and
+runs a locked Scatto application offline. The test also links and calls
+the fetched C archive with a controlled consumer. An archive with a
+valid package digest and a stale ABI report is rejected. The test verifies
+the report diagnostic, cleanup of the failed export and unchanged lock
+bytes.
+
+The registry replay passed on macOS arm64 and on Linux x86_64 emulated
+with OrbStack, using Rust 1.97.1 and network disabled in the Linux
+container. The macOS run also passed five focused adapter CLI tests,
+77 `scatto-package` and `scatto-build` tests, and scoped Clippy with
+warnings denied. The macOS workspace suite passed 1,467 tests with
+45 ignored and no failures.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-cli --test cli adapter_export_registry_checks_probe_reports_and_replays_in_a_clean_cache -- --exact
+./scripts/cargo test --locked --offline -p scatto-cli --test cli adapter
+./scripts/cargo test --locked --offline -p scatto-package -p scatto-build --lib --tests
+./scripts/cargo clippy --locked --offline -p scatto-package -p scatto-build -p scatto-cli --all-targets -- -D warnings
+./scripts/cargo test --locked --offline --workspace --lib --tests --no-fail-fast
+```
 
 ## X3.13 JSON arrays and scalar decoding — IN PROGRESS
 

@@ -107,6 +107,21 @@ path of the exported registry, run `scatto fetch`, then build with
 `scatto build --locked --offline`. Native pins still apply to the target
 recorded in the lock.
 
+For each pinned adapter, the exporter checks the manifest, artifact and
+any ABI report from a temporary extraction of the copied archive. It
+matches those checks to the lock entry before publishing the registry
+index. Export uses the local registry, so the export machine can start
+with an empty package cache.
+
+A C ABI adapter can include an [ABI probe report](../adr/0184-native-adapter-abi-probe-reports.md).
+Add the package-relative `abi_probe` path to the manifest before hashing
+it. After running the linked probe, write the report with the manifest,
+archive and probe executable SHA-256 digests, the target and bridge ABI.
+Include the report at that path in the package archive. Run
+`scatto adapter validate` with the package root, target and bridge ABI to
+check the report alongside the archive. Pinning and locked builds use
+the same offline validation.
+
 Toolchain archives with the outbox package include an offline `registry/`.
 Set `SCATTO_REGISTRY` to that directory's absolute path, then run
 `scatto add scatto-labs/scatto-outbox@0.1.0` and `scatto fetch`. The package
