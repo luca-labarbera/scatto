@@ -6,6 +6,7 @@ mod doctor;
 mod explain;
 mod mcp;
 mod metadata;
+mod recipes;
 mod rewrite;
 mod search;
 mod semantic;
@@ -53,6 +54,7 @@ const ARG_RESTRICTED: &str = "restricted";
 const ARG_ALLOW: &str = "allow";
 const ARG_PROGRAM_ARGS: &str = "args";
 const ARG_VERBOSE: &str = "verbose";
+const ARG_RECIPE_ID: &str = "recipe-id";
 const ARG_QUERY: &str = "query";
 const ARG_COMMAND: &str = "command";
 const ARG_CODE: &str = "code";
@@ -87,6 +89,7 @@ const ARG_MANIFEST: &str = "manifest";
 const ARG_PACKAGE_ROOT: &str = "package-root";
 const ARG_TARGET: &str = "target";
 const ARG_BRIDGE_ABI: &str = "bridge-abi";
+const COMMAND_RECIPES: &str = "recipes";
 const COMMAND_ASK: &str = "ask";
 const COMMAND_CHECK: &str = "check";
 const COMMAND_EXPLAIN: &str = "explain";
@@ -136,6 +139,13 @@ const COMMAND_UNPIN: &str = "unpin";
 const ARG_OLD_CONTRACT: &str = "old-contract";
 const ARG_NEW_CONTRACT: &str = "new-contract";
 const BENCH_TIMINGS_ENV: &str = "SCATTO_BENCH_TIMINGS_PATH";
+
+fn recipe_json_flag() -> Arg {
+    Arg::new(ARG_JSON)
+        .long("json")
+        .action(ArgAction::SetTrue)
+        .help("Write the schema-v1 recipe report to stdout")
+}
 
 pub fn command() -> Command {
     Command::new("scatto")
@@ -747,6 +757,36 @@ pub fn command() -> Command {
                 ),
         )
         .subcommand(
+            Command::new(COMMAND_RECIPES)
+                .about("Discover bundled, verified task recipes")
+                .subcommand_required(true)
+                .subcommand(
+                    Command::new(COMMAND_SEARCH)
+                        .about("Find relevant verified recipes without running them")
+                        .arg(
+                            Arg::new(ARG_QUERY)
+                                .value_name("QUERY")
+                                .required(true)
+                                .allow_hyphen_values(true)
+                                .value_parser(discovery::parse_query),
+                        )
+                        .arg(
+                            Arg::new(ARG_LIMIT)
+                                .long("limit")
+                                .value_name("N")
+                                .default_value("10")
+                                .value_parser(discovery::parse_limit),
+                        )
+                        .arg(recipe_json_flag()),
+                )
+                .subcommand(
+                    Command::new(COMMAND_SHOW)
+                        .about("Show the recorded source, manifest and verification for a recipe")
+                        .arg(Arg::new(ARG_RECIPE_ID).value_name("RECIPE_ID").required(true))
+                        .arg(recipe_json_flag()),
+                ),
+        )
+        .subcommand(
             Command::new(COMMAND_ASK)
                 .about("Answer from verified local search evidence without executing a task")
                 .arg(
@@ -1193,6 +1233,28 @@ where
             stdout,
             stderr,
         ),
+        Some((COMMAND_RECIPES, matches)) => match matches.subcommand() {
+            Some((COMMAND_SEARCH, args)) => recipes::run(
+                recipes::Request::Search {
+                    query: args.get_one::<String>(ARG_QUERY).map_or("", String::as_str),
+                    limit: args.get_one::<u8>(ARG_LIMIT).copied().unwrap_or(10),
+                },
+                args.get_flag(ARG_JSON),
+                stdout,
+                stderr,
+            ),
+            Some((COMMAND_SHOW, args)) => recipes::run(
+                recipes::Request::Show {
+                    id: args
+                        .get_one::<String>(ARG_RECIPE_ID)
+                        .map_or("", String::as_str),
+                },
+                args.get_flag(ARG_JSON),
+                stdout,
+                stderr,
+            ),
+            _ => Ok(EXIT_USAGE),
+        },
         Some((COMMAND_ASK, matches)) => search::ask(
             matches.get_one::<String>(ARG_QUERY).map(String::as_str),
             stdout,

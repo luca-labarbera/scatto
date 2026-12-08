@@ -2437,6 +2437,65 @@ fn semantic_queries_report_checked_context_references_and_impact() {
 }
 
 #[test]
+fn bundled_recipe_programs_compile_and_run_offline() {
+    let output = scatto(&["recipes", "search", "", "--limit", "50", "--json"]);
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    validate_schema(
+        "../../schemas/extensions/recipe-result.schema.json",
+        &report,
+        "recipe catalog",
+    );
+    assert_eq!(report["truncated"], false);
+    let entries = report["recipes"].as_array().unwrap();
+    assert!(entries.len() >= 3);
+
+    for recipe in entries {
+        let id = recipe["id"].as_str().unwrap();
+        assert!(recipe.get("project").is_none());
+        let shown = scatto(&["recipes", "show", id, "--json"]);
+        assert!(shown.status.success());
+        assert!(shown.stderr.is_empty());
+        let shown: Value = serde_json::from_slice(&shown.stdout).unwrap();
+        validate_schema(
+            "../../schemas/extensions/recipe-result.schema.json",
+            &shown,
+            id,
+        );
+        let row = &shown["recipes"][0];
+        let files = &row["project"];
+        assert_eq!(
+            row["verification"]["fixture"],
+            "crates/scatto-cli/tests/cli.rs#bundled_recipe_programs_compile_and_run_offline"
+        );
+        assert_eq!(row["dependencies"], serde_json::json!([]));
+        assert_eq!(files["run_arguments"], serde_json::json!(["run"]));
+        let project = TempProject::new(id.rsplit('/').next().unwrap());
+        project.write("scatto.toml", files["manifest"].as_str().unwrap());
+        project.source(files["source"].as_str().unwrap());
+        let checked = project.command(&["check"]);
+        assert!(
+            checked.status.success(),
+            "{id}: {}",
+            String::from_utf8_lossy(&checked.stderr)
+        );
+        let run = project.command(&["run"]);
+        assert!(
+            run.status.success(),
+            "{id}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert!(run.stderr.is_empty(), "{id}");
+        assert_eq!(
+            run.stdout,
+            files["expected_stdout"].as_str().unwrap().as_bytes(),
+            "{id}"
+        );
+    }
+}
+
+#[test]
 fn mcp_stdio_exposes_only_implemented_read_only_tools() {
     use rmcp::ServiceExt;
     use rmcp::model::CallToolRequestParams;
@@ -2532,6 +2591,7 @@ fn mcp_stdio_exposes_only_implemented_read_only_tools() {
                 "scatto_inspect",
                 "scatto_inspect_hole",
                 "scatto_propose_fix",
+                "scatto_recipe",
                 "scatto_references",
                 "scatto_schema",
                 "scatto_search",
@@ -2735,6 +2795,62 @@ fn mcp_stdio_exposes_only_implemented_read_only_tools() {
             }
         }
 
+        for (request, args, expected_id, includes_project) in [
+            (
+                serde_json::json!({"query": "TOML", "limit": 1}),
+                &["recipes", "search", "TOML", "--limit", "1", "--json"][..],
+                Some("config/toml-defaults"),
+                false,
+            ),
+            (
+                serde_json::json!({"id": "text/cleanup"}),
+                &["recipes", "show", "text/cleanup", "--json"][..],
+                Some("text/cleanup"),
+                true,
+            ),
+            (
+                serde_json::json!({"query": "quasar winch"}),
+                &["recipes", "search", "quasar winch", "--json"][..],
+                None,
+                false,
+            ),
+            (
+                serde_json::json!({"id": "../../missing"}),
+                &["recipes", "show", "../../missing", "--json"][..],
+                None,
+                false,
+            ),
+        ] {
+            let expected = project.command(args);
+            assert!(expected.status.success());
+            let expected: Value = serde_json::from_slice(&expected.stdout).unwrap();
+            let arguments = serde_json::from_value(request).unwrap();
+            let result = client
+                .call_tool(CallToolRequestParams::new("scatto_recipe").with_arguments(arguments))
+                .await
+                .unwrap();
+            assert_eq!(result.is_error, Some(false));
+            let value = result.structured_content.as_ref().unwrap();
+            assert_eq!(value, &expected);
+            validate_schema(
+                "../../schemas/extensions/recipe-result.schema.json",
+                value,
+                "MCP recipe",
+            );
+            let entries = value["recipes"].as_array().unwrap();
+            assert_eq!(
+                entries.first().and_then(|row| row["id"].as_str()),
+                expected_id
+            );
+            assert_eq!(
+                entries.first().and_then(|row| row.get("project")).is_some(),
+                includes_project
+            );
+            if expected_id == Some("config/toml-defaults") {
+                assert_eq!(value["truncated"], true);
+            }
+        }
+
         let arguments = serde_json::from_value(serde_json::json!({"code": "E6003"})).unwrap();
         let explain = client
             .call_tool(CallToolRequestParams::new("scatto_explain").with_arguments(arguments))
@@ -2900,6 +3016,31 @@ fn mcp_stdio_exposes_only_implemented_read_only_tools() {
                 "scatto_ask",
                 serde_json::json!({"query": "diagnostic", "root": "/"}),
                 "outside the server scope",
+            ),
+            (
+                "scatto_recipe",
+                serde_json::json!({"query": "TOML", "root": "/"}),
+                "outside the server scope",
+            ),
+            (
+                "scatto_recipe",
+                serde_json::json!({"query": "toml", "id": "config/toml-defaults"}),
+                "provide exactly one of query or id",
+            ),
+            (
+                "scatto_recipe",
+                serde_json::json!({"id": "text/cleanup", "limit": 1}),
+                "limit is only available with query",
+            ),
+            (
+                "scatto_recipe",
+                serde_json::json!({"query": "é".repeat(2049)}),
+                "the maximum is 4096",
+            ),
+            (
+                "scatto_recipe",
+                serde_json::json!({"query": "toml", "limit": 51}),
+                "limit must be between 1 and 50",
             ),
             (
                 "scatto_explain",

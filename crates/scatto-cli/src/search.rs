@@ -15,7 +15,7 @@ const SEARCH_STOP_WORDS: &[&str] = &[
     "it", "of", "on", "or", "the", "this", "to", "with",
 ];
 
-const RECIPES_WARNING: &str = "recipes are omitted: local recipe notes are illustrative or migration guidance, not verified task recipes";
+const RECIPES_WARNING: &str = "recipes are omitted from this search surface; use scatto recipes search for bundled verified examples";
 const NO_PROJECT_WARNING: &str = "workspace public APIs and symbols are omitted because the current directory is not a Scatto project root";
 const PUBLIC_SCOPE_WARNING: &str = "workspace search covers local public API declarations and their attached docs; private symbols and standalone Markdown are omitted";
 

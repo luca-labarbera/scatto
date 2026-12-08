@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{COMPILER_VERSION, EDITION};
-use crate::{audit, discovery, doctor, explain, search, semantic};
+use crate::{audit, discovery, doctor, explain, recipes, search, semantic};
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct ContextInput {
@@ -108,6 +108,18 @@ pub struct AskInput {
     /// Optional checked project revision. A stale revision is rejected.
     #[serde(default)]
     pub revision: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct RecipeInput {
+    /// Task to search for. Provide either query or id.
+    pub query: Option<String>,
+    /// Exact bundled recipe ID. Provide either query or id.
+    pub id: Option<String>,
+    /// Maximum search results (default 10, maximum 50). Search only.
+    pub limit: Option<u8>,
+    /// Optional project root. It must resolve to the server's startup project.
+    pub root: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
@@ -573,6 +585,27 @@ impl ScattoMcpServer {
     }
 
     #[tool(
+        name = "scatto_recipe",
+        description = "Search bundled verified recipes by query, or show source and verification by exact id. Read-only catalog; examples are never executed."
+    )]
+    async fn scatto_recipe(&self, params: Parameters<RecipeInput>) -> Result<Json<Value>, String> {
+        let params = params.0;
+        let request = match (params.query.as_deref(), params.id.as_deref(), params.limit) {
+            (Some(query), None, limit) => recipes::Request::Search {
+                query,
+                limit: limit.unwrap_or(10),
+            },
+            (None, Some(id), None) => recipes::Request::Show { id },
+            (None, Some(_), Some(_)) => return Err("limit is only available with query".into()),
+            _ => return Err("provide exactly one of query or id".into()),
+        };
+        self.root(params.root.as_deref())?;
+        recipes::report(request)
+            .map(Json)
+            .map_err(|error| error.to_string())
+    }
+
+    #[tool(
         name = "scatto_explain",
         description = "Explain one canonical E#### diagnostic code from the shared registry. Read-only."
     )]
@@ -614,7 +647,7 @@ impl ServerHandler for ScattoMcpServer {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("scatto", COMPILER_VERSION))
             .with_instructions(format!(
-                "Read-only Scatto semantic, search, ask, explanation, command-schema, doctor and audit tools for edition {EDITION}. The server root is fixed at startup; queries reject stale revisions and responses use bounded JSON."
+                "Read-only Scatto semantic, search, ask, recipe, explanation, command-schema, doctor and audit tools for edition {EDITION}. The server root is fixed at startup; queries reject stale revisions and responses use bounded JSON."
             ))
     }
 }

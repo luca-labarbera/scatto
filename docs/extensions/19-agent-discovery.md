@@ -60,7 +60,11 @@ contracts under ADR 0074/0075. ADR 0179 adds `scatto_ask` with the CLI's
 five-match limit and shared answer template. It accepts a query and optional
 project root and revision and returns the
 [Ask v1 structured response](../../schemas/extensions/ask-result.schema.json).
-Verified `scatto_recipe` remains staged.
+ADR 0183 adds `scatto_recipe` with the same installed catalog as
+`scatto recipes search QUERY` and `scatto recipes show ID`. Use a `query`
+to search or an exact `id` to retrieve the source, manifest, and native
+verification record. The first catalog covers log cleanup, TOML defaults,
+and configured waits. See the [recipe response schema](../../schemas/extensions/recipe-result.schema.json).
 
 ## Acceptance
 
@@ -76,9 +80,8 @@ exact checked revision. Search uses only `available` results.
 
 Search includes diagnostic codes, condition and repair terms from the shared
 `scatto_diagnostics::DIAGNOSTIC_REGISTRY`, with source references to the
-diagnostic registry section in `docs/02-types-and-checks.md`. The local recipe
-documents are migration/design notes, not a verified task-recipe catalog;
-recipes are omitted with an explicit warning. Installed dependency indexes,
+diagnostic registry section in `docs/02-types-and-checks.md`. The separate bundled recipe catalog from ADR 0183 uses verified example
+programs. Unified search directs clients to that catalog. Installed dependency indexes,
 private workspace symbols, standalone Markdown, scope/availability flags and
 planned entries remain deferred. CLI JSON pagination uses a bounded cursor
 tied to the query, limit, compiler version, checked API revision and full

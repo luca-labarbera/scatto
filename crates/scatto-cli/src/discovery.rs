@@ -825,6 +825,28 @@ const CATALOG: &[CatalogEntry] = &[
         side_effects: &["read_only"],
     },
     CatalogEntry {
+        path: &["recipes", "search"],
+        keywords: &[
+            "recipes",
+            "examples",
+            "verified",
+            "ricette",
+            "esempi",
+            "verificati",
+        ],
+        aliases: &["find a verified recipe", "cerca una ricetta verificata"],
+        side_effects: &["read_only"],
+    },
+    CatalogEntry {
+        path: &["recipes", "show"],
+        keywords: &["recipe", "source", "manifest", "ricetta", "sorgente"],
+        aliases: &[
+            "show a verified recipe",
+            "mostra il sorgente di una ricetta",
+        ],
+        side_effects: &["read_only"],
+    },
+    CatalogEntry {
         path: &["ask"],
         keywords: &[
             "ask",

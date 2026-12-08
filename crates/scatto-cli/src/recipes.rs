@@ -1,0 +1,301 @@
+use std::io::{self, Write};
+
+use serde_json::{Value, json};
+
+use crate::{COMPILER_VERSION, EDITION, EXIT_INTERNAL, EXIT_USAGE, TARGET, discovery, semantic};
+
+const VERIFIED_TARGETS: &[&str] = &["aarch64-apple-darwin"];
+const VERIFICATION_FIXTURE: &str =
+    "crates/scatto-cli/tests/cli.rs#bundled_recipe_programs_compile_and_run_offline";
+const MAX_ID_BYTES: usize = 128;
+
+struct Recipe {
+    id: &'static str,
+    title: &'static str,
+    summary: &'static str,
+    keywords: &'static str,
+    effects: &'static [&'static str],
+    source_ref: &'static str,
+    source: &'static str,
+    manifest: &'static str,
+    expected_stdout: &'static str,
+}
+
+macro_rules! example {
+    ($id:literal, $dir:literal, $title:literal, $summary:literal, $keywords:literal, $effects:expr, $stdout:literal) => {
+        Recipe {
+            id: $id,
+            title: $title,
+            summary: $summary,
+            keywords: $keywords,
+            effects: $effects,
+            source_ref: concat!("examples/extensions/", $dir, "/src/main.sctt"),
+            source: include_str!(concat!(
+                "../../../examples/extensions/",
+                $dir,
+                "/src/main.sctt"
+            )),
+            manifest: include_str!(concat!(
+                "../../../examples/extensions/",
+                $dir,
+                "/scatto.toml"
+            )),
+            expected_stdout: $stdout,
+        }
+    };
+}
+
+const CATALOG: &[Recipe] = &[
+    example!(
+        "config/toml-defaults",
+        "toml-defaults",
+        "Validate TOML and apply defaults",
+        "Validate settings against a strict scalar schema, preserve explicit values, and fill missing settings.",
+        "parse read schema configuration settings validate apply default defaults missing config strict reject unknown toml configurazione schema valida validare imposta applica valori predefiniti mancanti",
+        &["Console"],
+        "normalized:\nfalse\n250\nsource:\nfalse\ntimeout absent\n"
+    ),
+    example!(
+        "task/configured-delay",
+        "configured-delay",
+        "Wait with a configured delay",
+        "Read TOML settings and await a monotonic timer with typed error handling.",
+        "sleep wait delay timer monotonic async task await timeout toml configured aspetta attendi attesa asincrona configurata ritardo orologio",
+        &["Clock", "Console", "Task"],
+        "configured-delay-ok\n"
+    ),
+    example!(
+        "text/cleanup",
+        "text-cleanup",
+        "Clean up a log line and extract a request ID",
+        "Collapse spaces, find the first request ID with regex, and handle an invalid pattern.",
+        "normalize collapse spacing whitespace clean cleanup log line regex extract request identifier id invalid pattern text ripulisci pulisci estrai estrarre spazi riga richiesta identificativo testo",
+        &["Console"],
+        "INFO REQ-42 GET /users 200\nREQ-42\ninvalid pattern\ntext-cleanup-ok\n"
+    ),
+];
+
+pub(crate) enum Request<'a> {
+    Search { query: &'a str, limit: u8 },
+    Show { id: &'a str },
+}
+
+#[derive(Debug)]
+pub(crate) enum RecipeError {
+    Usage(String),
+    OutputLimit,
+}
+
+impl std::fmt::Display for RecipeError {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Usage(message) => out.write_str(message),
+            Self::OutputLimit => out.write_str("recipe report exceeds the response limit"),
+        }
+    }
+}
+
+pub(crate) fn report(request: Request<'_>) -> Result<Value, RecipeError> {
+    let (recipes, truncated) = match request {
+        Request::Search { query, limit } => {
+            let query = discovery::parse_query(query).map_err(RecipeError::Usage)?;
+            if !(1..=discovery::MAX_LIMIT).contains(&limit) {
+                return Err(RecipeError::Usage(format!(
+                    "limit must be between 1 and {}",
+                    discovery::MAX_LIMIT
+                )));
+            }
+            let matches = ranked_matches(&query);
+            let truncated = matches.len() > usize::from(limit);
+            let results = matches
+                .into_iter()
+                .take(usize::from(limit))
+                .map(|recipe| recipe.value(false))
+                .collect::<Vec<_>>();
+            (results, truncated)
+        }
+        Request::Show { id } => {
+            if id.is_empty() || id.len() > MAX_ID_BYTES {
+                return Err(RecipeError::Usage(format!(
+                    "recipe ID must be between 1 and {MAX_ID_BYTES} bytes"
+                )));
+            }
+            let results = CATALOG
+                .iter()
+                .find(|recipe| recipe.id == id)
+                .map(|recipe| vec![recipe.value(true)])
+                .unwrap_or_default();
+            (results, false)
+        }
+    };
+    let value = json!({
+        "schema_version": 1,
+        "compiler_version": COMPILER_VERSION,
+        "edition": EDITION,
+        "target": TARGET,
+        "status": if recipes.is_empty() { "no_match" } else { "ok" },
+        "recipes": recipes,
+        "truncated": truncated,
+    });
+    let encoded = serde_json::to_vec(&value).map_err(|_| RecipeError::OutputLimit)?;
+    if encoded.len() > semantic::MAX_SEMANTIC_BYTES {
+        return Err(RecipeError::OutputLimit);
+    }
+    Ok(value)
+}
+
+fn ranked_matches(query: &str) -> Vec<&'static Recipe> {
+    let query = query.trim().to_ascii_lowercase();
+    if query.is_empty() {
+        let mut recipes = CATALOG.iter().collect::<Vec<_>>();
+        recipes.sort_unstable_by_key(|recipe| recipe.id);
+        return recipes;
+    }
+    if let Some(exact) = CATALOG.iter().find(|recipe| recipe.id == query) {
+        return vec![exact];
+    }
+    let terms = words(&query)
+        .filter(|term| {
+            !matches!(
+                *term,
+                "a" | "an"
+                    | "and"
+                    | "can"
+                    | "con"
+                    | "come"
+                    | "da"
+                    | "del"
+                    | "di"
+                    | "for"
+                    | "from"
+                    | "how"
+                    | "i"
+                    | "il"
+                    | "in"
+                    | "la"
+                    | "le"
+                    | "of"
+                    | "per"
+                    | "the"
+                    | "to"
+                    | "un"
+                    | "una"
+                    | "with"
+            )
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    if terms.is_empty() {
+        return Vec::new();
+    }
+
+    let mut ranked = CATALOG
+        .iter()
+        .filter_map(|recipe| {
+            let title = recipe.title.to_ascii_lowercase();
+            let words_in_title = words(&title).collect::<std::collections::BTreeSet<_>>();
+            let keywords = words(recipe.keywords).collect::<std::collections::BTreeSet<_>>();
+            let ids = words(recipe.id).collect::<std::collections::BTreeSet<_>>();
+            let mut score = 0;
+            for term in &terms {
+                score += if words_in_title.contains(term) || ids.contains(term) {
+                    2
+                } else if keywords.contains(term) {
+                    1
+                } else {
+                    return None;
+                };
+            }
+            Some((score, recipe))
+        })
+        .collect::<Vec<_>>();
+    ranked.sort_unstable_by(|(left_score, left), (right_score, right)| {
+        right_score
+            .cmp(left_score)
+            .then_with(|| left.id.cmp(right.id))
+    });
+    ranked.into_iter().map(|(_, recipe)| recipe).collect()
+}
+
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|ch: char| !ch.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+}
+
+impl Recipe {
+    fn value(&self, show: bool) -> Value {
+        let mut value = json!({
+            "id": self.id,
+            "title": self.title,
+            "summary": self.summary,
+            "source_ref": self.source_ref,
+            "effects": self.effects,
+            "dependencies": [],
+            "verification": {
+                "fixture": VERIFICATION_FIXTURE,
+                "targets": VERIFIED_TARGETS,
+                "current_target_verified": VERIFIED_TARGETS.contains(&TARGET),
+            },
+        });
+        if show {
+            value["project"] = json!({
+                "manifest": self.manifest,
+                "source": self.source,
+                "expected_stdout": self.expected_stdout,
+                "run_arguments": ["run"],
+            });
+        }
+        value
+    }
+}
+
+pub(crate) fn run(
+    request: Request<'_>,
+    json_output: bool,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> io::Result<u8> {
+    let value = match report(request) {
+        Ok(value) => value,
+        Err(error) => {
+            writeln!(stderr, "scatto: {error}")?;
+            return Ok(match error {
+                RecipeError::Usage(_) => EXIT_USAGE,
+                RecipeError::OutputLimit => EXIT_INTERNAL,
+            });
+        }
+    };
+    if json_output {
+        writeln!(stdout, "{value}")?;
+        return Ok(0);
+    }
+    if value["status"] == "no_match" {
+        writeln!(stdout, "No bundled verified recipe matched.")?;
+        return Ok(0);
+    }
+    for recipe in value["recipes"].as_array().into_iter().flatten() {
+        let field = |key| recipe[key].as_str().unwrap_or_default();
+        writeln!(stdout, "{}  {}", field("id"), field("title"))?;
+        writeln!(stdout, "  {}", field("summary"))?;
+        writeln!(stdout, "  Source: {}", field("source_ref"))?;
+        if recipe["verification"]["current_target_verified"] == false {
+            writeln!(
+                stdout,
+                "  Target {TARGET} is not in the verification record."
+            )?;
+        }
+        if let Some(project) = recipe.get("project") {
+            for (label, key) in [
+                ("scatto.toml", "manifest"),
+                ("src/main.sctt", "source"),
+                ("Expected scatto run stdout", "expected_stdout"),
+            ] {
+                writeln!(stdout, "\n{label}")?;
+                write!(stdout, "{}", project[key].as_str().unwrap_or_default())?;
+            }
+        }
+    }
+    if value["truncated"] == true {
+        writeln!(stdout, "Additional matches omitted.")?;
+    }
+    Ok(0)
+}

@@ -24,6 +24,10 @@ broken local Markdown reference findings and an explicit stale-example gap.
 `scatto search --json` slice (live CLI commands, checked local public API
 results and diagnostic-registry records). Recipes, private symbols and
 standalone documents are not emitted by that slice.
+[`recipe-result.schema.json`](recipe-result.schema.json) validates the shared
+v1 response from `scatto recipes search/show --json` and MCP
+`scatto_recipe`. An exact lookup includes the example project and its
+expected output. Search returns summaries and verification records.
 `sandbox-plan.schema.json` remains draft-only until its ticket emits and tests
 it.
 `go-migration-report.schema.json` validates the read-only, snapshot-bound

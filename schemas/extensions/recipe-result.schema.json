@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Scatto bundled recipe result v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "compiler_version", "edition", "target", "status", "recipes", "truncated"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "compiler_version": { "type": "string" },
+    "edition": { "type": "string" },
+    "target": { "type": "string" },
+    "status": { "enum": ["ok", "no_match"] },
+    "recipes": {
+      "type": "array",
+      "maxItems": 50,
+      "items": { "$ref": "#/$defs/recipe" }
+    },
+    "truncated": { "type": "boolean" }
+  },
+  "$defs": {
+    "recipe": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "summary", "source_ref", "effects", "dependencies", "verification"],
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-z0-9-]+/[a-z0-9-]+$" },
+        "title": { "type": "string" },
+        "summary": { "type": "string" },
+        "source_ref": { "type": "string" },
+        "effects": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
+        "dependencies": { "type": "array", "items": { "type": "string" } },
+        "verification": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["fixture", "targets", "current_target_verified"],
+          "properties": {
+            "fixture": { "type": "string" },
+            "targets": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string" } },
+            "current_target_verified": { "type": "boolean" }
+          }
+        },
+        "project": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["manifest", "source", "expected_stdout", "run_arguments"],
+          "properties": {
+            "manifest": { "type": "string" },
+            "source": { "type": "string" },
+            "expected_stdout": { "type": "string" },
+            "run_arguments": { "const": ["run"] }
+          }
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "status": { "const": "no_match" } } },
+      "then": { "properties": { "recipes": { "maxItems": 0 }, "truncated": { "const": false } } },
+      "else": { "properties": { "recipes": { "minItems": 1 } } }
+    }
+  ]
+}

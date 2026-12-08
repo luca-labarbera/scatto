@@ -215,6 +215,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D215 | IMPLEMENTED | [ADR 0179](../adr/0179-mcp-local-ask.md) adds read-only MCP `scatto_ask` over the shared five-match CLI retrieval and template. It validates project root and revision and returns bounded structured JSON. |
 | D216 | IMPLEMENTED | [ADR 0180](../adr/0180-be03-array-reverse.md) adds pure `std.array.reverse` with immutable Array semantics. Runtime ABI 0.58.0 adds one entry. |
 | D217 | IMPLEMENTED | [ADR 0181](../adr/0181-be03-array-concat.md) adds pure `std.array.concat` with pre-allocation checks and the closed `CollectionError.Limit` variant. Runtime ABI 0.59.0 adds one entry. |
+| D219 | IMPLEMENTED | [ADR 0183](../adr/0183-mcp-verified-recipes.md) adds bundled verified examples through `scatto recipes search/show` and the read-only MCP tool `scatto_recipe`. Entries carry executable source, expected output and native fixture evidence. |
 
 D064 implementation note: the first slice now also rejects live `using`
 resources across `await`, rejects resource-bearing async payloads, validates
