@@ -19,7 +19,7 @@ future gates unless STATUS.md records implementation evidence.
 
 | Ticket | Depends on | Status | Deliverable and acceptance gate |
 |---|---|---|---|
-| X3.9 — adapter manifest v1 | ADR 0134, X3.1 | IN PROGRESS | `scatto-build` validates the closed manifest, target and bridge ABI, dependencies, effects/permissions, bounded symbol/process declarations, package-contained regular artifacts and SHA-256; C-ABI archives are parsed as static non-thin archives with every object target-checked and every declared symbol required as a global definition; process artifacts must be executable binaries of the declared target. `scatto adapter validate` exposes this offline. `scatto adapter pin/unpin` records or removes a verified manifest/artifact pin for an already fetched direct dependency. [Native C ABI probes](#x39-native-c-abi-probes) cover the controlled C, Rust and C++ fixtures. Resolver/catalog metadata, broader schema conformance, descriptor-bound ABI evidence and cross-platform release gates remain open. Schema: schemas/extensions/native-adapter-manifest.schema.json. |
+| X3.9 — adapter manifest v1 | ADR 0134, X3.1 | IN PROGRESS | `scatto-build` validates manifest fields, target, bridge ABI, dependencies, effects/permissions, artifact paths and hashes. Static archives are target-checked and each declared C symbol must be a global definition. Process artifacts must be executable target binaries. `scatto adapter validate` is offline. `scatto adapter pin/unpin` manages a pin for an installed direct dependency. [Native C ABI probes and reports](#x39-native-c-abi-probes) cover C, Rust and C++ fixtures and bind optional reports to the manifest and archive. Resolver/catalog metadata, broader schema conformance and cross-platform release gates remain open. |
 | X3.10 — generic native adapter linker | X3.9, M4.5 | IN PROGRESS | `scatto.lock` schema 2 pins adapter metadata and artifact hashes. Offline builds verify pins, order the C ABI archives by dependency and link private copies checked against those hashes. `scatto adapter export-registry` packages the locked dependency set into a registry usable by `scatto fetch` on another machine. Toolchain release integration, catalog resolution, application policy enforcement and extracted cross-platform smokes remain open. |
 | X3.11 — scatto bind workflow | X3.9, X3.10 | PLANNED | inspect/plan/verify/doctor report supported declarations, explicit gaps, ABI layouts, hashes, targets and missing dependencies. Generation creates reviewable wrapper/shim proposals only; it never compiles or executes untrusted build scripts automatically. |
 | X3.12 — language-neutral process adapters | X3.3, M4.2, M4.5 | PLANNED | A declared executable uses a versioned framed protocol with bounded stdin/stdout/stderr, deadlines, cancellation/termination, exit status, explicit executable allowlist and no shell. JSON control messages and byte/file streaming have separate limits; process adapters require the explicit process.exec permission. |
@@ -55,9 +55,11 @@ available on the host.
 ./scripts/cargo test --locked --offline -p scatto-build --test native_adapter_abi -- --nocapture
 ```
 
-The evidence covers the fixtures built and executed by this test. The
-package validator continues to inspect archive metadata and symbols
-offline. The manifest's signature string describes the symbol.
+The [optional ABI probe report](../../adr/0181-native-adapter-abi-probe-reports.md)
+associates a successful publisher probe with the exact manifest and archive.
+The suite writes the report after executing each fixture. The offline
+validator checks the report binding alongside the archive metadata and
+symbols. The manifest's signature string describes the symbol.
 
 ### X3.10 verification on macOS arm64
 

@@ -65,9 +65,14 @@ pub fn validate(
         NativeAdapterBridge::CAbi { abi, .. } => format!("C ABI {abi}"),
         NativeAdapterBridge::Process { .. } => "process protocol".to_owned(),
     };
+    let probe = if manifest.abi_probe.is_some() {
+        ", ABI probe report matched"
+    } else {
+        ""
+    };
     writeln!(
         stdout,
-        "validated adapter {}@{} ({bridge}, target {}, format/symbols verified, sha256 {})",
+        "validated adapter {}@{} ({bridge}, target {}, format/symbols verified, sha256 {}{probe})",
         manifest.id, manifest.version, manifest.target, manifest.sha256
     )?;
     Ok(0)

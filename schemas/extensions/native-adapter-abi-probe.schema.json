@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:scatto:schema:native-adapter-abi-probe:1",
+  "title": "Scatto native adapter ABI probe report v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "target",
+    "bridge_abi",
+    "manifest_sha256",
+    "artifact_sha256",
+    "probe_sha256"
+  ],
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    }
+  },
+  "properties": {
+    "schema": { "const": 1 },
+    "target": { "enum": ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"] },
+    "bridge_abi": { "type": "integer", "minimum": 1, "maximum": 4294967295 },
+    "manifest_sha256": { "$ref": "#/$defs/sha256" },
+    "artifact_sha256": { "$ref": "#/$defs/sha256" },
+    "probe_sha256": { "$ref": "#/$defs/sha256" }
+  }
+}

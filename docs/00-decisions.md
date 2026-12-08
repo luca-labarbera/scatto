@@ -211,6 +211,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D211 | IMPLEMENTED | [ADR 0175](../adr/0175-regex-without-one-pass-dfa.md) records the initial whole-match implementation without the optional one-pass DFA. D212 supersedes that engine policy. Lazy DFA and bounded fallback search preserve the existing syntax, validation, limits and ABI. |
 | D212 | IMPLEMENTED | [ADR 0176](../adr/0176-resident-memory-and-unicode-regex.md) restores one-pass regex for Unicode word boundaries, sizes the encrypted TCP input buffer separately from HTTP framing, and collects managed allocations before long timed waits. It preserves the validation, ownership and ABI contracts. |
 | D213 | IMPLEMENTED | [ADR 0177](../adr/0177-bounded-html-charset-discovery.md) adds `std.text.decode_html` with bounded initial HTML head discovery after BOM and transport charset. Runtime ABI 0.56.0 adds one entry. |
+| D217 | IMPLEMENTED | [ADR 0181](../adr/0181-native-adapter-abi-probe-reports.md) adds optional C ABI probe reports bound to the exact manifest bytes, archive digest, target and bridge ABI. Validation is offline and extensions preserve the runtime ABI and lockfile layout. |
 
 D064 implementation note: the first slice now also rejects live `using`
 resources across `await`, rejects resource-bearing async payloads, validates

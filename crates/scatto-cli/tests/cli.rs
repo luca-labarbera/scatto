@@ -228,6 +228,12 @@ fn adapter_validate_checks_offline_manifest_and_artifact_integrity() {
             ("non-normalized artifact path", |item| {
                 item["artifact"] = serde_json::json!("artifacts/./libadapter.a")
             }),
+            ("non-normalized ABI probe path", |item| {
+                item["abi_probe"] = serde_json::json!("evidence/../probe.json")
+            }),
+            ("null ABI probe field", |item| {
+                item["abi_probe"] = Value::Null
+            }),
         ],
     );
 
@@ -387,6 +393,9 @@ fn adapter_validate_checks_offline_manifest_and_artifact_integrity() {
             }),
             ("missing process.exec permission", |item| {
                 item["permissions"] = serde_json::json!([])
+            }),
+            ("ABI probe on a process bridge", |item| {
+                item["abi_probe"] = serde_json::json!("evidence/probe.json")
             }),
             ("zero process timeout", |item| {
                 item["process"]["timeout_ms"] = serde_json::json!(0)

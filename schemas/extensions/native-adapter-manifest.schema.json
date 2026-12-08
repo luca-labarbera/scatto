@@ -16,6 +16,14 @@
     "effects",
     "permissions"
   ],
+  "$defs": {
+    "relativePath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 240,
+      "pattern": "^(?!/)(?![A-Za-z]:)(?!.*//)(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*\\/$)[A-Za-z0-9._/-]+$"
+    }
+  },
   "properties": {
     "schema": {
       "const": 1
@@ -42,10 +50,10 @@
       "enum": ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"]
     },
     "artifact": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 240,
-      "pattern": "^(?!/)(?![A-Za-z]:)(?!.*//)(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*\\/$)[A-Za-z0-9._/-]+$"
+      "$ref": "#/$defs/relativePath"
+    },
+    "abi_probe": {
+      "$ref": "#/$defs/relativePath"
     },
     "sha256": {
       "type": "string",
@@ -280,6 +288,9 @@
             },
             {
               "required": ["symbols"]
+            },
+            {
+              "required": ["abi_probe"]
             }
           ]
         },

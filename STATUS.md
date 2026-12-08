@@ -8006,10 +8006,42 @@ SSD. The probe creates its temporary files in Cargo's test directory.
 ./scripts/cargo clippy --locked --offline -p scatto-build --all-targets -- -D warnings
 ```
 
-Remaining gates: broader manifest coverage, descriptor-bound ABI evidence
-for adapter packages, dependency resolution, release-packager/project-linker
-integration, and extracted macOS arm64/Linux x86_64 package smokes.
-X3.9 remains open.
+#### D217 / ADR 0181 ABI probe reports
+
+`scatto adapter validate`, `adapter pin` and locked builds verify an
+optional [C ABI probe report](adr/0181-native-adapter-abi-probe-reports.md).
+The closed report format records the exact manifest SHA-256, archive
+SHA-256, target, bridge ABI and the publisher's probe executable hash.
+The loader checks those bindings offline and bounds report reads to
+4 KiB. A manifest without the optional field uses the previous flow.
+
+The native suite passed on macOS arm64 and on Linux x86_64 emulated
+with OrbStack, using Rust 1.97.1 and network disabled in the Linux
+container. All three native fixtures produce reports after successful
+execution. Rejection cases include stale signatures, changed archive
+identity, invalid probe digests, missing files and symlinks. The CLI
+schema matrix also checks path validation and C ABI bridge scope.
+
+A separate macOS smoke published a controlled fixture to a temporary
+local registry, then fetched, pinned, built offline and ran it. A
+package with a stale manifest digest was rejected during pinning and
+its lockfile remained byte-identical.
+
+Workspace Clippy and formatting passed. The first workspace test build
+ended during compilation with a bus error. A fresh SSD target completed
+the suite with 1,465 passing tests, 45 ignored and one compression test
+that failed to start its Scatto process. Both compression tests passed
+in the isolated rerun.
+
+```sh
+./scripts/cargo clippy --locked --offline --workspace --all-targets -- -D warnings
+./scripts/cargo test --locked --offline --workspace --lib --tests --no-fail-fast
+./scripts/cargo test --locked --offline -p scatto-cli --test compress
+```
+
+Remaining gates: broader manifest coverage, dependency resolution,
+release integration and extracted macOS arm64/Linux x86_64 package
+smokes. X3.9 remains open.
 
 ## X3.13 JSON arrays and scalar decoding — IN PROGRESS
 

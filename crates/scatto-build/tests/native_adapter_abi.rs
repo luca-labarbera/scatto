@@ -10,8 +10,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use scatto_build::validate_native_adapter_manifest;
-use serde_json::json;
+use scatto_build::{
+    NativeAdapterManifestError, NativeAdapterManifestValidationError,
+    validate_native_adapter_manifest,
+};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 const BRIDGE_ABI: u32 = 1;
@@ -157,6 +160,81 @@ fn archive_and_link(
     executable
 }
 
+fn check_probe_report(directory: &Path, executable: &Path, target: &str, check_errors: bool) {
+    let path = directory.join("adapter.json");
+    let report_path = directory.join("abi-probe.json");
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    manifest["abi_probe"] = json!("abi-probe.json");
+    let manifest_bytes = serde_json::to_vec(&manifest).unwrap();
+    fs::write(&path, &manifest_bytes).unwrap();
+    let report = json!({
+        "schema": 1,
+        "target": target,
+        "bridge_abi": BRIDGE_ABI,
+        "manifest_sha256": format!("{:x}", Sha256::digest(&manifest_bytes)),
+        "artifact_sha256": manifest["sha256"],
+        "probe_sha256": format!("{:x}", Sha256::digest(fs::read(executable).unwrap())),
+    });
+    let report_bytes = serde_json::to_vec(&report).unwrap();
+    fs::write(&report_path, &report_bytes).unwrap();
+    let validate = || validate_native_adapter_manifest(&path, directory, target, Some(BRIDGE_ABI));
+    assert_eq!(
+        validate().unwrap().abi_probe.as_deref(),
+        Some("abi-probe.json"),
+    );
+    if !check_errors {
+        return;
+    }
+
+    let assert_invalid = |expected| {
+        let error = validate().unwrap_err();
+        assert!(
+            matches!(
+                &error,
+                NativeAdapterManifestError::Validation(
+                    NativeAdapterManifestValidationError::InvalidField { field, .. }
+                ) if *field == expected
+            ),
+            "expected rejection at {expected}, got {error}"
+        );
+    };
+    for (field, value, expected) in [
+        ("schema", json!(2), "abi_probe.schema"),
+        ("target", json!("unsupported"), "abi_probe.target"),
+        ("bridge_abi", json!(BRIDGE_ABI + 1), "abi_probe.bridge_abi"),
+        (
+            "artifact_sha256",
+            json!("0".repeat(64)),
+            "abi_probe.artifact_sha256",
+        ),
+        (
+            "probe_sha256",
+            json!("not-a-hash"),
+            "abi_probe.probe_sha256",
+        ),
+        ("unknown", json!(true), "abi_probe"),
+    ] {
+        let mut bad = report.clone();
+        bad[field] = value;
+        fs::write(&report_path, serde_json::to_vec(&bad).unwrap()).unwrap();
+        assert_invalid(expected);
+    }
+    fs::write(&report_path, vec![b' '; 4097]).unwrap();
+    assert_invalid("abi_probe");
+    fs::remove_file(&report_path).unwrap();
+    assert_invalid("abi_probe");
+    let relocated = directory.join("relocated.json");
+    fs::write(&relocated, &report_bytes).unwrap();
+    std::os::unix::fs::symlink(&relocated, &report_path).unwrap();
+    assert_invalid("abi_probe");
+    fs::remove_file(&report_path).unwrap();
+    fs::write(&report_path, report_bytes).unwrap();
+
+    manifest["symbols"][1]["signature"] = json!("changed signature");
+    fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    assert_invalid("abi_probe.manifest_sha256");
+}
+
 #[test]
 fn c_abi_probes_match_signatures_and_layouts() {
     let target = if cfg!(target_os = "macos") {
@@ -219,9 +297,10 @@ fn c_abi_probes_match_signatures_and_layouts() {
         let object = directory.join("adapter.o");
         run_ok(&mut fixture.compiler(&sources, &object), fixture.name);
         let executable = archive_and_link(&ar, fixture, &directory, &object, &consumer, target);
-        let output = run_ok(&mut Command::new(executable), fixture.name);
+        let output = run_ok(&mut Command::new(&executable), fixture.name);
         assert_eq!(output.stdout, b"native probe layout and calls verified\n");
         assert!(output.stderr.is_empty());
+        check_probe_report(&directory, &executable, target, fixture.name == "c");
 
         let wrong_signature = fixture
             .compiler(&sources, &directory.join("wrong-signature.o"))
