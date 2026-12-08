@@ -1,5 +1,42 @@
 # Implementation status
 
+## BE-03 immutable Map entry snapshots (D220 / ADR 0184)
+
+`9dcc8fc` adds [`std.map.entries<K, V>`](adr/0184-be03-map-entries.md) and
+runtime ABI 0.61.0. It returns an immutable `Array<(K,V)>` in insertion order,
+with the retained key and current value at each position. The runtime
+validates Map geometry and writes the two tuple fields into one managed
+allocation with the compiler-provided Array descriptor.
+
+The [source fixture](crates/scatto-cli/tests/fixtures/map-entries/src/main.sctt)
+covers empty Maps, replacement and the original snapshot, subword keys,
+zero-sized values and managed keys and values under GC stress. The checker
+fixture asserts error codes and spans. The MIR fixture verifies the
+dedicated entry snapshot instruction.
+
+On macOS arm64 with Rust 1.97.1, the native Release fixture and checker,
+the MIR lowering test, the ABI inventory and both P7 inventory checks
+passed. The focused Clippy check, Rust and fixture formatting, and
+Markdown link checks passed.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-types -p scatto-cli --test map_keys --test cli map_entries -- --test-threads=1
+./scripts/cargo test --locked --offline -p scatto-mir --test m3_2 container_operations_lower_to_verified_explicit_mir -- --exact
+./scripts/cargo test --locked --offline -p scatto-abi --lib tests::runtime_symbol_inventory_matches_docs_22 -- --exact
+./scripts/cargo test --locked --offline -p scatto-runtime --test p_ticket_docs p7_
+./scripts/cargo clippy --locked --offline -p scatto-runtime -p scatto-mir -p scatto-cranelift -p scatto-types --lib -- -D warnings
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+```
+
+In the SSD-backed OrbStack `linux/amd64` container using Rust 1.97.1
+and no external network, the first Cargo command above passed both tests.
+The native Release fixture passed again on macOS with
+`cargo test -p scatto-cli --test cli map_entries_preserves_pairs_order_and_managed_references -- --exact`
+after rebasing onto formatter commit `3f23edb`. The runtime, verifier,
+codegen and source fixture match the Linux-tested tree.
+BE-03 remains open for its other collection APIs and iteration forms.
+
 ## Compact token frames on dense sources
 
 Common tokens now use one scalar per token. Frames with wide fields use two
