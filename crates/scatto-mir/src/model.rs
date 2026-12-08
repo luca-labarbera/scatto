@@ -638,6 +638,11 @@ pub enum Inst {
         result: ValueId,
         map: ValueId,
     },
+    MapValues {
+        result: ValueId,
+        map: ValueId,
+        array_type: Type,
+    },
     MapGet {
         result: ValueId,
         map: ValueId,

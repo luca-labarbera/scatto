@@ -44,6 +44,7 @@ fn main() -> Unit {
     let empty_map = map.empty<String, Int>()
     let filled = map.insert(empty_map, \"key\", 1)
     let _value = map.get(filled, \"key\")
+    let _values = map.values(filled)
 }
 ",
     );
@@ -66,6 +67,7 @@ fn main() -> Unit {
         "map.empty",
         "map.insert",
         "map.get",
+        "map.values",
     ] {
         assert!(
             instructions.iter().any(|instruction| matches!(
@@ -81,6 +83,7 @@ fn main() -> Unit {
                     | ("map.empty", Inst::MapEmpty { .. })
                     | ("map.insert", Inst::MapInsert { .. })
                     | ("map.get", Inst::MapGet { .. })
+                    | ("map.values", Inst::MapValues { .. })
             )),
             "missing {expected} instruction"
         );

@@ -1,0 +1,37 @@
+import std.array
+import std.io
+import std.map
+
+struct Row {
+    name: String,
+    pieces: Array < String >,
+}
+
+fn snapshot() -> Array < Row > effects [Console] {
+    let spare = array.empty < String > ()
+    let empty = map.empty < Int, Row > ()
+    io.print_int(array.len(map.values(empty)))
+    let first = map.insert(empty, 8, Row {name: "prima", pieces: spare})
+    let original = map.insert(first, 2, Row {name: "seconda", pieces: array.push(spare, "è")})
+    let updated = map.insert(original, 8, Row {name: "aggiornata", pieces: array.push(spare, "€")})
+    let before = map.values(original)
+    let after = map.values < Int, Row > (updated)
+    let _printed = match array.get(before, 0) {
+        Some(row) => io.print(row.name),
+        None => io.print("missing"),
+    }
+    return after
+}
+
+fn main() -> Unit effects [Console] {
+    let rows = snapshot()
+    let empty = map.empty < Int, Unit > ()
+    let units = map.insert(map.insert(empty, 7, ()), 2, ())
+    io.print_int(array.len(map.values(units)))
+    for row in rows {
+        io.print(row.name)
+        for piece in row.pieces {
+            io.print(piece)
+        }
+    }
+}

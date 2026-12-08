@@ -26,6 +26,47 @@ fn assert_error_at(source: &str, result: &CheckResult, code: DiagnosticCode, nee
 }
 
 #[test]
+fn map_values_rejects_non_maps_explicit_type_mismatches_and_wrong_arity() {
+    for (call, code, target) in [
+        ("map.values(false)", DiagnosticCode::E2001, "false"),
+        (
+            "map.values<Int, Int>(entries)",
+            DiagnosticCode::E2001,
+            "entries",
+        ),
+        (
+            "map.values(entries, 0)",
+            DiagnosticCode::E2006,
+            "map.values(entries, 0)",
+        ),
+    ] {
+        let binding = if call.contains("entries") {
+            "entries"
+        } else {
+            "_entries"
+        };
+        let source = format!(
+            "import std.map\nfn probe({binding}: Map<Int, String>) -> Unit {{\n    let _values = {call}\n}}\n"
+        );
+        let result = check_one(&source);
+        let start = source.rfind(target).expect("argument in the call");
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.severity == Severity::Error
+                    && d.code == code
+                    && d.primary
+                        .as_ref()
+                        .is_some_and(|span| span.start_byte() == start
+                            && span.end_byte() == start + target.len())),
+            "{:?}",
+            result.diagnostics
+        );
+    }
+}
+
+#[test]
 fn map_keys_infers_element_type_and_returns_array_in_source_type() {
     let source = "\
 import std.map as map

@@ -1191,3 +1191,11 @@ array payloads and their shared descriptor. The caller roots both operands
 through allocation. A null result maps to `CollectionError.Limit` (tag 0).
 The payload cap is checked before allocation, counting at least one byte
 per element for a zero-sized layout.
+
+## Map value snapshots (ABI 0.60.0, D218)
+
+`scatto_rt_map_values(Map*, ArrayDescriptor*) -> Array*` validates the live
+Map geometry and checks value size and alignment against the destination
+descriptor. The caller roots the Map throughout allocation and supplies the
+exact static descriptor for its value Array, including the GC root layout.
+Only the value slots of live entries are copied, in insertion order.
