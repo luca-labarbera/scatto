@@ -14,6 +14,8 @@ words, odd wide frames and ranges outside the source.
 
 A differential run on the tracked Scatto sources matched all 109 valid
 files byte for byte. The remaining two were rejected by both paths.
+The pipe driver also formats a private input snapshot correctly when the
+original changes between the two consumers opening their input.
 
 ## Formatter pipeline for dense sources
 

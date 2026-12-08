@@ -11,6 +11,7 @@ import time
 
 ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parent.parent
+MAX_SOURCE_BYTES = 16 * 1024 * 1024
 
 
 def connect_writer(fifo, reader):
@@ -37,14 +38,23 @@ def format_source(source, exporter, renderer, output):
     inputs = ROOT / ".scatto" / "inputs"
     inputs.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=inputs) as directory:
-        fifo = Path(directory) / "tokens"
+        work = Path(directory)
+        snapshot = work / "source.sctt"
+        with Path(source).open("rb") as original, snapshot.open("wb") as copy:
+            remaining = MAX_SOURCE_BYTES + 1
+            while remaining and (chunk := original.read(min(remaining, 64 * 1024))):
+                copy.write(chunk)
+                remaining -= len(chunk)
+            if not remaining:
+                raise RuntimeError("source exceeds the 16 MiB file limit")
+        fifo = work / "tokens"
         os.mkfifo(fifo, mode=0o600)
         grants = {
             "SCATTO_ENV_ARGS_ALLOWED": "1",
             "SCATTO_FS_READ_ROOT_COUNT": "1",
             "SCATTO_FS_READ_ROOT_0": directory,
         }
-        source, exporter, renderer = (Path(path).resolve() for path in (source, exporter, renderer))
+        exporter, renderer = (Path(path).resolve() for path in (exporter, renderer))
         children = []
         with (
             tempfile.TemporaryFile(dir=directory) as staged,
@@ -58,12 +68,12 @@ def format_source(source, exporter, renderer, output):
                 children.append(layout)
                 with layout.stdout:
                     apply = subprocess.Popen(
-                        [exporter, "--apply", source], stdin=layout.stdout,
+                        [exporter, "--apply", snapshot], stdin=layout.stdout,
                         stdout=staged, stderr=diagnostics,
                     )
                     children.append(apply)
                 with connect_writer(fifo, layout) as writer:
-                    tokens = subprocess.Popen([exporter, source], stdout=writer, stderr=diagnostics)
+                    tokens = subprocess.Popen([exporter, snapshot], stdout=writer, stderr=diagnostics)
                     children.append(tokens)
 
                 statuses = [process.wait() for process in children]

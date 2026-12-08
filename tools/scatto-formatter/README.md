@@ -28,8 +28,9 @@ from the repository root:
 python3 -B tools/scatto-formatter/run_pipeline.py /path/to/source.sctt
 ```
 
-The driver overlaps the stages with a private FIFO and a pipe, and copies
-the staged result to stdout only after all three processes succeed.
+The driver gives export and apply the same private source snapshot. It overlaps
+the stages with a private FIFO and a pipe, and copies the staged result to
+stdout only after all three processes succeed.
 
 Set `SCATTO_BIN` to an absolute compiler path to override `scatto` on your PATH.
 Input follows the source loader's 16 MiB file limit and the parser's syntax

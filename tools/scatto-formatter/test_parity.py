@@ -5,8 +5,9 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from run_pipeline import format_source
+from run_pipeline import connect_writer, format_source
 
 
 ROOT = Path(__file__).resolve().parent
@@ -146,10 +147,15 @@ class FormatterParityTests(unittest.TestCase):
         self.source.write_bytes(source)
 
         output = io.BytesIO()
-        format_source(self.source, TOKEN_EXPORTER, renderer, output)
+
+        def change_original(fifo, reader):
+            self.source.write_text("fn broken( {\n")
+            return connect_writer(fifo, reader)
+
+        with patch("run_pipeline.connect_writer", side_effect=change_original):
+            format_source(self.source, TOKEN_EXPORTER, renderer, output)
         self.assertEqual(output.getvalue(), expected)
 
-        self.source.write_text("fn broken( {\n")
         failed_output = io.BytesIO()
         with self.assertRaisesRegex(RuntimeError, "E0002"):
             format_source(self.source, TOKEN_EXPORTER, renderer, failed_output)
