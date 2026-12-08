@@ -6,7 +6,7 @@ mod lexer;
 mod parser;
 
 pub use lexer::{LexToken, Lexed, lex, lex_with_limits};
-pub use parser::{Parse, ParseSnapshot, parse, parse_with_limits};
+pub use parser::{Parse, ParseSnapshot, checked_tokens, parse, parse_with_limits};
 
 pub const DEFAULT_MAX_TOKENS: usize = 1_000_000;
 pub const DEFAULT_MAX_COMMENT_DEPTH: usize = 64;

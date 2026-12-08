@@ -1,0 +1,30 @@
+#!/bin/sh
+set -eu
+
+if [ "$#" -ne 2 ]; then
+    printf 'Usage: %s BASELINE.json CANDIDATE.json\n' "$0" >&2
+    exit 2
+fi
+
+cd -- "$(dirname -- "$0")"
+# Scatto's Unit entry point has no application-defined exit code.
+output=$("${SCATTO_BIN:-scatto}" run --allow env --allow filesystem_read -- "$@") || {
+    if [ -n "$output" ]; then
+        printf '%s\n' "$output" >&2
+    fi
+    exit 70
+}
+newline='
+'
+status=${output%%"$newline"*}
+body=${output#*"$newline"}
+if [ "$body" = "$output" ]; then
+    printf '%s\n' 'Cannot produce the diagnostic diff.' >&2
+    exit 70
+fi
+case "$status" in
+    same) printf '%s\n' "$body" ;;
+    changed) printf '%s\n' "$body"; exit 1 ;;
+    input-error) printf '%s\n' "$body" >&2; exit 2 ;;
+    *) printf '%s\n' 'Cannot produce the diagnostic diff.' >&2; exit 70 ;;
+esac

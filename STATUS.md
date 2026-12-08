@@ -1,5 +1,150 @@
 # Implementation status
 
+## Compact token frames on dense sources
+
+Common tokens now use one scalar per token. Frames with wide fields use two
+scalars per token and the same bounds checks. On a 1,956,890-byte generated
+source, the stream shrank from 5,914,557 to 4,138,562 bytes and the renderer's
+median CPU time dropped from 208.70 ms to 155.65 ms. Nine warm, alternating
+runs used release binaries and Scatto 0.3.0 on Apple M4 Pro.
+
+The formatter parity suite includes a wide-frame case with a long token, a
+long gap and trailing whitespace. It checks rejection of malformed compact
+words, odd wide frames and ranges outside the source.
+
+A differential run on the tracked Scatto sources matched all 109 valid
+files byte for byte. The remaining two were rejected by both paths.
+
+## Formatter pipeline for dense sources
+
+The [Scatto formatter experiment](tools/scatto-formatter/README.md) overlaps
+token export, layout and edit application through a private FIFO and a pipe.
+The launcher stages the formatted bytes until all three processes succeed.
+The syntax crate exposes checked tokens through the same parser with a
+no-tree sink. The formatter uses numeric token categories and packed relative
+edits while retaining range and completion checks.
+
+On macOS arm64, the parser's checked tokens matched the lossless tree and
+reported the same diagnostics for invalid and over-nested sources. The
+formatter matched Rust byte for byte and remained idempotent on nine
+fixtures. A pipeline test also rejected invalid syntax without publishing
+partial output.
+
+Medians from eight warm, interleaved release runs on Apple M4 Pro with
+packaged Scatto 0.3.0 (ABI 0.53.0) and prebuilt helpers. Both piped paths use
+the same launcher with startup excluded. Every output matched Rust.
+
+| Dense source | Rust CLI | Previous files | Previous pipes | New pipes |
+|---|---:|---:|---:|---:|
+| 79,890 B | 35.31 ms | 31.57 ms | 25.71 ms | 19.94 ms |
+| 322,890 B | 51.36 ms | 106.74 ms | 78.48 ms | 55.56 ms |
+| 1,300,890 B | 134.97 ms | 483.56 ms | 308.76 ms | 218.76 ms |
+| 1,956,890 B | 196.99 ms | 835.78 ms | 558.50 ms | 354.80 ms |
+
+## Streaming formatter experiment
+
+The [Scatto formatter experiment](tools/scatto-formatter/README.md) processes
+at most 512 packed token descriptors per frame and emits edits incrementally.
+The Rust helper applies edits one line at a time and requires an explicit
+completion marker. The formatter retains layout and byte-offset state across
+frames. The previous 4 MiB limit on the complete token snapshot is gone.
+
+On macOS arm64, Scatto 0.3.0 matched the Rust formatter byte for byte and
+remained idempotent on nine fixtures, including 10,000 generated functions.
+The test suite rejects invalid syntax, positions outside the source, truncated
+frames, trailing data and edits that remove source tokens. A separate CRLF
+fixture with 1,100 Unicode comments also matched across multiple token frames
+under GC stress.
+
+Medians from five warm, interleaved release runs on an Apple M4 Pro with
+Scatto 0.3.0 (ABI 0.53.0). Each result matched the reference bytes.
+Times include export, rendering, application and intermediate files. RSS is
+the largest measured peak among the sequential processes. Render RSS is for
+the prebuilt Scatto renderer alone. The 8.71 MB case contains an 8 MiB comment
+and 4,000 generated functions.
+
+| Source | Rust time | Streaming time | Rust peak RSS | Streaming peak RSS | Renderer peak RSS |
+|---|---:|---:|---:|---:|---:|
+| 79,890 B | 40.85 ms | 37.29 ms | 8.34 MiB | 7.52 MiB | 7.52 MiB |
+| 322,890 B | 68.32 ms | 117.68 ms | 19.19 MiB | 10.77 MiB | 8.36 MiB |
+| 1,300,890 B | 153.30 ms | 547.05 ms | 60.61 MiB | 32.39 MiB | 8.55 MiB |
+| 1,956,890 B | 169.09 ms | 702.96 ms | 71.53 MiB | 46.95 MiB | 8.52 MiB |
+| 8,711,501 B | 319.45 ms | 340.88 ms | 62.11 MiB | 28.89 MiB | 8.25 MiB |
+
+On 322,890 bytes, the previous batched prototype used 68.55 MiB peak RSS and
+took 255.85 ms. On 1,956,890 bytes, packing the streamed token descriptors
+reduced the intermediate token file from 14,156,595 to 5,914,557 bytes.
+At this size the Rust token exporter sets the new peak RSS.
+
+## Formatter prototype with compact edits
+
+The [Scatto formatter experiment](tools/scatto-formatter/README.md) now
+represents tokens as byte ranges with numeric kinds and whitespace metadata.
+Scatto emits edits in batches of 128, which bounds copying when appending to
+each array. The consumer checks ranges, rejects edits to token text and caps
+formatted output at 64 MiB.
+
+On macOS arm64, Scatto 0.3.0 matched the Rust formatter byte for byte on eight
+fixtures and on a second pass. Invalid syntax and overlapping token ranges
+were rejected. A separate test with 260 comment lines preserved byte parity
+under GC stress across three edit batches.
+
+Apple M4 Pro, Scatto 0.3.0 (ABI 0.53.0), release renderers and Rust exporters,
+warm caches and eight interleaved samples per path. Prototype times include
+export, rendering with the prebuilt binary and application of the edits.
+The large workload was generated from 1,000 functions.
+
+| Source | Rust CLI median | Original prototype | Compact, unbatched | Compact, batched |
+|---|---:|---:|---:|---:|
+| 6,429 bytes | 11.73 ms | 24.15 ms | 10.56 ms | 10.16 ms |
+| 79,890 bytes | 50.09 ms | 4,386.70 ms | 270.54 ms | 57.00 ms |
+
+For the large source, the snapshot fell from 2,222,891 to 511,002 bytes.
+The largest per-process peak RSS, in median across samples, was 20.29 MiB
+for the batched prototype and 8.34 MiB for the Rust CLI.
+
+## Formatter prototype in Scatto
+
+[`tools/scatto-formatter`](tools/scatto-formatter/README.md) runs indentation,
+spacing, blank-line and final-newline rules in Scatto over lossless tokens
+exported by the existing Rust parser. The production formatter keeps its
+in-process Rust path.
+
+On macOS arm64 with packaged Scatto 0.3.0 (ABI 0.53.0), six sources matched
+`scatto fmt` byte for byte and remained unchanged on a second pass. The
+same checks passed with the compiler built from `6a9bac9` (ABI 0.56.0).
+The token exporter rejected invalid syntax with `E0002` and passed Clippy
+with warnings denied. All 11 existing Rust formatter tests passed.
+
+A warm-cache smoke measurement on an Apple M4 Pro used the prototype's
+6,429-byte source and seven paired runs per path. The token snapshot was
+139,710 bytes. In the batch using the prebuilt Scatto renderer, Rust CLI
+formatting took 123 ms median (5.16 MiB peak RSS), while Rust token export plus
+the native Scatto renderer took 281 ms median. The renderer's median peak RSS
+was 22.56 MiB. This prototype measurement includes process and JSON transport
+costs, with high wall-time variation between samples.
+
+## Scatto diagnostics diff utility
+
+[`tools/scatto-check-diff`](tools/scatto-check-diff/README.md) compares schema-v1
+reports from `scatto check --json`. Its Scatto implementation compares the check
+outcome and the multiset of diagnostics by code, severity, message and primary
+span. The shell entry point exposes exit codes for CI.
+
+The full-validation workflow builds the checkout's compiler and runtime, then
+checks the utility's formatting and runs `python3 tools/scatto-check-diff/test_cli.py`.
+The tests cover compiler-generated diagnostics, changed byte spans, reordered
+reports, duplicate diagnostics, and invalid inputs.
+
+On macOS arm64, all three integration tests passed with packaged Scatto 0.3.0.
+They also passed with the compiler and runtime built from `6a9bac9` (ABI
+0.56.0), along with `scatto fmt --check` and `scatto check --json`.
+The comparator also reported an empty diff for reports from Scatto 0.2.0 and
+0.3.0 on the same invalid program, with both checks failing on `E2001`.
+All three tests and formatting also passed on Linux x86_64 in the existing
+OrbStack Debian Bookworm image, using Scatto 0.3.0 with ABI 0.57.0 from
+`d59dafb`.
+
 ## BE-03 immutable Map value snapshots (D218 / ADR 0182)
 
 `aa88e8f` adds [`std.map.values<K, V>`](adr/0182-be03-map-values.md) with

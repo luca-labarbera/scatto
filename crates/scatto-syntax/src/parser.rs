@@ -1,10 +1,10 @@
-use rowan::{GreenNode, GreenNodeBuilder};
+use rowan::{Checkpoint, GreenNode, GreenNodeBuilder};
 use scatto_diagnostics::DiagnosticCode;
 use scatto_effects::Effect;
 
 use crate::{
-    ByteRange, DiagnosticSink, SyntaxDiagnostic, SyntaxKind, SyntaxLimits, SyntaxNode,
-    lex_with_limits,
+    ByteRange, DiagnosticSink, LexToken, Lexed, SyntaxDiagnostic, SyntaxKind, SyntaxLimits,
+    SyntaxNode, lex_with_limits,
 };
 
 /// Lossless syntax tree and diagnostics produced from one source snapshot.
@@ -73,18 +73,38 @@ pub fn parse(text: &str) -> Parse {
 /// Lexer and parser diagnostics are combined, sorted by byte span and capped
 /// by `limits.max_diagnostics`.
 pub fn parse_with_limits(text: &str, limits: SyntaxLimits) -> Parse {
-    let limits = limits.bounded();
-    let lexed = lex_with_limits(text, limits);
     let mut builder = GreenNodeBuilder::new();
     builder.start_node(to_raw(SyntaxKind::SOURCE_FILE));
+    let lexed = parse_input(text, limits, &mut builder);
+    builder.finish_node();
 
+    Parse {
+        syntax: SyntaxNode::new_root(builder.finish()),
+        diagnostics: lexed.diagnostics,
+    }
+}
+
+/// Returns lossless tokens after running the same lexer and parser as [parse],
+/// without allocating a syntax tree. The input must be LF-normalized.
+pub fn checked_tokens(text: &str) -> Result<Vec<LexToken>, Vec<SyntaxDiagnostic>> {
+    let lexed = parse_input(text, SyntaxLimits::default(), &mut NoTree);
+    if lexed.diagnostics.is_empty() {
+        Ok(lexed.tokens)
+    } else {
+        Err(lexed.diagnostics)
+    }
+}
+
+fn parse_input(text: &str, limits: SyntaxLimits, builder: &mut impl SyntaxSink) -> Lexed {
+    let limits = limits.bounded();
+    let mut lexed = lex_with_limits(text, limits);
     let mut diagnostic_sink = DiagnosticSink::new(limits.max_diagnostics);
     {
         let mut parser = Parser {
             text,
             tokens: &lexed.tokens,
             index: 0,
-            builder: &mut builder,
+            builder,
             limits,
             diagnostics: &mut diagnostic_sink,
             depth: 0,
@@ -94,9 +114,7 @@ pub fn parse_with_limits(text: &str, limits: SyntaxLimits) -> Parse {
         parser.source_file();
     }
 
-    builder.finish_node();
-    let syntax = SyntaxNode::new_root(builder.finish());
-    let mut diagnostics = lexed.diagnostics;
+    let diagnostics = &mut lexed.diagnostics;
     diagnostics.extend(diagnostic_sink.into_vec());
     diagnostics.sort_by_key(|diagnostic| {
         (
@@ -115,17 +133,63 @@ pub fn parse_with_limits(text: &str, limits: SyntaxLimits) -> Parse {
         ));
     }
 
-    Parse {
-        syntax,
-        diagnostics,
+    lexed
+}
+
+trait SyntaxSink {
+    type Checkpoint: Copy;
+
+    fn checkpoint(&self) -> Self::Checkpoint;
+    fn start_node(&mut self, kind: SyntaxKind);
+    fn start_node_at(&mut self, checkpoint: Self::Checkpoint, kind: SyntaxKind);
+    fn finish_node(&mut self);
+    fn token(&mut self, text: &str, token: LexToken);
+}
+
+impl SyntaxSink for GreenNodeBuilder<'static> {
+    type Checkpoint = Checkpoint;
+
+    fn checkpoint(&self) -> Checkpoint {
+        self.checkpoint()
+    }
+
+    fn start_node(&mut self, kind: SyntaxKind) {
+        self.start_node(to_raw(kind));
+    }
+
+    fn start_node_at(&mut self, checkpoint: Checkpoint, kind: SyntaxKind) {
+        self.start_node_at(checkpoint, to_raw(kind));
+    }
+
+    fn finish_node(&mut self) {
+        self.finish_node();
+    }
+
+    fn token(&mut self, text: &str, token: LexToken) {
+        self.token(
+            to_raw(token.kind),
+            &text[token.range.start()..token.range.end()],
+        );
     }
 }
 
-struct Parser<'a, 'b> {
+struct NoTree;
+
+impl SyntaxSink for NoTree {
+    type Checkpoint = ();
+
+    fn checkpoint(&self) {}
+    fn start_node(&mut self, _: SyntaxKind) {}
+    fn start_node_at(&mut self, _: (), _: SyntaxKind) {}
+    fn finish_node(&mut self) {}
+    fn token(&mut self, _: &str, _: LexToken) {}
+}
+
+struct Parser<'a, 'b, B> {
     text: &'a str,
     tokens: &'a [crate::LexToken],
     index: usize,
-    builder: &'b mut GreenNodeBuilder<'static>,
+    builder: &'b mut B,
     limits: SyntaxLimits,
     diagnostics: &'b mut DiagnosticSink,
     depth: usize,
@@ -133,7 +197,7 @@ struct Parser<'a, 'b> {
     seen_non_import: bool,
 }
 
-impl Parser<'_, '_> {
+impl<B: SyntaxSink> Parser<'_, '_, B> {
     fn source_file(&mut self) {
         let mut first_item = true;
         loop {
@@ -990,7 +1054,7 @@ impl Parser<'_, '_> {
             self.bump();
             self.parse_binary_expression(precedence + 1, allow_record_literal);
             self.builder
-                .start_node_at(checkpoint, to_raw(SyntaxKind::BINARY_EXPR));
+                .start_node_at(checkpoint, SyntaxKind::BINARY_EXPR);
             self.finish();
 
             if associativity == Associativity::NonAssociative {
@@ -1034,13 +1098,13 @@ impl Parser<'_, '_> {
                 SyntaxKind::L_PAREN => {
                     if callee_is_path {
                         self.builder
-                            .start_node_at(checkpoint, to_raw(SyntaxKind::CALL_EXPR));
+                            .start_node_at(checkpoint, SyntaxKind::CALL_EXPR);
                         self.parse_argument_list();
                         self.finish();
                         callee_is_path = false;
                     } else {
                         self.builder
-                            .start_node_at(checkpoint, to_raw(SyntaxKind::UNSUPPORTED));
+                            .start_node_at(checkpoint, SyntaxKind::UNSUPPORTED);
                         let start = self.index;
                         self.parse_argument_list();
                         let range = self.significant_range_since(start);
@@ -1053,8 +1117,7 @@ impl Parser<'_, '_> {
                     }
                 }
                 SyntaxKind::QUESTION => {
-                    self.builder
-                        .start_node_at(checkpoint, to_raw(SyntaxKind::TRY_EXPR));
+                    self.builder.start_node_at(checkpoint, SyntaxKind::TRY_EXPR);
                     self.bump();
                     self.finish();
                     callee_is_path = false;
@@ -1063,12 +1126,12 @@ impl Parser<'_, '_> {
                     self.bump();
                     if self.at(SyntaxKind::IDENT) {
                         self.builder
-                            .start_node_at(checkpoint, to_raw(SyntaxKind::FIELD_EXPR));
+                            .start_node_at(checkpoint, SyntaxKind::FIELD_EXPR);
                         self.parse_name();
                         self.finish();
                     } else if self.at(SyntaxKind::INT_LITERAL) {
                         self.builder
-                            .start_node_at(checkpoint, to_raw(SyntaxKind::TUPLE_FIELD));
+                            .start_node_at(checkpoint, SyntaxKind::TUPLE_FIELD);
                         self.bump();
                         self.finish();
                     } else {
@@ -1081,7 +1144,7 @@ impl Parser<'_, '_> {
                 }
                 SyntaxKind::L_BRACKET => {
                     self.builder
-                        .start_node_at(checkpoint, to_raw(SyntaxKind::UNSUPPORTED));
+                        .start_node_at(checkpoint, SyntaxKind::UNSUPPORTED);
                     let range = self.consume_balanced_group();
                     self.error(
                         DiagnosticCode::E0003,
@@ -1092,7 +1155,7 @@ impl Parser<'_, '_> {
                 }
                 SyntaxKind::LT if self.generic_call_ahead().is_some() => {
                     self.builder
-                        .start_node_at(checkpoint, to_raw(SyntaxKind::CALL_EXPR));
+                        .start_node_at(checkpoint, SyntaxKind::CALL_EXPR);
                     self.parse_type_arg_list();
                     if self.at(SyntaxKind::L_PAREN) {
                         self.parse_argument_list();
@@ -1107,7 +1170,7 @@ impl Parser<'_, '_> {
                 }
                 SyntaxKind::L_BRACE if allow_record_literal => {
                     self.builder
-                        .start_node_at(checkpoint, to_raw(SyntaxKind::RECORD_EXPR));
+                        .start_node_at(checkpoint, SyntaxKind::RECORD_EXPR);
                     self.parse_record_fields();
                     self.finish();
                     callee_is_path = false;
@@ -1366,7 +1429,7 @@ impl Parser<'_, '_> {
                 self.parse_path();
                 if binding {
                     self.builder
-                        .start_node_at(checkpoint, to_raw(SyntaxKind::PATTERN_BINDING));
+                        .start_node_at(checkpoint, SyntaxKind::PATTERN_BINDING);
                     self.finish();
                 } else if self.at(SyntaxKind::L_PAREN) {
                     self.start(SyntaxKind::PATTERN_PAYLOAD);
@@ -1399,7 +1462,7 @@ impl Parser<'_, '_> {
                     self.delimiter_depth -= 1;
                     self.finish();
                     self.builder
-                        .start_node_at(checkpoint, to_raw(SyntaxKind::PATTERN_VARIANT));
+                        .start_node_at(checkpoint, SyntaxKind::PATTERN_VARIANT);
                     self.finish();
                 }
             }
@@ -1975,15 +2038,11 @@ impl Parser<'_, '_> {
     }
 
     fn emit_token(&mut self, index: usize) {
-        let token = self.tokens[index];
-        self.builder.token(
-            to_raw(token.kind),
-            &self.text[token.range.start()..token.range.end()],
-        );
+        self.builder.token(self.text, self.tokens[index]);
     }
 
     fn start(&mut self, kind: SyntaxKind) {
-        self.builder.start_node(to_raw(kind));
+        self.builder.start_node(kind);
     }
 
     fn finish(&mut self) {
