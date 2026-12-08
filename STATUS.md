@@ -1,5 +1,41 @@
 # Implementation status
 
+## BE-03 immutable Array reversal (D216 / ADR 0180)
+
+`72ed930` adds [`std.array.reverse<T>`](adr/0180-be03-array-reverse.md) under
+runtime ABI 0.58.0. The runtime validates the source and copies nontrivial
+arrays once in reverse order. Empty, single-element and zero-sized-element
+arrays can reuse the original value.
+
+The [source fixture](crates/scatto-cli/tests/fixtures/array-reverse/src/main.sctt)
+checks empty and single-element arrays, preservation of the source order and a
+reversed array of records with nested managed values under GC stress.
+The checker verifies diagnostic spans for an invalid operand, an incompatible
+explicit element type and wrong arity. The M3.2 MIR fixture checks the
+dedicated reversal instruction.
+
+On macOS arm64 with Rust 1.97.1, six focused tests passed. This includes
+the native Release fixture with GC stress, checker diagnostics, MIR
+lowering and the ABI/P7 inventories. Targeted Clippy, Rust formatting,
+Scatto fixture formatting and Markdown links passed.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-types -p scatto-cli --test checking --test cli array_reverse -- --test-threads=1
+./scripts/cargo test --locked --offline -p scatto-mir --test m3_2 container_operations_lower_to_verified_explicit_mir -- --exact
+./scripts/cargo test --locked --offline -p scatto-abi --lib tests::runtime_symbol_inventory_matches_docs_22 -- --exact
+./scripts/cargo test --locked --offline -p scatto-runtime --test p_ticket_docs p7_
+./scripts/cargo clippy --locked --offline -p scatto-runtime -p scatto-mir -p scatto-cranelift --lib -- -D warnings
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+```
+
+In the SSD-backed OrbStack `linux/amd64` container using Rust 1.97.1 and no
+external network, the same two CLI/checker tests passed with Cargo.
+After rebasing onto `06c8255`, the native CLI test passed again on macOS
+with `--exact`. The runtime, verifier, codegen and fixture were identical
+to the Linux-tested tree. The remaining BE-03 collection APIs and
+iteration forms remain open.
+
 ## X2.3 local ask over MCP stdio (D215 / ADR 0179)
 
 `scatto_ask` reuses the bounded CLI retrieval and answer template. It supplies
