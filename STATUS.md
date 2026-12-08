@@ -8435,9 +8435,9 @@ in the isolated rerun.
 ./scripts/cargo test --locked --offline -p scatto-cli --test compress
 ```
 
-Remaining gates: broader manifest coverage, dependency resolution,
-release integration and smoke tests with the extracted macOS and Linux
-toolchains. X3.9 remains open.
+Broader schema coverage and catalog resolution remain open for X3.9.
+The [extracted-toolchain replay](#x310-pinned-adapter-release-smoke-d225--adr-0189)
+covers a C ABI manifest and probe report.
 
 ## X3.10 pinned adapter registry export (D224 / ADR 0188)
 
@@ -8470,6 +8470,45 @@ warnings denied. The macOS workspace suite passed 1,467 tests with
 ./scripts/cargo clippy --locked --offline -p scatto-package -p scatto-build -p scatto-cli --all-targets -- -D warnings
 ./scripts/cargo test --locked --offline --workspace --lib --tests --no-fail-fast
 ```
+
+## X3.10 pinned adapter release smoke (D225 / ADR 0189)
+
+`5ad9322` extends the [extracted-toolchain smoke](adr/0189-extracted-toolchain-native-adapter-smoke.md)
+on both release jobs. It builds a controlled C
+archive, executes its probe and creates the bound report. The extracted
+compiler pins the package and exports a registry. In a separate
+`SCATTO_HOME`, the locked offline build rejects the missing package,
+then builds and runs after an explicit fetch. The smoke compares the
+lockfile byte for byte and checks the program output.
+
+Verification with Rust 1.97.1:
+
+- The first adapter merge (`7025083`, ABI 0.59.0) passed the macOS arm64
+  workspace suite with 1,491 passing tests, 45 ignored and no failures.
+- Optimized host archives passed the extracted smoke on macOS arm64
+  and OrbStack-emulated Linux x86_64 at ABI 0.59.0. Linux used
+  `--network none`. At ABI 0.60.0 (`a562731`), the optimized macOS
+  archive passed the smoke and Linux passed the registry replay and
+  the C, C++ and Rust signature/layout probes.
+- The final combined source (`25ea42e`, ABI 0.61.0) passed the five
+  adapter CLI tests, the native `map.entries` fixture, five release
+  asset tests, formatting, Markdown links, workspace Clippy and the
+  optimized macOS arm64 archive smoke. The extracted smoke ran with
+  a cleared environment and system `PATH`. Hosted release jobs cover
+  both release targets.
+
+```sh
+./scripts/cargo test --locked --offline --workspace
+./scripts/cargo test --locked --offline -p scatto-cli --test cli adapter
+./scripts/cargo test --locked --offline -p scatto-cli --test cli map_entries
+./scripts/cargo test --locked --offline -p scatto-build --test native_adapter_abi
+./scripts/cargo clippy --locked --offline --workspace --all-targets -- -D warnings
+./scripts/cargo build --release --locked --offline -p scatto-cli -p scatto-runtime -p scatto-release
+scatto-release smoke --archive PATH --work-dir DIRECTORY
+```
+
+General native catalog integration and application policy enforcement
+remain open under X3.10.
 
 ## X3.13 JSON arrays and scalar decoding — IN PROGRESS
 
