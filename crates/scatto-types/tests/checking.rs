@@ -64,6 +64,34 @@ fn check_accepts_typed_arithmetic_and_infers_let_types() {
 }
 
 #[test]
+fn array_reverse_reports_operand_and_arity_spans() {
+    for (call, code, span) in [
+        ("array.reverse(7)", DiagnosticCode::E2001, "7"),
+        (
+            "array.reverse<String>(values)",
+            DiagnosticCode::E2001,
+            "values",
+        ),
+        (
+            "array.reverse(values, 0)",
+            DiagnosticCode::E2006,
+            "array.reverse(values, 0)",
+        ),
+    ] {
+        let binding = if call.contains("values") {
+            "values"
+        } else {
+            "_values"
+        };
+        let source = format!(
+            "import std.array\n\nfn probe({binding}: Array<Int>) -> Unit {{\n    let _test = {call}\n}}\n"
+        );
+        let result = check(&analyze_one(&source));
+        assert_eq!(diagnostics(&source, &result), [(code, span)], "{call}");
+    }
+}
+
+#[test]
 fn array_slice_reports_operand_and_arity_spans() {
     for (call, code, span) in [
         ("array.slice(wrong, 0, 1)", DiagnosticCode::E2001, "wrong"),

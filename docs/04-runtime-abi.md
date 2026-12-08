@@ -1176,3 +1176,10 @@ live source array and bounds before allocation. The caller roots the source
 through the call. A null result maps to `IndexError.OutOfBounds`. A successful
 result uses the source's static element layout and descriptor, copying only
 the requested half-open range.
+
+## Immutable Array reversal (ABI 0.58.0, D216)
+
+`scatto_rt_array_reverse(Array*) -> Array*` validates the source layout and
+returns the elements in reverse order. The caller roots the input through
+the call. The result uses the same element descriptor, and trivial inputs
+can reuse the original value.

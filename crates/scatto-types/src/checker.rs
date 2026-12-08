@@ -6527,9 +6527,12 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             | BuiltinFunction::ArrayGet
             | BuiltinFunction::ArrayPush
             | BuiltinFunction::ArraySet
-            | BuiltinFunction::ArraySlice => {
+            | BuiltinFunction::ArraySlice
+            | BuiltinFunction::ArrayReverse => {
                 let arity = match function {
-                    BuiltinFunction::ArrayLen | BuiltinFunction::ArrayIsEmpty => 1,
+                    BuiltinFunction::ArrayLen
+                    | BuiltinFunction::ArrayIsEmpty
+                    | BuiltinFunction::ArrayReverse => 1,
                     BuiltinFunction::ArrayGet | BuiltinFunction::ArrayPush => 2,
                     BuiltinFunction::ArraySet | BuiltinFunction::ArraySlice => 3,
                     _ => unreachable!("matched array builtin"),
@@ -6553,7 +6556,10 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                         TypeKind::Array(element) => Some(*element),
                         _ => None,
                     });
-                let element = if function == BuiltinFunction::ArraySlice {
+                let element = if matches!(
+                    function,
+                    BuiltinFunction::ArraySlice | BuiltinFunction::ArrayReverse
+                ) {
                     explicit_element.or(inferred_element)
                 } else {
                     inferred_element.or(explicit_element)
@@ -6619,7 +6625,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     BuiltinFunction::ArrayLen => Type::Int,
                     BuiltinFunction::ArrayIsEmpty => Type::Bool,
                     BuiltinFunction::ArrayGet => self.types.option(element),
-                    BuiltinFunction::ArrayPush => array_type,
+                    BuiltinFunction::ArrayPush | BuiltinFunction::ArrayReverse => array_type,
                     BuiltinFunction::ArraySet | BuiltinFunction::ArraySlice => {
                         self.types.result(array_type, Type::IndexError)
                     }

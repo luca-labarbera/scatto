@@ -276,6 +276,7 @@ struct RuntimeIds {
     array_push_unique: FuncId,
     array_set: FuncId,
     array_slice: FuncId,
+    array_reverse: FuncId,
     array_set_unique: FuncId,
     map_empty: FuncId,
     map_len: FuncId,
@@ -398,6 +399,7 @@ struct RuntimeRefs {
     array_push_unique: FuncRef,
     array_set: FuncRef,
     array_slice: FuncRef,
+    array_reverse: FuncRef,
     array_set_unique: FuncRef,
     map_empty: FuncRef,
     map_len: FuncRef,
@@ -861,6 +863,7 @@ fn define_async_poll(
                 .declare_func_in_func(runtime_ids.array_push_unique, builder.func),
             array_set: module.declare_func_in_func(runtime_ids.array_set, builder.func),
             array_slice: module.declare_func_in_func(runtime_ids.array_slice, builder.func),
+            array_reverse: module.declare_func_in_func(runtime_ids.array_reverse, builder.func),
             array_set_unique: module
                 .declare_func_in_func(runtime_ids.array_set_unique, builder.func),
             map_empty: module.declare_func_in_func(runtime_ids.map_empty, builder.func),
@@ -2109,7 +2112,7 @@ fn instruction_result_type(
                 .ok_or_else(|| CodegenError::Internal("array.get result has no type".to_owned()))?;
             (*result, ty)
         }
-        Inst::ArrayPush { result, array, .. } => {
+        Inst::ArrayPush { result, array, .. } | Inst::ArrayReverse { result, array } => {
             let ty = values.get(array).copied().ok_or_else(|| {
                 CodegenError::Internal("array.push argument has no inferred type".to_owned())
             })?;
@@ -3039,6 +3042,7 @@ fn define_mir_function(
                 .declare_func_in_func(runtime_ids.array_push_unique, builder.func),
             array_set: module.declare_func_in_func(runtime_ids.array_set, builder.func),
             array_slice: module.declare_func_in_func(runtime_ids.array_slice, builder.func),
+            array_reverse: module.declare_func_in_func(runtime_ids.array_reverse, builder.func),
             array_set_unique: module
                 .declare_func_in_func(runtime_ids.array_set_unique, builder.func),
             map_empty: module.declare_func_in_func(runtime_ids.map_empty, builder.func),
@@ -5278,6 +5282,16 @@ impl FunctionEmitter<'_, '_> {
                 let pointer = self.call_result(call)?;
                 let value = self.array_index_result(result_ty, pointer)?;
                 self.define(*result, MachineValue::Aggregate(value), result_ty)
+            }
+            Inst::ArrayReverse { result, array } => {
+                let array_ty = self.value_type(*array)?;
+                let array = self.scalar(*array)?;
+                let call = self
+                    .builder
+                    .ins()
+                    .call(self.runtime_refs.array_reverse, &[array]);
+                let value = self.call_result(call)?;
+                self.define(*result, MachineValue::Scalar(value), array_ty)
             }
             Inst::MapEmpty { result, key, value } => {
                 let map_ty = self.program.types.map_type(*key, *value).ok_or_else(|| {
@@ -8646,6 +8660,13 @@ fn declare_runtime_imports(
             scatto_abi::RUNTIME_ARRAY_SLICE_SYMBOL,
             call_conv,
             &[types::I64, types::I64, types::I64],
+            Some(types::I64),
+        )?,
+        array_reverse: import(
+            module,
+            scatto_abi::RUNTIME_ARRAY_REVERSE_SYMBOL,
+            call_conv,
+            &[types::I64],
             Some(types::I64),
         )?,
         array_set_unique: import(

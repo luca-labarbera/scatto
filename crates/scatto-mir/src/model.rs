@@ -616,6 +616,10 @@ pub enum Inst {
         start: ValueId,
         end: ValueId,
     },
+    ArrayReverse {
+        result: ValueId,
+        array: ValueId,
+    },
     MapEmpty {
         result: ValueId,
         key: Type,

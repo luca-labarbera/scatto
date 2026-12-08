@@ -3073,6 +3073,38 @@ pub unsafe extern "C" fn scatto_rt_array_slice(value: *const u8, start: i64, end
 }
 
 #[unsafe(no_mangle)]
+/// Reverses a managed array while preserving the original value.
+///
+/// # Safety
+/// `value` must be a live Array payload rooted through this call.
+pub unsafe extern "C" fn scatto_rt_array_reverse(value: *const u8) -> *mut u8 {
+    let source = value as usize;
+    let view = object_view(source);
+    let (header, data_offset, element_size, stride) =
+        array_header_with_size(source, view.payload_size, view.descriptor);
+    if header.length <= 1 || element_size == 0 {
+        return source as *mut u8;
+    }
+
+    let destination = allocate_array(view.descriptor, header.length);
+    // SAFETY: the validated source geometry and fresh allocation of the same
+    // layout bound every element. The rooted source and fresh destination
+    // are distinct, and the raw byte copies preserve any padding and roots.
+    unsafe {
+        let input = (source as *const u8).add(data_offset);
+        let output = (destination as *mut u8).add(data_offset);
+        for (index, reversed) in (0..header.length).rev().enumerate() {
+            ptr::copy_nonoverlapping(
+                input.add(reversed * stride),
+                output.add(index * stride),
+                element_size,
+            );
+        }
+    }
+    destination as *mut u8
+}
+
+#[unsafe(no_mangle)]
 /// Allocates an empty managed array using a compiler-provided descriptor.
 ///
 /// # Safety

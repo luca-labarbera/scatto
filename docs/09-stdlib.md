@@ -40,6 +40,9 @@ available yet. ADR 0093 adds `for value in array { ... }` over `Array<T>`.
 checked half-open intervals over immutable arrays. The result retains element
 order and invalid bounds yield `IndexError.OutOfBounds`.
 
+[ADR 0180](../adr/0180-be03-array-reverse.md) adds pure
+`std.array.reverse` with the same element type and immutable value semantics.
+
 ADR 0094 adds the pure `std.array.is_empty` predicate with the existing runtime
 ABI. Map and integer-range iteration remain staged. `std.num` uses fixed
 prelude types `Result<Int, NumericError>`

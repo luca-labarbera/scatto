@@ -1,0 +1,41 @@
+import std.array
+import std.io
+
+struct Row {
+    name: String,
+    pieces: Array < String >,
+}
+
+fn rows() -> Array < Row > effects [Console] {
+    let spare = array.empty < String > ()
+    let nested = array.push(spare, "è")
+    let empty = array.empty < Row > ()
+    let first = array.push(empty, Row {name: "prima", pieces: spare})
+    let second = array.push(first, Row {name: "seconda", pieces: spare})
+    let original = array.push(second, Row {name: "terza", pieces: nested})
+    let reversed = array.reverse(original)
+    for row in original {
+        io.print(row.name)
+    }
+    return reversed
+}
+
+fn main() -> Unit effects [Console] {
+    let empty = array.empty < Int > ()
+    io.print_int(array.len(array.reverse(empty)))
+    let singleton = array.push(empty, 42)
+    let item = match array.get(array.reverse < Int > (singleton), 0) {
+        Some(value) => value,
+        None => 0,
+    }
+    io.print_int(item)
+    let reversed = rows()
+    let allocation = array.push(empty, 7)
+    io.print_int(array.len(allocation))
+    for row in reversed {
+        io.print(row.name)
+        for piece in row.pieces {
+            io.print(piece)
+        }
+    }
+}

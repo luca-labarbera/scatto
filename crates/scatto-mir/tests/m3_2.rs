@@ -38,6 +38,7 @@ fn main() -> Unit {
     let _first = array.get(pushed, 0)
     let _changed = array.set(pushed, 0, 2)
     let _slice = array.slice(pushed, 0, 1)
+    let _reverse = array.reverse(pushed)
     let _length = array.len(pushed)
     let empty_map = map.empty<String, Int>()
     let filled = map.insert(empty_map, \"key\", 1)
@@ -58,6 +59,7 @@ fn main() -> Unit {
         "array.get",
         "array.set",
         "array.slice",
+        "array.reverse",
         "array.len",
         "map.empty",
         "map.insert",
@@ -71,6 +73,7 @@ fn main() -> Unit {
                     | ("array.get", Inst::ArrayGet { .. })
                     | ("array.set", Inst::ArraySet { .. })
                     | ("array.slice", Inst::ArraySlice { .. })
+                    | ("array.reverse", Inst::ArrayReverse { .. })
                     | ("array.len", Inst::ArrayLen { .. })
                     | ("map.empty", Inst::MapEmpty { .. })
                     | ("map.insert", Inst::MapInsert { .. })

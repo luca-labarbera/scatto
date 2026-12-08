@@ -1390,6 +1390,19 @@ impl<'a> FunctionLowerer<'a> {
                             end: *end,
                         })
                     }
+                    CallTarget::Builtin(BuiltinFunction::ArrayReverse) => {
+                        let [array] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "array.reverse requires one checked argument",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::ArrayReverse {
+                            result,
+                            array: *array,
+                        })
+                    }
                     CallTarget::Builtin(BuiltinFunction::MapEmpty) => {
                         let scatto_hir::TypeKind::Map(key, value) = self.types.kind(expression.ty)
                         else {
@@ -3576,6 +3589,7 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::ArrayPush { result, .. }
             | Inst::ArraySet { result, .. }
             | Inst::ArraySlice { result, .. }
+            | Inst::ArrayReverse { result, .. }
             | Inst::MapEmpty { result, .. }
             | Inst::MapGet { result, .. }
             | Inst::MapLen { result, .. }

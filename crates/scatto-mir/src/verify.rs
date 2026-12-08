@@ -2143,6 +2143,17 @@ fn verify_instruction(
                 })?;
             define_value(function, block, *result, result_type, values, seen_values)
         }
+        Inst::ArrayReverse { result, array } => {
+            let array_type = value_type(function, block, *array, values)?;
+            if !matches!(program.types.kind(array_type), TypeKind::Array(_)) {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "array.reverse argument must be Array",
+                ));
+            }
+            define_value(function, block, *result, array_type, values, seen_values)
+        }
         Inst::MapEmpty { result, key, value } => {
             if !is_hash_capable(program, *key) {
                 return Err(function_error(

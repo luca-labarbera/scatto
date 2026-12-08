@@ -213,6 +213,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D213 | IMPLEMENTED | [ADR 0177](../adr/0177-bounded-html-charset-discovery.md) adds `std.text.decode_html` with bounded initial HTML head discovery after BOM and transport charset. Runtime ABI 0.56.0 adds one entry. |
 | D214 | IMPLEMENTED | [ADR 0178](../adr/0178-be03-array-slice.md) adds pure `std.array.slice` with checked half-open bounds and an immutable Array result. Runtime ABI 0.57.0 adds one entry. |
 | D215 | IMPLEMENTED | [ADR 0179](../adr/0179-mcp-local-ask.md) adds read-only MCP `scatto_ask` over the shared five-match CLI retrieval and template. It validates project root and revision and returns bounded structured JSON. |
+| D216 | IMPLEMENTED | [ADR 0180](../adr/0180-be03-array-reverse.md) adds pure `std.array.reverse` with immutable Array semantics. Runtime ABI 0.58.0 adds one entry. |
 
 D064 implementation note: the first slice now also rejects live `using`
 resources across `await`, rejects resource-bearing async payloads, validates
