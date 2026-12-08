@@ -20,7 +20,7 @@ future gates unless STATUS.md records implementation evidence.
 | Ticket | Depends on | Status | Deliverable and acceptance gate |
 |---|---|---|---|
 | X3.9 — adapter manifest v1 | ADR 0134, X3.1 | IN PROGRESS | `scatto-build` validates manifest fields, target, bridge ABI, dependencies, effects/permissions, artifact paths and hashes. Static archives are target-checked and each declared C symbol must be a global definition. Process artifacts must be executable target binaries. `scatto adapter validate` is offline. `scatto adapter pin/unpin` manages a pin for an installed direct dependency. [Native C ABI probes and reports](#x39-native-c-abi-probes) cover C, Rust and C++ fixtures and bind optional reports to the manifest and archive. Resolver/catalog metadata, broader schema conformance and cross-platform release gates remain open. |
-| X3.10 — generic native adapter linker | X3.9, M4.5 | IN PROGRESS | `scatto.lock` schema 2 pins adapter metadata and artifact hashes. Offline builds verify pins, order the C ABI archives by dependency and link private copies checked against those hashes. `scatto adapter export-registry` packages the locked dependency set into a registry usable by `scatto fetch` on another machine. Toolchain release integration, catalog resolution, application policy enforcement and extracted cross-platform smokes remain open. |
+| X3.10 — generic native adapter linker | X3.9, M4.5 | IN PROGRESS | `scatto.lock` schema 2 pins adapter metadata and artifact hashes. Offline builds verify pins, order the C ABI archives by dependency and link private copies checked against those hashes. `scatto adapter export-registry` validates pins and declared ABI probe reports in the copied archives. [Pinned adapter registry replay](#x310-pinned-adapter-registry-replay) exercises export, fetch and a locked offline build. Toolchain release integration, catalog resolution, application policy enforcement and extracted toolchain smokes remain open. |
 | X3.11 — scatto bind workflow | X3.9, X3.10 | PLANNED | inspect/plan/verify/doctor report supported declarations, explicit gaps, ABI layouts, hashes, targets and missing dependencies. Generation creates reviewable wrapper/shim proposals only; it never compiles or executes untrusted build scripts automatically. |
 | X3.12 — language-neutral process adapters | X3.3, M4.2, M4.5 | PLANNED | A declared executable uses a versioned framed protocol with bounded stdin/stdout/stderr, deadlines, cancellation/termination, exit status, explicit executable allowlist and no shell. JSON control messages and byte/file streaming have separate limits; process adapters require the explicit process.exec permission. |
 | X3.13 — complete practical JSON API | M5.3, M6.4 | VERIFIED | D173, D175 and D178–D180 add bounded array, scalar and object access. D202/ADR 0166 adds typed construction. D203/ADR 0167 and D206/ADR 0170 add `decode<T>` and `encode<T>` for finite concrete types. The verified HTTPS loopback fixture checks the encoded request, decodes a distinct reply and asserts the exact path of an invalid field. BE-08/D209 adds the ServiceContract wire profile. |
@@ -55,11 +55,25 @@ available on the host.
 ./scripts/cargo test --locked --offline -p scatto-build --test native_adapter_abi -- --nocapture
 ```
 
-The [optional ABI probe report](../../adr/0181-native-adapter-abi-probe-reports.md)
+The [optional ABI probe report](../../adr/0182-native-adapter-abi-probe-reports.md)
 associates a successful publisher probe with the exact manifest and archive.
 The suite writes the report after executing each fixture. The offline
 validator checks the report binding alongside the archive metadata and
 symbols. The manifest's signature string describes the symbol.
+
+### X3.10 pinned adapter registry replay
+
+The [export check](../../adr/0183-validate-native-adapters-on-registry-export.md)
+validates pinned native adapters from the archives staged for the new
+registry. The test fetches the exported package into an empty cache,
+builds and runs a locked Scatto application offline, and calls the
+fetched C archive from a trusted native probe. A stale report fails export
+even when the changed package digest matches the lock. The test checks
+that the failed destination is removed and the lock remains byte-identical.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-cli --test cli adapter_export_registry_checks_probe_reports_and_replays_in_a_clean_cache -- --exact
+```
 
 ### X3.10 verification on macOS arm64
 

@@ -922,6 +922,16 @@ pub fn references() -> Int {
 ";
 
 fn add_registry_package(root: &Path, name: &str, version: &str, source: &str) -> PathBuf {
+    add_registry_package_with_files(root, name, version, source, &[])
+}
+
+fn add_registry_package_with_files(
+    root: &Path,
+    name: &str,
+    version: &str,
+    source: &str,
+    files: &[(&str, &[u8])],
+) -> PathBuf {
     let registry = root.join("registry");
     let archives = registry.join("archives");
     fs::create_dir_all(&archives).unwrap();
@@ -936,7 +946,10 @@ fn add_registry_package(root: &Path, name: &str, version: &str, source: &str) ->
     for (path, bytes) in [
         ("scatto.toml", manifest.as_bytes()),
         ("src/lib.sctt", source.as_bytes()),
-    ] {
+    ]
+    .into_iter()
+    .chain(files.iter().copied())
+    {
         let mut header = tar::Header::new_gnu();
         header.set_mode(0o644);
         header.set_size(bytes.len() as u64);
@@ -1128,6 +1141,201 @@ fn package_add_fetch_check_and_native_run_are_offline_and_reproducible() {
     );
     let empty_lock = fs::read_to_string(project.root.join("scatto.lock")).unwrap();
     assert!(!empty_lock.contains("[[package]]"));
+}
+
+#[test]
+fn adapter_export_registry_checks_probe_reports_and_replays_in_a_clean_cache() {
+    const PACKAGE: &str = "scatto-labs/native-fixture";
+    const VERSION: &str = "0.1.0";
+    const LIBRARY: &str = "pub fn answer() -> Int {\n    return 42\n}\n";
+    const SOURCE: &str = "import native_fixture.lib as fixture\nimport std.io\n\nfn main() -> Unit effects [Console] {\n    io.print_int(fixture.answer())\n}\n";
+
+    let publisher = TempProject::new("adapter-registry-publisher");
+    publisher.source(SOURCE);
+    let (target, _) = host_native_adapter_target();
+    let archive_path = build_adapter_fixture_archive(&publisher.root);
+    let artifact = fs::read(&archive_path).unwrap();
+    let artifact_digest = format!("{:x}", Sha256::digest(&artifact));
+    publisher.write(
+        "probe.c",
+        "#include <stdint.h>\nextern int32_t transform(int32_t value);\nint main(void) { return transform(41) != 42; }\n",
+    );
+    let run_probe = |directory: &Path, archive: &Path| {
+        let probe = directory.join("probe");
+        let link = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()))
+            .arg(publisher.root.join("probe.c"))
+            .arg(archive)
+            .arg("-o")
+            .arg(&probe)
+            .output()
+            .unwrap();
+        assert!(
+            link.status.success(),
+            "{}",
+            String::from_utf8_lossy(&link.stderr)
+        );
+        assert!(Command::new(&probe).status().unwrap().success());
+        format!("{:x}", Sha256::digest(fs::read(probe).unwrap()))
+    };
+    let probe_digest = run_probe(&publisher.root, &archive_path);
+    let manifest = serde_json::json!({
+        "schema": 1,
+        "id": "native-fixture",
+        "version": VERSION,
+        "bridge": "c-abi",
+        "bridge_abi": 1,
+        "target": target,
+        "artifact": "artifacts/libadapter.a",
+        "abi_probe": "abi-probe.json",
+        "sha256": artifact_digest,
+        "license": "MIT",
+        "effects": ["Native"],
+        "permissions": ["native.library"],
+        "symbols": [{
+            "name": "transform",
+            "signature": "(i32) -> i32",
+            "ownership": {"parameters": ["value"], "result": "value"},
+            "error_convention": "none",
+            "error_tags": [],
+            "threading": "caller-thread",
+            "may_block": false,
+            "max_input_bytes": 0,
+            "max_output_bytes": 0
+        }]
+    })
+    .to_string();
+    let report = serde_json::json!({
+        "schema": 1,
+        "target": target,
+        "bridge_abi": 1,
+        "manifest_sha256": format!("{:x}", Sha256::digest(manifest.as_bytes())),
+        "artifact_sha256": artifact_digest,
+        "probe_sha256": probe_digest,
+    })
+    .to_string();
+    let create_registry = |root: &Path, adapter_manifest: &str| {
+        add_registry_package_with_files(
+            root,
+            "native-fixture",
+            VERSION,
+            LIBRARY,
+            &[
+                ("adapter.json", adapter_manifest.as_bytes()),
+                ("abi-probe.json", report.as_bytes()),
+                ("artifacts/libadapter.a", &artifact),
+            ],
+        )
+    };
+    let archive_digest = |registry: &Path| {
+        format!(
+            "{:x}",
+            Sha256::digest(
+                fs::read(registry.join("archives/native-fixture-0.1.0.tar.gz")).unwrap()
+            )
+        )
+    };
+    let assert_ok = |output: Output| {
+        assert!(
+            output.status.success(),
+            "stdout: {} stderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output
+    };
+    let registry = create_registry(&publisher.root, &manifest);
+    let registry_env = &[("SCATTO_REGISTRY", registry.to_str().unwrap())];
+    assert_ok(
+        publisher.command_with_env(&["add", "scatto-labs/native-fixture@0.1.0"], registry_env),
+    );
+    assert_ok(publisher.command_with_env(&["fetch"], registry_env));
+    assert_ok(publisher.command(&[
+        "adapter",
+        "pin",
+        "--package",
+        PACKAGE,
+        "--manifest",
+        "adapter.json",
+        "--target",
+        target,
+        "--bridge-abi",
+        "1",
+    ]));
+    let lock = fs::read_to_string(publisher.root.join("scatto.lock")).unwrap();
+    let project_manifest = fs::read_to_string(publisher.root.join("scatto.toml")).unwrap();
+
+    let exporter = TempProject::new("adapter-registry-export");
+    exporter.source(SOURCE);
+    exporter.write("scatto.toml", &project_manifest);
+    exporter.write("scatto.lock", &lock);
+    assert_ok(exporter.command_with_env(
+        &["adapter", "export-registry", "--out", "offline-registry"],
+        registry_env,
+    ));
+    assert!(!exporter.root.join("home/packages").exists());
+    assert!(
+        !exporter
+            .root
+            .join("offline-registry/.adapter-check")
+            .exists()
+    );
+
+    let receiver = TempProject::new("adapter-registry-receiver");
+    receiver.source(SOURCE);
+    receiver.write("scatto.toml", &project_manifest);
+    receiver.write("scatto.lock", &lock);
+    let exported_registry = exporter.root.join("offline-registry");
+    assert_ok(receiver.command_with_env(
+        &["fetch"],
+        &[("SCATTO_REGISTRY", exported_registry.to_str().unwrap())],
+    ));
+    assert_ok(receiver.command_with_env(
+        &["build", "--locked", "--offline"],
+        &[("SCATTO_REGISTRY", "/missing-registry")],
+    ));
+    assert_eq!(
+        assert_ok(
+            Command::new(receiver.root.join("dist/program"))
+                .output()
+                .unwrap()
+        )
+        .stdout,
+        b"42\n"
+    );
+    let receiver_lock = scatto_package::Lockfile::load(&receiver.root).unwrap();
+    let package_id = scatto_package::PackageId::parse(PACKAGE).unwrap();
+    let cache =
+        scatto_package::PackageCache::open_read_only(receiver.root.join("home/packages")).unwrap();
+    let installed = cache
+        .inspect_locked(receiver_lock.package(&package_id).unwrap())
+        .unwrap();
+    assert_eq!(
+        fs::read(installed.root().join("abi-probe.json")).unwrap(),
+        report.as_bytes()
+    );
+    run_probe(
+        &receiver.root,
+        &installed.root().join("artifacts/libadapter.a"),
+    );
+
+    // Keep the copied package hash consistent with the lock, while the
+    // ABI report still refers to the previous manifest bytes.
+    let stale_registry = create_registry(&exporter.root, &format!("{manifest}\n"));
+    let original_digest = archive_digest(&registry);
+    assert_eq!(lock.matches(&original_digest).count(), 2);
+    let stale_lock = lock.replace(&original_digest, &archive_digest(&stale_registry));
+    exporter.write("scatto.lock", &stale_lock);
+    let rejected = exporter.command_with_env(
+        &["adapter", "export-registry", "--out", "rejected-registry"],
+        &[("SCATTO_REGISTRY", stale_registry.to_str().unwrap())],
+    );
+    assert_eq!(rejected.status.code(), Some(2), "{rejected:?}");
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("abi_probe.manifest_sha256"));
+    assert!(!exporter.root.join("rejected-registry").exists());
+    assert_eq!(
+        fs::read_to_string(exporter.root.join("scatto.lock")).unwrap(),
+        stale_lock
+    );
 }
 
 #[test]

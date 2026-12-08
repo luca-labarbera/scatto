@@ -1,4 +1,4 @@
-# ADR 0181: Bind native ABI probe reports to adapter packages
+# ADR 0182: Bind native ABI probe reports to adapter packages
 
 Status: implemented for the optional X3.9 report in schema v1.
 

@@ -8,11 +8,13 @@ use serde::{Deserialize, Serialize};
 use crate::dependency::{DependencySpec, VersionRequirement};
 use crate::error::PackageError;
 use crate::id::PackageId;
+use crate::lock::{LockedNativeAdapter, Lockfile};
 use crate::util::{atomic_write, read_bounded, valid_lower_sha256};
 
 pub const REGISTRY_INDEX_FILE: &str = "index.toml";
 pub const REGISTRY_SCHEMA_VERSION: u32 = 1;
 const MAX_INDEX_BYTES: u64 = 8 * 1024 * 1024;
+type AdapterCheck<'a> = dyn FnMut(&LockedNativeAdapter, &Path) -> Result<(), PackageError> + 'a;
 
 #[derive(Debug, Clone)]
 pub struct ResolverEnvironment {
@@ -195,8 +197,28 @@ impl Registry {
     /// The index is written last so an incomplete export is never advertised as usable.
     pub fn export_locked(
         &self,
-        lock: &crate::lock::Lockfile,
+        lock: &Lockfile,
         destination: &Path,
+    ) -> Result<usize, PackageError> {
+        self.export_locked_inner(lock, destination, None)
+    }
+
+    /// Validate pinned adapters from the copied archives before publishing the index.
+    /// The callback inspects a temporary package tree and must treat it as data.
+    pub fn export_locked_with_adapter_check(
+        &self,
+        lock: &Lockfile,
+        destination: &Path,
+        mut check: impl FnMut(&LockedNativeAdapter, &Path) -> Result<(), PackageError>,
+    ) -> Result<usize, PackageError> {
+        self.export_locked_inner(lock, destination, Some(&mut check))
+    }
+
+    fn export_locked_inner(
+        &self,
+        lock: &Lockfile,
+        destination: &Path,
+        mut check_adapter: Option<&mut AdapterCheck<'_>>,
     ) -> Result<usize, PackageError> {
         lock.validate()?;
         if lock.packages().len() > 10_000 {
@@ -214,6 +236,14 @@ impl Registry {
         let result = (|| {
             let mut entries = Vec::with_capacity(lock.packages().len());
             let mut exported_archives = BTreeSet::new();
+            let adapters_by_package: BTreeMap<_, _> = if check_adapter.is_some() {
+                lock.adapters()
+                    .iter()
+                    .map(|adapter| (&adapter.package, adapter))
+                    .collect()
+            } else {
+                BTreeMap::new()
+            };
             for locked in lock.packages() {
                 let selected = self
                     .package(locked.package(), locked.version())
@@ -277,9 +307,10 @@ impl Registry {
                 }
 
                 let archive = format!("archives/{}.tar.gz", selected.sha256());
+                let target = destination.join(&archive);
+                let adapter = adapters_by_package.get(locked.package()).copied();
                 if exported_archives.insert(selected.sha256().to_owned()) {
                     let source = self.archive_path(selected)?;
-                    let target = destination.join(&archive);
                     if let Some(parent) = target.parent() {
                         fs::create_dir_all(parent).map_err(|source| PackageError::Io {
                             operation: "create offline registry archive directory",
@@ -288,7 +319,12 @@ impl Registry {
                         })?;
                     }
                     crate::archive::copy_verified_archive(&source, &target, selected.sha256())?;
-                    crate::archive::inspect_archive(&target, selected.sha256())?;
+                    if adapter.is_none() {
+                        crate::archive::inspect_archive(&target, selected.sha256())?;
+                    }
+                }
+                if let Some((check, adapter)) = check_adapter.as_deref_mut().zip(adapter) {
+                    check_exported_adapter(&destination, &target, adapter, check)?;
                 }
                 entries.push(RawRegistryPackage {
                     name: locked.package().to_string(),
@@ -330,6 +366,28 @@ impl Registry {
         }
         result
     }
+}
+
+fn check_exported_adapter(
+    destination: &Path,
+    archive: &Path,
+    adapter: &LockedNativeAdapter,
+    check: &mut AdapterCheck<'_>,
+) -> Result<(), PackageError> {
+    let staging = destination.join(".adapter-check");
+    fs::create_dir(&staging).map_err(|source| PackageError::Io {
+        operation: "create offline adapter check directory",
+        path: staging.clone(),
+        source,
+    })?;
+    let tree = staging.join("tree");
+    crate::archive::extract_archive(archive, &adapter.archive_sha256, &tree)?;
+    check(adapter, &tree)?;
+    fs::remove_dir_all(&staging).map_err(|source| PackageError::Io {
+        operation: "remove offline adapter check directory",
+        path: staging,
+        source,
+    })
 }
 
 fn parse_package(raw: RawRegistryPackage) -> Result<RegistryPackage, PackageError> {

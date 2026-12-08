@@ -8006,10 +8006,10 @@ SSD. The probe creates its temporary files in Cargo's test directory.
 ./scripts/cargo clippy --locked --offline -p scatto-build --all-targets -- -D warnings
 ```
 
-#### D217 / ADR 0181 ABI probe reports
+#### D218 / ADR 0182 ABI probe reports
 
 `scatto adapter validate`, `adapter pin` and locked builds verify an
-optional [C ABI probe report](adr/0181-native-adapter-abi-probe-reports.md).
+optional [C ABI probe report](adr/0182-native-adapter-abi-probe-reports.md).
 The closed report format records the exact manifest SHA-256, archive
 SHA-256, target, bridge ABI and the publisher's probe executable hash.
 The loader checks those bindings offline and bounds report reads to
@@ -8040,8 +8040,40 @@ in the isolated rerun.
 ```
 
 Remaining gates: broader manifest coverage, dependency resolution,
-release integration and extracted macOS arm64/Linux x86_64 package
-smokes. X3.9 remains open.
+release integration and smoke tests with the extracted macOS and Linux
+toolchains. X3.9 remains open.
+
+## X3.10 pinned adapter registry export (D219 / ADR 0183)
+
+[D219](adr/0183-validate-native-adapters-on-registry-export.md) validates
+each pinned adapter against its lock entry using the copied archive
+during `scatto adapter export-registry`. The check uses the locked
+target and bridge ABI together with the existing manifest, artifact and
+probe-report validator. Each package tree used for the check is temporary.
+Export uses the local registry and the project lock as inputs.
+
+The CLI regression test pins a C archive with an ABI report, exports it
+from an empty cache, fetches it into a second empty cache and builds and
+runs a locked Scatto application offline. The test also links and calls
+the fetched C archive with a controlled consumer. An archive with a
+valid package digest and a stale ABI report is rejected. The test verifies
+the report diagnostic, cleanup of the failed export and unchanged lock
+bytes.
+
+The registry replay passed on macOS arm64 and on Linux x86_64 emulated
+with OrbStack, using Rust 1.97.1 and network disabled in the Linux
+container. The macOS run also passed five focused adapter CLI tests,
+77 `scatto-package` and `scatto-build` tests, and scoped Clippy with
+warnings denied. The macOS workspace suite passed 1,467 tests with
+45 ignored and no failures.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-cli --test cli adapter_export_registry_checks_probe_reports_and_replays_in_a_clean_cache -- --exact
+./scripts/cargo test --locked --offline -p scatto-cli --test cli adapter
+./scripts/cargo test --locked --offline -p scatto-package -p scatto-build --lib --tests
+./scripts/cargo clippy --locked --offline -p scatto-package -p scatto-build -p scatto-cli --all-targets -- -D warnings
+./scripts/cargo test --locked --offline --workspace --lib --tests --no-fail-fast
+```
 
 ## X3.13 JSON arrays and scalar decoding — IN PROGRESS
 

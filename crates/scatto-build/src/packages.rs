@@ -11,7 +11,9 @@ use scatto_package::{
 };
 
 use crate::manifest::{MANIFEST_FILE_NAME, Manifest};
-use crate::{NativeAdapterBridge, NativeAdapterManifest, validate_native_adapter_manifest};
+use crate::{
+    NativeAdapterBridge, NativeAdapterManifest, Project, validate_native_adapter_manifest,
+};
 
 const MAX_PACKAGE_SOURCE_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_PACKAGE_SOURCES_BYTES: u64 = 64 * 1024 * 1024;
@@ -78,28 +80,12 @@ pub(crate) fn prepare_dependencies(
             .iter()
             .find(|adapter| adapter.package == *package.package())
         {
-            let manifest_path = package.root().join(&adapter.manifest);
-            let expected_bridge_abi = match adapter.bridge {
-                LockedNativeAdapterBridge::CAbi { abi } => Some(abi),
-                LockedNativeAdapterBridge::Process { .. } => None,
-            };
-            let adapter_manifest = validate_native_adapter_manifest(
-                &manifest_path,
-                package.root(),
-                native_adapter_host_target().ok_or_else(|| {
-                    PackageError::InvalidLock(
-                        "native adapters are unsupported for this build target".to_owned(),
-                    )
-                })?,
-                expected_bridge_abi,
-            )
-            .map_err(|error| {
-                PackageError::InvalidLock(format!(
-                    "native adapter `{}` does not validate against its locked package: {error}",
-                    adapter.id
-                ))
+            let target = native_adapter_host_target().ok_or_else(|| {
+                PackageError::InvalidLock(
+                    "native adapters are unsupported for this build target".to_owned(),
+                )
             })?;
-            validate_adapter_lock_match(adapter, &adapter_manifest)?;
+            let adapter_manifest = validate_locked_adapter(adapter, package.root(), target)?;
             if matches!(adapter.bridge, LockedNativeAdapterBridge::CAbi { .. }) {
                 native_adapter_archives_by_id.insert(
                     adapter.id.clone(),
@@ -219,6 +205,31 @@ fn adapter_link_order(lock: &Lockfile) -> Result<Vec<&LockedNativeAdapter>, Pack
     Ok(ordered)
 }
 
+fn validate_locked_adapter(
+    adapter: &LockedNativeAdapter,
+    package_root: &Path,
+    target: &str,
+) -> Result<NativeAdapterManifest, PackageError> {
+    let expected_bridge_abi = match adapter.bridge {
+        LockedNativeAdapterBridge::CAbi { abi } => Some(abi),
+        LockedNativeAdapterBridge::Process { .. } => None,
+    };
+    let manifest = validate_native_adapter_manifest(
+        Path::new(&adapter.manifest),
+        package_root,
+        target,
+        expected_bridge_abi,
+    )
+    .map_err(|error| {
+        PackageError::InvalidLock(format!(
+            "native adapter `{}` does not validate against its locked package: {error}",
+            adapter.id
+        ))
+    })?;
+    validate_adapter_lock_match(adapter, &manifest)?;
+    Ok(manifest)
+}
+
 fn validate_adapter_lock_match(
     locked: &LockedNativeAdapter,
     manifest: &NativeAdapterManifest,
@@ -310,6 +321,21 @@ pub fn registry_root() -> PathBuf {
     std::env::var_os("SCATTO_REGISTRY")
         .map(PathBuf::from)
         .unwrap_or_else(default_registry_root)
+}
+
+pub fn export_locked_registry(
+    project: &Project,
+    destination: &Path,
+) -> Result<usize, PackageError> {
+    let lock = Lockfile::load(project.root())?;
+    lock.matches_manifest(project.manifest().dependencies())?;
+    Registry::open(registry_root())?.export_locked_with_adapter_check(
+        &lock,
+        destination,
+        |adapter, package_root| {
+            validate_locked_adapter(adapter, package_root, adapter.target.as_str()).map(|_| ())
+        },
+    )
 }
 
 pub fn add_dependency(
