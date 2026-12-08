@@ -17,6 +17,9 @@ They also passed with the compiler and runtime built from `6a9bac9` (ABI
 0.56.0), along with `scatto fmt --check` and `scatto check --json`.
 The comparator also reported an empty diff for reports from Scatto 0.2.0 and
 0.3.0 on the same invalid program, with both checks failing on `E2001`.
+All three tests and formatting also passed on Linux x86_64 in the existing
+OrbStack Debian Bookworm image, using Scatto 0.3.0 with ABI 0.57.0 from
+`d59dafb`.
 
 ## X3.14 HTML charset discovery (D213 / ADR 0177)
 
