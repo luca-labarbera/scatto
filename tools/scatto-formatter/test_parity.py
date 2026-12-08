@@ -117,6 +117,12 @@ class FormatterParityTests(unittest.TestCase):
         self.assertIn(b"invalid token count in frame", self.render_snapshot(odd))
         invalid_compact = token_stream(3, [1 << 30], compact=True)
         self.assertIn(b"invalid packed token", self.render_snapshot(invalid_compact))
+        invalid_group = token_stream(3, [1 << 58], compact=True)
+        self.assertIn(b"invalid packed token", self.render_snapshot(invalid_group))
+        one = (1 << 8) | 15
+        triple = (1 << 57) | (one << 38) | (one << 19) | one
+        overfull = token_stream(513, [triple] * 171, compact=True)
+        self.assertIn(b"invalid token count in frame", self.render_snapshot(overfull))
 
     def test_incomplete_streams_are_rejected(self):
         snapshot = token_stream(1, [1, 15])
@@ -126,8 +132,10 @@ class FormatterParityTests(unittest.TestCase):
 
         self.source.write_bytes(b"source")
         for plan, message in (
-            (b"[[[1,0]]]\ntrue\n", "format edit changes source tokens"),
-            (b"[[[201326592,1]]]\n", "missing or oversized edit frame"),
+            (b"[[256]]\ntrue\n", "format edit changes source tokens"),
+            (b"[[393217]]\n", "missing or oversized edit frame"),
+            (b"[[-1]]\ntrue\n", "truncated wide format edit"),
+            (b"[[16777216]]\ntrue\n", "invalid packed format edit"),
             (b" " * (64 * 1024 + 1) + b"\n", "missing or oversized edit frame"),
         ):
             with self.subTest(plan=plan), self.assertRaisesRegex(RuntimeError, message):
@@ -135,7 +143,37 @@ class FormatterParityTests(unittest.TestCase):
 
         self.source.write_text("è")
         with self.assertRaisesRegex(RuntimeError, "invalid format edit range"):
-            run([TOKEN_EXPORTER, "--apply", self.source], ROOT, b"[[[33554432,1]]]\ntrue\n")
+            run([TOKEN_EXPORTER, "--apply", self.source], ROOT, b"[[65537]]\ntrue\n")
+
+    def test_wide_edits_preserve_large_ranges_and_layouts(self):
+        source = b"x" * 300 + b"\t" * 400 + b"y"
+        self.source.write_bytes(source)
+        range_word = -1 - (300 * (1 << 25) + 400)
+        layout = 700 * 4 + 2
+        plan = f"[[{range_word},{layout}]]\ntrue\n".encode()
+        self.assertEqual(
+            run([TOKEN_EXPORTER, "--apply", self.source], ROOT, plan),
+            b"x" * 300 + b"\n\n" + b" " * 700 + b"y",
+        )
+
+    def test_grouped_edits_keep_order_and_validate_each_range(self):
+        source = b"a\tb c\nd e"
+        self.source.write_bytes(source)
+
+        def plan(edits):
+            word = 1
+            for gap, width, layout in edits:
+                word = (word << 15) | (gap << 9) | (width << 5) | layout
+            return f"[[{word}]]\ntrue\n".encode()
+
+        edits = [(1, 1, 4), (1, 1, 1), (1, 1, 2), (1, 1, 0)]
+        for count, expected in enumerate((b"a b\nc\nd e", b"a b\nc\n\nd e", b"a b\nc\n\nde"), 2):
+            with self.subTest(count=count):
+                result = run([TOKEN_EXPORTER, "--apply", self.source], ROOT, plan(edits[:count]))
+                self.assertEqual(result, expected)
+
+        with self.assertRaisesRegex(RuntimeError, "format edit changes source tokens"):
+            run([TOKEN_EXPORTER, "--apply", self.source], ROOT, plan([(1, 1, 4), (1, 2, 1)]))
 
     def test_pipeline_matches_rust_and_withholds_failed_output(self):
         run([SCATTO, "build"], ROOT)

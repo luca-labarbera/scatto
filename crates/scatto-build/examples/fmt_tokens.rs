@@ -13,8 +13,10 @@ const MAX_EDIT_LINE: usize = 64 * 1024;
 const MAX_FORMAT_BYTES: usize = 64 * 1024 * 1024;
 const RANGE_RADIX: u64 = 1 << 25;
 const TAG_RADIX: u64 = 32;
+const TOKEN_GROUP_TAG: u64 = 1 << 57;
+const EDIT_GROUP_RADIX: u64 = 1 << 15;
+const EDIT_GROUP_TAGS: [i64; 3] = [1 << 30, 1 << 45, 1 << 60];
 type Token = (u64, u64);
-type Edit = (u64, u64);
 const SPACE_PADDING: [u8; 4096] = [b' '; 4096];
 
 // The formatter uses the contiguous ranges for opening, closing and word-like kinds.
@@ -47,6 +49,37 @@ fn token_kind(kind: SyntaxKind) -> u8 {
     }
 }
 
+fn short_token(word: u64) -> Option<u64> {
+    let gap = word >> 22;
+    let width = (word >> 14) & 255;
+    let tail = (word >> 9) & 31;
+    let layout = (word >> 5) & 15;
+    // One 19-bit token with fields gap (5), width (6), tail (1), gap layout (2), and kind (5).
+    (gap < 32 && width < 64 && tail < 2 && layout < 4)
+        .then_some((gap << 14) | (width << 8) | (tail << 7) | (layout << 5) | (word & 31))
+}
+
+fn group_tokens(words: &mut [u64]) -> usize {
+    let mut read = 0;
+    let mut written = 0;
+    while let Some(&[first, second, third]) = words.get(read..read + 3) {
+        if let (Some(a), Some(b), Some(c)) =
+            (short_token(first), short_token(second), short_token(third))
+        {
+            // Three 19-bit descriptors in source order below the tag bit.
+            words[written] = TOKEN_GROUP_TAG | (a << 38) | (b << 19) | c;
+            written += 1;
+            read += 3;
+        } else {
+            words[written] = first;
+            written += 1;
+            read += 1;
+        }
+    }
+    words.copy_within(read.., written);
+    written + words.len() - read
+}
+
 fn write_frame(out: &mut impl Write, buffer: &mut Vec<u8>, tokens: &[Token]) -> io::Result<()> {
     buffer.clear();
     let mut words = [0; TOKENS_PER_FRAME * 2];
@@ -68,7 +101,7 @@ fn write_frame(out: &mut impl Write, buffer: &mut Vec<u8>, tokens: &[Token]) -> 
             true
         });
     let word_count = if compact {
-        tokens.len()
+        group_tokens(&mut words[..tokens.len()])
     } else {
         for (&(widths, layout), pair) in tokens.iter().zip(words.chunks_exact_mut(2)) {
             pair.copy_from_slice(&[widths, layout]);
@@ -161,43 +194,73 @@ fn apply(
             }
             break;
         }
-        let batches: Vec<Vec<Edit>> = serde_json::from_slice(&line)?;
-        for (range, layout) in batches.into_iter().flatten() {
-            let skip = usize::try_from(range / RANGE_RADIX)?;
-            let width = usize::try_from(range % RANGE_RADIX)?;
-            let lines = (layout % 4) as usize;
-            let spaces = usize::try_from(layout / 4)?;
-            let start = cursor
-                .checked_add(skip)
-                .ok_or("invalid format edit range")?;
-            let end = start
-                .checked_add(width)
-                .ok_or("invalid format edit range")?;
-            if !(end <= source.len()
-                && source.is_char_boundary(start)
-                && source.is_char_boundary(end)
-                && lines <= 2)
-            {
-                return Err("invalid format edit range".into());
+        let batches: Vec<Vec<i64>> = serde_json::from_slice(&line)?;
+        for batch in batches {
+            let mut words = batch.into_iter();
+            let mut group = 0;
+            let mut group_shift = -1;
+            loop {
+                let (skip, width, layout) = if group_shift >= 0 {
+                    let short = (group >> group_shift) & (EDIT_GROUP_RADIX - 1);
+                    group_shift -= 15;
+                    (short >> 9, (short >> 5) & 15, short & 31)
+                } else {
+                    let Some(word) = words.next() else { break };
+                    if word < 0 {
+                        let range = word.unsigned_abs() - 1;
+                        let layout =
+                            u64::try_from(words.next().ok_or("truncated wide format edit")?)?;
+                        (range / RANGE_RADIX, range % RANGE_RADIX, layout)
+                    } else if word < 1 << 24 {
+                        let word = word as u64;
+                        (word >> 16, (word >> 8) & 255, word & 255)
+                    } else if let Some(tag) = EDIT_GROUP_TAGS
+                        .into_iter()
+                        .find(|&tag| (tag..tag * 2).contains(&word))
+                    {
+                        group = (word - tag) as u64;
+                        group_shift = tag.trailing_zeros() as i32 - 15;
+                        continue;
+                    } else {
+                        return Err("invalid packed format edit".into());
+                    }
+                };
+                let skip = usize::try_from(skip)?;
+                let width = usize::try_from(width)?;
+                let lines = (layout % 4) as usize;
+                let spaces = usize::try_from(layout / 4)?;
+                let start = cursor
+                    .checked_add(skip)
+                    .ok_or("invalid format edit range")?;
+                let end = start
+                    .checked_add(width)
+                    .ok_or("invalid format edit range")?;
+                if !(end <= source.len()
+                    && source.is_char_boundary(start)
+                    && source.is_char_boundary(end)
+                    && lines <= 2)
+                {
+                    return Err("invalid format edit range".into());
+                }
+                if !source.as_bytes()[start..end]
+                    .iter()
+                    .all(|byte| matches!(byte, b' ' | b'\t' | b'\n'))
+                {
+                    return Err("format edit changes source tokens".into());
+                }
+                written = written
+                    .checked_add(start - cursor + lines)
+                    .and_then(|length| length.checked_add(spaces))
+                    .filter(|&length| length <= MAX_FORMAT_BYTES)
+                    .ok_or("format output exceeds 64 MiB")?;
+                out.write_all(&source.as_bytes()[cursor..start])?;
+                out.write_all(&b"\n\n"[..lines])?;
+                for _ in 0..spaces / SPACE_PADDING.len() {
+                    out.write_all(&SPACE_PADDING)?;
+                }
+                out.write_all(&SPACE_PADDING[..spaces % SPACE_PADDING.len()])?;
+                cursor = end;
             }
-            if !source.as_bytes()[start..end]
-                .iter()
-                .all(|byte| matches!(byte, b' ' | b'\t' | b'\n'))
-            {
-                return Err("format edit changes source tokens".into());
-            }
-            written = written
-                .checked_add(start - cursor + lines)
-                .and_then(|length| length.checked_add(spaces))
-                .filter(|&length| length <= MAX_FORMAT_BYTES)
-                .ok_or("format output exceeds 64 MiB")?;
-            out.write_all(&source.as_bytes()[cursor..start])?;
-            out.write_all(&b"\n\n"[..lines])?;
-            for _ in 0..spaces / SPACE_PADDING.len() {
-                out.write_all(&SPACE_PADDING)?;
-            }
-            out.write_all(&SPACE_PADDING[..spaces % SPACE_PADDING.len()])?;
-            cursor = end;
         }
     }
     if written + source.len() - cursor > MAX_FORMAT_BYTES {

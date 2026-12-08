@@ -4,10 +4,12 @@ The Rust parser checks syntax and exports packed relative token
 descriptors against the CRLF-normalized source. Each descriptor keeps a token's
 width, the size and layout of the preceding gap, its category and the length of
 its trimmable suffix. The token path runs the same grammar checks without
-building a syntax tree. Common tokens fit in one number per token. Frames with
-wide fields use two numbers per token and the same range checks. The Scatto
-program carries layout state across
-length-prefixed JSON frames and emits bounded batches of packed relative edits.
+building a syntax tree. The exporter can group three short tokens in one
+number. Other compact tokens use one number each. Frames with wide fields use
+two numbers per token. The Scatto program checks the decoded count and ranges,
+carries layout state across length-prefixed JSON frames, and groups up to four
+short relative edits in one number. Larger edits keep their full ranges and
+whitespace counts.
 The Rust helper's `--apply` mode decodes those edits a line at a time. The parity
 tests compare the output with `scatto fmt`, including a second pass for
 idempotence.
@@ -34,9 +36,10 @@ stdout only after all three processes succeed.
 
 Set `SCATTO_BIN` to an absolute compiler path to override `scatto` on your PATH.
 Input follows the source loader's 16 MiB file limit and the parser's syntax
-limits. Token frames hold at most 512 tokens and 64 KiB each. Edit batches hold
-at most 32 edits. The apply helper checks order, UTF-8 boundaries and ranges,
-allows removal of whitespace only, and caps formatted output at 64 MiB.
+limits. Token frames hold at most 512 tokens and 64 KiB each. Edit batches
+flush at 32 encoded words. The apply helper checks each edit's UTF-8 boundaries
+and range in order, allows removal of whitespace only, and caps formatted
+output at 64 MiB.
 Consume its output only after successful exit, which requires the edit
 stream's completion marker. The production formatter uses its in-process
 Rust implementation.
