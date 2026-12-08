@@ -1,5 +1,23 @@
 # Implementation status
 
+## Scatto diagnostics diff utility
+
+[`tools/scatto-check-diff`](tools/scatto-check-diff/README.md) compares schema-v1
+reports from `scatto check --json`. Its Scatto implementation compares the check
+outcome and the multiset of diagnostics by code, severity, message and primary
+span. The shell entry point exposes exit codes for CI.
+
+The full-validation workflow builds the checkout's compiler and runtime, then
+checks the utility's formatting and runs `python3 tools/scatto-check-diff/test_cli.py`.
+The tests cover compiler-generated diagnostics, changed byte spans, reordered
+reports, duplicate diagnostics, and invalid inputs.
+
+On macOS arm64, all three integration tests passed with packaged Scatto 0.3.0.
+They also passed with the compiler and runtime built from `6a9bac9` (ABI
+0.56.0), along with `scatto fmt --check` and `scatto check --json`.
+The comparator also reported an empty diff for reports from Scatto 0.2.0 and
+0.3.0 on the same invalid program, with both checks failing on `E2001`.
+
 ## X3.14 HTML charset discovery (D213 / ADR 0177)
 
 `9a185d3` adds [`std.text.decode_html`](adr/0177-bounded-html-charset-discovery.md)
