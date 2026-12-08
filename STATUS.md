@@ -1,5 +1,33 @@
 # Implementation status
 
+## Grouped token and edit words in the formatter prototype
+
+The [formatter prototype](tools/scatto-formatter/README.md) groups up to
+three short tokens or four short edits in one scalar. The wire format still
+supports wide descriptors. Count, range, UTF-8 and completion checks apply
+after unpacking, including to each edit within a group.
+
+Six warm interleaved release runs on Apple M4 Pro with Scatto 0.3.0
+(ABI 0.53.0) compared against `8039774`. CPU time includes the launcher and
+its workers. Every timed result matched the Rust formatter byte for byte.
+
+| Source | Rust CPU | Previous pipeline CPU | Grouped pipeline CPU | Previous elapsed | Grouped elapsed |
+|---|---:|---:|---:|---:|---:|
+| 322,890 bytes, dense | 15.62 ms | 41.38 ms | 23.77 ms | 53.73 ms | 38.28 ms |
+| 1,956,890 bytes, dense | 58.87 ms | 202.91 ms | 98.77 ms | 323.28 ms | 230.23 ms |
+| 1,588,890 bytes, already formatted | 47.14 ms | 63.88 ms | 47.18 ms | 167.35 ms | 153.25 ms |
+
+On the larger dense case, renderer CPU fell from 152.62 ms to 59.57 ms. The
+token stream fell from 4,138,562 to 3,811,839 bytes and the edit plan from
+4,631,743 to 1,690,470 bytes. In four warm renderer runs, median peak RSS
+fell from 7.93 to 7.55 MiB. An 8.71 MB comment-heavy file also matched Rust
+and used 7.52 MiB median renderer RSS.
+
+The seven prototype tests and 51 parser and formatter tests passed. A
+differential run matched 111 tracked sources and rejected the same two
+invalid inputs. GC stress preserved byte parity across multiple frames with
+CRLF and Unicode comments.
+
 ## BE-03 immutable Map entry snapshots (D220 / ADR 0184)
 
 `9dcc8fc` adds [`std.map.entries<K, V>`](adr/0184-be03-map-entries.md) and

@@ -5,9 +5,6 @@ import std.io
 import std.json
 import std.text
 
-// Pack distance and width relative to the preceding edit, followed by whitespace counts.
-type Edit = (Int, Int)
-
 // These numeric categories match token_kind in the Rust exporter.
 fn opening(kind: Int) -> Bool {
     return kind >= 2 && kind <= 4
@@ -59,8 +56,34 @@ fn needs_space(last: Int, last_unary: Bool, kind: Int) -> Bool {
     return binary(last) || binary(kind) || last == 8 || (wordlike(last) && wordlike(kind))
 }
 
-fn pack_edit(previous_end: Int, start: Int, end: Int, lines: Int, spaces: Int) -> Edit {
-    return ((start - previous_end) * 33554432 + (end - start), spaces * 4 + lines)
+fn edit_word(gap: Int, width: Int, layout: Int) -> Int {
+    if gap < 256 && width < 256 && layout < 256 {
+        return (gap * 256 + width) * 256 + layout
+    }
+    // A negative range word is followed by the full whitespace layout.
+    return -1 - (gap * 33554432 + width)
+}
+
+fn append_edit(edits: Array < Int >, gap: Int, width: Int, layout: Int) -> Array < Int > {
+    let word = edit_word(gap, width, layout)
+    let extended = array.push(edits, word)
+    if word >= 0 {
+        return extended
+    }
+    return array.push(extended, layout)
+}
+
+fn append_group(edits: Array < Int >, group: Int) -> Array < Int > {
+    if group == 1 {
+        return edits
+    }
+    if group < 1073741824 {
+        let short = group - 32768
+        let gap = short / 512
+        let width = short / 32 % 16
+        return array.push(edits, (gap * 256 + width) * 256 + short % 32)
+    }
+    return array.push(edits, group)
 }
 
 struct Layout {
@@ -78,7 +101,7 @@ fn print_encoded(output: String) -> Result < Unit, String > effects [Console] {
     return Ok(())
 }
 
-fn emit(batches: Array < Array < Edit > >) -> Result < Unit, String > effects [Console] {
+fn emit(batches: Array < Array < Int > >) -> Result < Unit, String > effects [Console] {
     if array.is_empty(batches) {
         return Ok(())
     }
@@ -94,8 +117,8 @@ fn format_frame(state: Layout, words: Array < Int >, compact: Bool, source_bytes
     (!compact && (word_count > 1024 || word_count % 2 != 0)) {
         return Err("invalid token count in frame")
     }
-    let mut batches: Array < Array < Edit > > = array.empty()
-    let mut edits: Array < Edit > = array.empty()
+    let mut batches: Array < Array < Int > > = array.empty()
+    let mut edits: Array < Int > = array.empty()
     let mut depth = state.depth
     let mut last_kind = state.last_kind
     let mut last_unary = state.last_unary
@@ -107,79 +130,118 @@ fn format_frame(state: Layout, words: Array < Int >, compact: Bool, source_bytes
     let tag_radix = 32
     let mut wide_widths = 0
     let mut reading_widths = true
+    // The leading 1 tags two to four 15-bit edits and preserves leading zeros.
+    let mut group = 1
 
-    for word in words {
-        if word < 0 || (compact && word >= 1073741824) {
+    let mut decoded_tokens = 0
+    for encoded in words {
+        // The group tag marks three 19-bit descriptors in source order.
+        let grouped = compact && encoded >= 144115188075855872 && encoded < 288230376151711744
+        if encoded < 0 || (compact && !grouped && encoded >= 1073741824) {
             return Err("invalid packed token")
         }
         if !compact && reading_widths {
-            wide_widths = word
+            wide_widths = encoded
             reading_widths = false
             continue
         }
         reading_widths = true
-        let fields = match compact {
-            true => (word / 4194304, word / 16384 % 256, word / 512 % 32, word / tag_radix % 16),
-            false => (wide_widths / range_radix, wide_widths % range_radix, word / tag_radix / range_radix, word / tag_radix % range_radix),
+        let mut count = match grouped {
+            true => 3,
+            false => 1,
         }
-        let gap_bytes = fields.0
-        let width = fields.1
-        let start = previous_end + gap_bytes
-        let end = start + width
-        let tail = fields.2
-        if width == 0 || end > source_bytes || tail >= width {
-            return Err("invalid token range")
+        decoded_tokens = decoded_tokens + count
+        if decoded_tokens > 512 {
+            return Err("invalid token count in frame")
         }
-        let kind = word % tag_radix
-        if kind == 0 || kind > 21 {
-            return Err("invalid token kind")
-        }
-        let gap_layout = fields.3
-        let actual_lines = gap_layout / 2
-        let canonical_gap = gap_layout % 2 == 0
-        if actual_lines > gap_bytes {
-            return Err("invalid token gap")
-        }
+        let mut divisor = 274877906944
+        while count > 0 {
+            let word = match grouped {
+                true => (encoded - 144115188075855872) / divisor % 524288,
+                false => encoded,
+            }
+            if grouped {
+                divisor = divisor / 524288
+            }
+            let fields = match grouped {
+                true => (word / 16384, word / 256 % 64, word / 128 % 2, word / tag_radix % 4),
+                false => match compact {
+                    true => (word / 4194304, word / 16384 % 256, word / 512 % 32, word / tag_radix % 16),
+                    false => (wide_widths / range_radix, wide_widths % range_radix, word / tag_radix / range_radix, word / tag_radix % range_radix),
+                },
+            }
+            let gap_bytes = fields.0
+            let width = fields.1
+            let start = previous_end + gap_bytes
+            let end = start + width
+            let tail = fields.2
+            if width == 0 || end > source_bytes || tail >= width {
+                return Err("invalid token range")
+            }
+            let kind = word % tag_radix
+            if kind == 0 || kind > 21 {
+                return Err("invalid token kind")
+            }
+            let gap_layout = fields.3
+            let actual_lines = gap_layout / 2
+            let canonical_gap = gap_layout % 2 == 0
+            if actual_lines > gap_bytes {
+                return Err("invalid token gap")
+            }
 
-        if closing(kind) && depth > 0 {
-            depth = depth - 1
-        }
-        let mut lines = 0
-        let mut spaces = 0
-        if previous_end == 0 || actual_lines > 0 {
-            if previous_end != 0 {
-                lines = match actual_lines > 2 {
-                    true => 2,
-                    false => actual_lines,
+            if closing(kind) && depth > 0 {
+                depth = depth - 1
+            }
+            let mut lines = 0
+            let mut spaces = 0
+            if previous_end == 0 || actual_lines > 0 {
+                if previous_end != 0 {
+                    lines = match actual_lines > 2 {
+                        true => 2,
+                        false => actual_lines,
+                    }
+                }
+                spaces = depth * 4
+            } else if previous_tail == 0 {
+                if kind == 1 || after_comment || needs_space(last_kind, last_unary, kind) {
+                    spaces = 1
                 }
             }
-            spaces = depth * 4
-        } else if previous_tail == 0 {
-            if kind == 1 || after_comment || needs_space(last_kind, last_unary, kind) {
-                spaces = 1
-            }
-        }
 
-        if !canonical_gap || actual_lines != lines || gap_bytes != lines + spaces {
-            edits = array.push(edits, pack_edit(edit_end, previous_end, start, lines, spaces))
-            edit_end = start
-            if array.len(edits) == 32 {
-                batches = array.push(batches, edits)
-                edits = array.empty()
+            if !canonical_gap || actual_lines != lines || gap_bytes != lines + spaces {
+                let layout = spaces * 4 + lines
+                let gap = previous_end - edit_end
+                if gap < 64 && gap_bytes < 16 && layout < 32 {
+                    group = group * 32768 + gap * 512 + gap_bytes * 32 + layout
+                    if group >= 1152921504606846976 {
+                        edits = array.push(edits, group)
+                        group = 1
+                    }
+                } else {
+                    edits = append_edit(append_group(edits, group), gap, gap_bytes, layout)
+                    group = 1
+                }
+                edit_end = start
+                if array.len(edits) >= 32 {
+                    batches = array.push(batches, edits)
+                    edits = array.empty()
+                }
             }
-        }
-        previous_end = end
-        previous_tail = tail
-        after_comment = kind == 1
-        if !after_comment {
-            last_unary = kind == 12 || (kind == 13 && !can_end_expression(last_kind))
-            last_kind = kind
-            if opening(kind) {
-                depth = depth + 1
+            previous_end = end
+            previous_tail = tail
+            after_comment = kind == 1
+            if !after_comment {
+                last_unary = kind == 12 || (kind == 13 && !can_end_expression(last_kind))
+                last_kind = kind
+                if opening(kind) {
+                    depth = depth + 1
+                }
             }
+            count = count - 1
         }
     }
 
+    edits = append_group(edits, group)
     if !array.is_empty(edits) {
         batches = array.push(batches, edits)
     }
@@ -228,12 +290,11 @@ fn process_frame(state: Result < Layout, String >, bytes: Bytes, header: Int, so
 fn finish(progress: Result < Layout, String >, source_bytes: Int) -> Result < Unit, String > effects [Console] {
     let state = progress?
     if source_bytes > 0 {
-        let last: Edit = match state.previous_end > 0 {
-            true => pack_edit(state.edit_end, state.previous_end - state.previous_tail, source_bytes, 1, 0),
-            false => pack_edit(0, 0, source_bytes, 0, 0),
+        let edits = match state.previous_end > 0 {
+            true => append_edit(array.empty < Int > (), state.previous_end - state.previous_tail - state.edit_end, source_bytes - state.previous_end + state.previous_tail, 1),
+            false => append_edit(array.empty < Int > (), 0, source_bytes, 0),
         }
-        let edits = array.push(array.empty < Edit > (), last)
-        let _flushed = emit(array.push(array.empty < Array < Edit > > (), edits))?
+        let _flushed = emit(array.push(array.empty < Array < Int > > (), edits))?
     }
     return print_encoded("true")
 }
