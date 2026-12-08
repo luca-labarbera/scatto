@@ -64,6 +64,44 @@ fn check_accepts_typed_arithmetic_and_infers_let_types() {
 }
 
 #[test]
+fn array_slice_reports_operand_and_arity_spans() {
+    for (call, code, span) in [
+        ("array.slice(wrong, 0, 1)", DiagnosticCode::E2001, "wrong"),
+        (
+            "array.slice(values, false, 1)",
+            DiagnosticCode::E2001,
+            "false",
+        ),
+        (
+            "array.slice(values, 0, false)",
+            DiagnosticCode::E2001,
+            "false",
+        ),
+        (
+            "array.slice<String>(values, 0, 1)",
+            DiagnosticCode::E2001,
+            "values",
+        ),
+        (
+            "array.slice(values, 0)",
+            DiagnosticCode::E2006,
+            "array.slice(values, 0)",
+        ),
+    ] {
+        let binding = if call.contains("values") {
+            "values: Array<Int>"
+        } else {
+            "wrong: Int"
+        };
+        let source = format!(
+            "import std.array\n\nfn probe({binding}) -> Unit {{\n    let _test = {call}\n}}\n"
+        );
+        let result = check(&analyze_one(&source));
+        assert_eq!(diagnostics(&source, &result), [(code, span)], "{call}");
+    }
+}
+
+#[test]
 fn annotation_type_mismatch_is_reported_at_the_initializer() {
     let source = "fn main() -> Int {\n    let _bad: Bool = 1\n    return 0\n}\n";
     let result = check(&analyze_one(source));

@@ -36,6 +36,10 @@ subset is `array.empty`/`len`/`get`/`push`/`set` and
 fixed `IndexError.OutOfBounds` variant and the Hash-capable key set under ADR
 0017. Map entries retain insertion order, but no public iteration function is
 available yet. ADR 0093 adds `for value in array { ... }` over `Array<T>`.
+[ADR 0178](../adr/0178-be03-array-slice.md) adds pure `std.array.slice` for
+checked half-open intervals over immutable arrays. The result retains element
+order and invalid bounds yield `IndexError.OutOfBounds`.
+
 ADR 0094 adds the pure `std.array.is_empty` predicate with the existing runtime
 ABI. Map and integer-range iteration remain staged. `std.num` uses fixed
 prelude types `Result<Int, NumericError>`

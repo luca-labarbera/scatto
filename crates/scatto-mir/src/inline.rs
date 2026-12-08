@@ -826,6 +826,7 @@ fn inst_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::ArrayGet { result, .. }
         | Inst::ArrayPush { result, .. }
         | Inst::ArraySet { result, .. }
+        | Inst::ArraySlice { result, .. }
         | Inst::MapEmpty { result, .. }
         | Inst::MapLen { result, .. }
         | Inst::MapKeys { result, .. }
@@ -1006,6 +1007,9 @@ fn inst_uses(instruction: &Inst) -> Vec<ValueId> {
             value,
             ..
         } => vec![*array, *index, *value],
+        Inst::ArraySlice {
+            array, start, end, ..
+        } => vec![*array, *start, *end],
         Inst::MapGet { map, key, .. } => vec![*map, *key],
         Inst::MapContainsKey { map, key, .. } => vec![*map, *key],
         Inst::MapRemove { map, key, .. } => vec![*map, *key],
@@ -1257,6 +1261,13 @@ fn remap_instruction(mut instruction: Inst, remap: &BTreeMap<ValueId, ValueId>) 
             apply(array);
             apply(index);
             apply(value);
+        }
+        Inst::ArraySlice {
+            array, start, end, ..
+        } => {
+            apply(array);
+            apply(start);
+            apply(end);
         }
         Inst::MapGet { map, key, .. }
         | Inst::MapContainsKey { map, key, .. }

@@ -2108,6 +2108,41 @@ fn verify_instruction(
                 })?;
             define_value(function, block, *result, result_type, values, seen_values)
         }
+        Inst::ArraySlice {
+            result,
+            array,
+            start,
+            end,
+        } => {
+            let array_type = value_type(function, block, *array, values)?;
+            if !matches!(program.types.kind(array_type), TypeKind::Array(_)) {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "array.slice argument must be Array",
+                ));
+            }
+            if value_type(function, block, *start, values)? != Type::Int
+                || value_type(function, block, *end, values)? != Type::Int
+            {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "array.slice bounds must be Int",
+                ));
+            }
+            let result_type = program
+                .types
+                .result_type(array_type, Type::IndexError)
+                .ok_or_else(|| {
+                    function_error(
+                        function,
+                        Some(block),
+                        "array.slice result type is not registered",
+                    )
+                })?;
+            define_value(function, block, *result, result_type, values, seen_values)
+        }
         Inst::MapEmpty { result, key, value } => {
             if !is_hash_capable(program, *key) {
                 return Err(function_error(

@@ -610,6 +610,12 @@ pub enum Inst {
         index: ValueId,
         value: ValueId,
     },
+    ArraySlice {
+        result: ValueId,
+        array: ValueId,
+        start: ValueId,
+        end: ValueId,
+    },
     MapEmpty {
         result: ValueId,
         key: Type,

@@ -1,0 +1,57 @@
+import std.array
+import std.io
+
+struct Row {
+    name: String,
+    pieces: Array < String >,
+}
+
+fn middle() -> Result < Array < Row >, IndexError > effects [Console] {
+    let tail = array.push(array.empty < String > (), "è")
+    let first = array.push(array.empty < Row > (), Row {name: "unused", pieces: tail})
+    let full = array.push(
+        array.push(first, Row {name: "caff", pieces: tail}),
+        Row {name: "unused", pieces: tail}
+    )
+    let middle = array.slice(full, 1, 2)?
+    io.print_int(array.len(full))
+    return Ok(middle)
+}
+
+fn length_or_error(result: Result < Array < Int >, IndexError >) -> Int {
+    return match result {
+        Ok(values) => array.len(values),
+        Err(IndexError.OutOfBounds) => 99,
+    }
+}
+
+fn print_row(row: Row) -> Unit effects [Console] {
+    io.print(row.name)
+    let text = match array.get(row.pieces, 0) {
+        Some(value) => value,
+        None => "missing piece",
+    }
+    io.print(text)
+}
+
+fn main() -> Unit effects [Console] {
+    let none = array.empty < Int > ()
+    let one = array.push(none, 42)
+    io.print_int(length_or_error(array.slice(none, 0, 0)))
+    io.print_int(length_or_error(array.slice(one, 0, 1)))
+    io.print_int(length_or_error(array.slice(one, 1, 1)))
+    io.print_int(length_or_error(array.slice(one, -1, 1)))
+    io.print_int(length_or_error(array.slice(one, 1, 0)))
+    io.print_int(length_or_error(array.slice(one, 0, -1)))
+    io.print_int(length_or_error(array.slice(one, 0, 9223372036854775807)))
+    let rows = middle()
+    let unrelated = array.push(array.empty < String > (), "allocate after source drop")
+    io.print_int(array.len(unrelated))
+    let _printed = match rows {
+        Ok(values) => match array.get(values, 0) {
+            Some(row) => print_row(row),
+            None => io.print("missing row"),
+        },
+        Err(_) => io.print("slice error"),
+    }
+}

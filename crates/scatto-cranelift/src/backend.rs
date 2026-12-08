@@ -275,6 +275,7 @@ struct RuntimeIds {
     array_push: FuncId,
     array_push_unique: FuncId,
     array_set: FuncId,
+    array_slice: FuncId,
     array_set_unique: FuncId,
     map_empty: FuncId,
     map_len: FuncId,
@@ -396,6 +397,7 @@ struct RuntimeRefs {
     array_push: FuncRef,
     array_push_unique: FuncRef,
     array_set: FuncRef,
+    array_slice: FuncRef,
     array_set_unique: FuncRef,
     map_empty: FuncRef,
     map_len: FuncRef,
@@ -858,6 +860,7 @@ fn define_async_poll(
             array_push_unique: module
                 .declare_func_in_func(runtime_ids.array_push_unique, builder.func),
             array_set: module.declare_func_in_func(runtime_ids.array_set, builder.func),
+            array_slice: module.declare_func_in_func(runtime_ids.array_slice, builder.func),
             array_set_unique: module
                 .declare_func_in_func(runtime_ids.array_set_unique, builder.func),
             map_empty: module.declare_func_in_func(runtime_ids.map_empty, builder.func),
@@ -2112,7 +2115,7 @@ fn instruction_result_type(
             })?;
             (*result, ty)
         }
-        Inst::ArraySet { result, array, .. } => {
+        Inst::ArraySet { result, array, .. } | Inst::ArraySlice { result, array, .. } => {
             let array_ty = values.get(array).copied().ok_or_else(|| {
                 CodegenError::Internal("array.set argument has no inferred type".to_owned())
             })?;
@@ -3035,6 +3038,7 @@ fn define_mir_function(
             array_push_unique: module
                 .declare_func_in_func(runtime_ids.array_push_unique, builder.func),
             array_set: module.declare_func_in_func(runtime_ids.array_set, builder.func),
+            array_slice: module.declare_func_in_func(runtime_ids.array_slice, builder.func),
             array_set_unique: module
                 .declare_func_in_func(runtime_ids.array_set_unique, builder.func),
             map_empty: module.declare_func_in_func(runtime_ids.map_empty, builder.func),
@@ -5245,7 +5249,34 @@ impl FunctionEmitter<'_, '_> {
                     .ins()
                     .call(callee, &[array, index, descriptor, element]);
                 let pointer = self.call_result(call)?;
-                let value = self.array_set_result(result_ty, pointer)?;
+                let value = self.array_index_result(result_ty, pointer)?;
+                self.define(*result, MachineValue::Aggregate(value), result_ty)
+            }
+            Inst::ArraySlice {
+                result,
+                array,
+                start,
+                end,
+            } => {
+                let array_ty = self.value_type(*array)?;
+                let result_ty = self
+                    .program
+                    .types
+                    .result_type(array_ty, Type::IndexError)
+                    .ok_or_else(|| {
+                        CodegenError::Internal(
+                            "array.slice result type is not registered".to_owned(),
+                        )
+                    })?;
+                let array = self.scalar(*array)?;
+                let start = self.scalar(*start)?;
+                let end = self.scalar(*end)?;
+                let call = self
+                    .builder
+                    .ins()
+                    .call(self.runtime_refs.array_slice, &[array, start, end]);
+                let pointer = self.call_result(call)?;
+                let value = self.array_index_result(result_ty, pointer)?;
                 self.define(*result, MachineValue::Aggregate(value), result_ty)
             }
             Inst::MapEmpty { result, key, value } => {
@@ -8080,7 +8111,7 @@ impl FunctionEmitter<'_, '_> {
         Ok(base)
     }
 
-    fn array_set_result(
+    fn array_index_result(
         &mut self,
         result_ty: Type,
         pointer: cranelift_codegen::ir::Value,
@@ -8088,7 +8119,7 @@ impl FunctionEmitter<'_, '_> {
         let layout = self
             .layouts
             .layout(result_ty)
-            .ok_or_else(|| CodegenError::Internal("array.set result has no layout".to_owned()))?;
+            .ok_or_else(|| CodegenError::Internal("array index result has no layout".to_owned()))?;
         let slot = create_stack_slot(self.builder, layout);
         let base = self.builder.ins().stack_addr(types::I64, slot, 0);
         let success = self.builder.ins().icmp_imm_u(IntCC::NotEqual, pointer, 0);
@@ -8099,12 +8130,12 @@ impl FunctionEmitter<'_, '_> {
             .ins()
             .store(MemFlagsData::trusted(), tag, base, 0);
         let payload_offset = self.layouts.payload_offset(result_ty).ok_or_else(|| {
-            CodegenError::Internal("array.set result payload has no offset".to_owned())
+            CodegenError::Internal("array index result payload has no offset".to_owned())
         })?;
         let payload = self.builder.ins().iadd_imm_u(
             base,
             i64::try_from(payload_offset).map_err(|_| {
-                CodegenError::Internal("array.set payload offset exceeds i64".to_owned())
+                CodegenError::Internal("array index payload offset exceeds i64".to_owned())
             })?,
         );
         self.builder
@@ -8608,6 +8639,13 @@ fn declare_runtime_imports(
             scatto_abi::RUNTIME_ARRAY_SET_SYMBOL,
             call_conv,
             &[types::I64, types::I64, types::I64, types::I64],
+            Some(types::I64),
+        )?,
+        array_slice: import(
+            module,
+            scatto_abi::RUNTIME_ARRAY_SLICE_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I64],
             Some(types::I64),
         )?,
         array_set_unique: import(

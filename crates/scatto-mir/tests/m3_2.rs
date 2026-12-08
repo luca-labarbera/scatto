@@ -37,6 +37,7 @@ fn main() -> Unit {
     let pushed = array.push(empty, 1)
     let _first = array.get(pushed, 0)
     let _changed = array.set(pushed, 0, 2)
+    let _slice = array.slice(pushed, 0, 1)
     let _length = array.len(pushed)
     let empty_map = map.empty<String, Int>()
     let filled = map.insert(empty_map, \"key\", 1)
@@ -56,6 +57,7 @@ fn main() -> Unit {
         "array.push",
         "array.get",
         "array.set",
+        "array.slice",
         "array.len",
         "map.empty",
         "map.insert",
@@ -68,6 +70,7 @@ fn main() -> Unit {
                     | ("array.push", Inst::ArrayPush { .. })
                     | ("array.get", Inst::ArrayGet { .. })
                     | ("array.set", Inst::ArraySet { .. })
+                    | ("array.slice", Inst::ArraySlice { .. })
                     | ("array.len", Inst::ArrayLen { .. })
                     | ("map.empty", Inst::MapEmpty { .. })
                     | ("map.insert", Inst::MapInsert { .. })
@@ -87,6 +90,7 @@ import std.map as map
 fn main() -> Unit {
     let values = array.push(array.empty<Int>(), 1)
     let _first = array.get(values, 0)
+    let _slice = array.slice(values, 0, 1)
     let entries = map.insert(map.empty<String, Int>(), \"key\", 1)
     let _value = map.get(entries, \"key\")
 }
@@ -120,6 +124,21 @@ fn main() -> Unit {
             .unwrap_err()
             .to_string()
             .contains("array.push value type does not match")
+    );
+
+    let mut bad_slice = lower_source(source);
+    mutate_first(&mut bad_slice, |instruction| match instruction {
+        Inst::ArraySlice { array, end, .. } => {
+            *end = *array;
+            true
+        }
+        _ => false,
+    });
+    assert!(
+        verify(&bad_slice)
+            .unwrap_err()
+            .to_string()
+            .contains("array.slice bounds must be Int")
     );
 
     let mut bad_key = lower_source(source);

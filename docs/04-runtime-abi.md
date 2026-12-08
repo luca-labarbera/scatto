@@ -1168,3 +1168,11 @@ ordinary typed codec entries. Encode produces `Result<String, JsonError>`.
 Decode produces `Result<T, JsonError>`. The decoder's final word selects
 strict requests (0) or additive responses (1). See
 [ADR 0173](../adr/0173-service-contract-json-codecs.md).
+
+## Checked Array slices (ABI 0.57.0, D214)
+
+`scatto_rt_array_slice(Array*, i64 start, i64 end) -> Array*` validates the
+live source array and bounds before allocation. The caller roots the source
+through the call. A null result maps to `IndexError.OutOfBounds`. A successful
+result uses the source's static element layout and descriptor, copying only
+the requested half-open range.

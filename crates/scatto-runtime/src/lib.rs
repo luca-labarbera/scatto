@@ -3042,6 +3042,37 @@ fn copy_array_data(
 }
 
 #[unsafe(no_mangle)]
+/// Copies the half-open interval of a managed array, or returns null for invalid bounds.
+///
+/// # Safety
+/// `value` must be a live Array payload rooted through this call.
+pub unsafe extern "C" fn scatto_rt_array_slice(value: *const u8, start: i64, end: i64) -> *mut u8 {
+    let source = value as usize;
+    let view = object_view(source);
+    let (header, data_offset, _, stride) =
+        array_header_with_size(source, view.payload_size, view.descriptor);
+    let (Ok(start), Ok(end)) = (usize::try_from(start), usize::try_from(end)) else {
+        return ptr::null_mut();
+    };
+    if start > end || end > header.length {
+        return ptr::null_mut();
+    }
+
+    let length = end - start;
+    let destination = allocate_array(view.descriptor, length);
+    if length != 0 {
+        let source = start
+            .checked_mul(stride)
+            .and_then(|offset| source.checked_add(offset))
+            .unwrap_or_else(|| runtime_failure("scatto runtime: array slice offset overflow\n"));
+        // The source header bounds the entire interval, and the fresh array
+        // has the same descriptor and room for exactly length elements.
+        copy_array_data(destination, source, length, data_offset, stride);
+    }
+    destination as *mut u8
+}
+
+#[unsafe(no_mangle)]
 /// Allocates an empty managed array using a compiler-provided descriptor.
 ///
 /// # Safety

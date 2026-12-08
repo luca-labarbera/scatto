@@ -1375,6 +1375,21 @@ impl<'a> FunctionLowerer<'a> {
                             value: *value,
                         })
                     }
+                    CallTarget::Builtin(BuiltinFunction::ArraySlice) => {
+                        let [array, start, end] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "array.slice requires three checked arguments",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::ArraySlice {
+                            result,
+                            array: *array,
+                            start: *start,
+                            end: *end,
+                        })
+                    }
                     CallTarget::Builtin(BuiltinFunction::MapEmpty) => {
                         let scatto_hir::TypeKind::Map(key, value) = self.types.kind(expression.ty)
                         else {
@@ -3560,6 +3575,7 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::ArrayGet { result, .. }
             | Inst::ArrayPush { result, .. }
             | Inst::ArraySet { result, .. }
+            | Inst::ArraySlice { result, .. }
             | Inst::MapEmpty { result, .. }
             | Inst::MapGet { result, .. }
             | Inst::MapLen { result, .. }

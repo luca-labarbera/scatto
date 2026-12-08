@@ -1120,6 +1120,7 @@ pub enum BuiltinFunction {
     ArrayGet,
     ArrayPush,
     ArraySet,
+    ArraySlice,
     MapEmpty,
     MapLen,
     MapKeys,
@@ -1311,6 +1312,7 @@ impl BuiltinFunction {
         Self::ArrayGet,
         Self::ArrayPush,
         Self::ArraySet,
+        Self::ArraySlice,
         Self::MapEmpty,
         Self::MapLen,
         Self::MapKeys,
@@ -1502,6 +1504,7 @@ impl BuiltinFunction {
             Self::MapContainsKey => "contains_key",
             Self::ArrayPush => "push",
             Self::ArraySet => "set",
+            Self::ArraySlice => "slice",
             Self::MapInsert => "insert",
             Self::MapRemove => "remove",
             Self::FsOpen => "open",
@@ -1679,7 +1682,8 @@ impl BuiltinFunction {
             | Self::ArrayIsEmpty
             | Self::ArrayGet
             | Self::ArrayPush
-            | Self::ArraySet => BuiltinModule::StdArray,
+            | Self::ArraySet
+            | Self::ArraySlice => BuiltinModule::StdArray,
             Self::MapEmpty
             | Self::MapLen
             | Self::MapKeys
@@ -1883,6 +1887,7 @@ impl BuiltinFunction {
             | Self::ArrayGet
             | Self::ArrayPush
             | Self::ArraySet
+            | Self::ArraySlice
             | Self::MapEmpty
             | Self::MapLen
             | Self::MapKeys
@@ -2077,6 +2082,7 @@ impl BuiltinFunction {
             | Self::ArrayGet
             | Self::ArrayPush
             | Self::ArraySet
+            | Self::ArraySlice
             | Self::MapEmpty
             | Self::MapLen
             | Self::MapKeys
@@ -2209,6 +2215,7 @@ impl BuiltinFunction {
             | Self::ArrayGet
             | Self::ArrayPush
             | Self::ArraySet
+            | Self::ArraySlice
             | Self::MapEmpty
             | Self::MapLen
             | Self::MapKeys
@@ -2515,6 +2522,7 @@ impl BuiltinFunction {
             (BuiltinModule::StdArray, "get") => Some(Self::ArrayGet),
             (BuiltinModule::StdArray, "push") => Some(Self::ArrayPush),
             (BuiltinModule::StdArray, "set") => Some(Self::ArraySet),
+            (BuiltinModule::StdArray, "slice") => Some(Self::ArraySlice),
             (BuiltinModule::StdMap, "empty") => Some(Self::MapEmpty),
             (BuiltinModule::StdMap, "len") => Some(Self::MapLen),
             (BuiltinModule::StdMap, "keys") => Some(Self::MapKeys),
@@ -2734,6 +2742,7 @@ impl BuiltinFunction {
                 | Self::ArrayGet
                 | Self::ArrayPush
                 | Self::ArraySet
+                | Self::ArraySlice
                 | Self::MapEmpty
                 | Self::MapLen
                 | Self::MapKeys

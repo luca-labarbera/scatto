@@ -25,6 +25,7 @@ std.array.is_empty<T>(xs: Array<T>) -> Bool
 std.array.get<T>(xs: Array<T>, i: Int) -> Option<T>
 std.array.push<T>(xs: Array<T>, x: T) -> Array<T>
 std.array.set<T>(xs: Array<T>, i: Int, x: T) -> Result<Array<T>, IndexError>
+std.array.slice<T>(xs: Array<T>, start: Int, end: Int) -> Result<Array<T>, IndexError>
 std.map.empty<K: Hash,V>() -> Map<K,V>
 std.map.len<K: Hash,V>(m: Map<K,V>) -> Int
 std.map.is_empty<K: Hash,V>(m: Map<K,V>) -> Bool
@@ -36,6 +37,11 @@ std.map.remove<K: Hash,V>(m: Map<K,V>, key: K) -> Map<K,V>
 ```
 
 Numeric errors Overflow, DivisionByZero, OutOfRange, NotIntegral. TextError InvalidUtf8, InvalidBoundary, OutOfRange. Half-open byte ranges, get out of range None, set out of range Err; array push no mutation of original. Hash implies equality capability for allowed key types. Console print emits newline, terminal failure in first intrinsic may trap; production fallible writer API separate.
+
+D214 adds the pure `array.slice` operation. The result contains elements from
+`start` up to but excluding `end`. Bounds must satisfy
+`0 <= start <= end <= array.len(xs)` and other bounds return
+`IndexError.OutOfBounds`. Equal bounds produce an empty array.
 
 D210 adds `decode_http`. Copy the values with
 `http.response_header_values(response, "content-type")` before awaiting

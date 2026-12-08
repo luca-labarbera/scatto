@@ -6526,11 +6526,12 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             | BuiltinFunction::ArrayIsEmpty
             | BuiltinFunction::ArrayGet
             | BuiltinFunction::ArrayPush
-            | BuiltinFunction::ArraySet => {
+            | BuiltinFunction::ArraySet
+            | BuiltinFunction::ArraySlice => {
                 let arity = match function {
                     BuiltinFunction::ArrayLen | BuiltinFunction::ArrayIsEmpty => 1,
                     BuiltinFunction::ArrayGet | BuiltinFunction::ArrayPush => 2,
-                    BuiltinFunction::ArraySet => 3,
+                    BuiltinFunction::ArraySet | BuiltinFunction::ArraySlice => 3,
                     _ => unreachable!("matched array builtin"),
                 };
                 let Some(explicit_types) =
@@ -6545,14 +6546,18 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 let first = arguments.first().map(|argument| {
                     self.check_expression_expected(argument, reachable, first_expected)
                 });
-                let element = first
+                let inferred_element = first
                     .as_ref()
                     .and_then(|argument| argument.ty.public())
                     .and_then(|ty| match self.types.kind(ty) {
                         TypeKind::Array(element) => Some(*element),
                         _ => None,
-                    })
-                    .or(explicit_element);
+                    });
+                let element = if function == BuiltinFunction::ArraySlice {
+                    explicit_element.or(inferred_element)
+                } else {
+                    inferred_element.or(explicit_element)
+                };
                 let Some(element) = element else {
                     if let Some(first) = first
                         && first.ty != Ty::Error
@@ -6594,6 +6599,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                         BuiltinFunction::ArrayPush if index == 1 => Some(Ty::Known(element)),
                         BuiltinFunction::ArraySet if index == 1 => Some(Ty::Known(Type::Int)),
                         BuiltinFunction::ArraySet if index == 2 => Some(Ty::Known(element)),
+                        BuiltinFunction::ArraySlice => Some(Ty::Known(Type::Int)),
                         _ => None,
                     };
                     let checked_argument =
@@ -6614,7 +6620,9 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     BuiltinFunction::ArrayIsEmpty => Type::Bool,
                     BuiltinFunction::ArrayGet => self.types.option(element),
                     BuiltinFunction::ArrayPush => array_type,
-                    BuiltinFunction::ArraySet => self.types.result(array_type, Type::IndexError),
+                    BuiltinFunction::ArraySet | BuiltinFunction::ArraySlice => {
+                        self.types.result(array_type, Type::IndexError)
+                    }
                     _ => unreachable!("matched array builtin"),
                 };
                 ExprKindDraft::Call {
