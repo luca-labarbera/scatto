@@ -1,5 +1,31 @@
 # Implementation status
 
+## X2.3 local ask over MCP stdio (D215 / ADR 0179)
+
+`scatto_ask` reuses the bounded CLI retrieval and answer template. It supplies
+structured Ask v1 JSON, scoped to the startup project and guarded by the
+optional checked revision. The response preserves the local evidence,
+warnings and five-result cap. The structured payload is capped at 64 KiB.
+
+Commit `52e9d5d` passed the following macOS arm64 checks with Rust 1.97.1 and
+the SSD target `/Volumes/SSD/Codex/scatto/target-d174-map-remove`:
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-cli --lib bounded_ask
+./scripts/cargo test --locked --offline -p scatto-cli --test cli mcp_stdio_exposes_only_implemented_read_only_tools -- --exact
+./scripts/cargo clippy --locked --offline -p scatto-cli --all-targets -- -D warnings
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+git diff HEAD^ --check
+```
+
+All commands exited 0. The stdio test verifies CLI answer parity, schema,
+limits, revision and root errors, and reads without project changes. All 133
+CLI integration tests also passed on the preceding base `6a9bac9`. The
+workspace run on that base was stopped after `std.array.slice` reached main.
+The combined tree has the focused checks above. Verified recipe tooling
+remains open under X2.3.
+
 ## BE-03 checked Array slices (D214 / ADR 0178)
 
 `d59dafb` adds [`std.array.slice<T>`](adr/0178-be03-array-slice.md) with
