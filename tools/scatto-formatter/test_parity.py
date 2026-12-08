@@ -1,5 +1,4 @@
 import json
-from itertools import chain
 import os
 from pathlib import Path
 import subprocess
@@ -11,35 +10,21 @@ ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parent.parent
 SCATTO = os.environ.get("SCATTO_BIN", "scatto")
 TOKEN_EXPORTER = REPO / "target/debug/examples/fmt_tokens"
-MAX_FORMAT_BYTES = 64 * 1024 * 1024
 
 
-def run(command, cwd):
-    result = subprocess.run(command, cwd=cwd, capture_output=True)
+def run(command, cwd, input_data=None):
+    result = subprocess.run(command, cwd=cwd, input=input_data, capture_output=True)
     if result.returncode:
         raise RuntimeError(result.stderr.decode("utf-8", errors="replace"))
     return result.stdout
 
 
-def apply_edits(source, edits):
-    source = source.replace(b"\r\n", b"\n")
-    output = bytearray()
-    cursor = 0
-    for start, end, lines, spaces in edits:
-        if not (cursor <= start <= end <= len(source) and 0 <= lines <= 2 and spaces >= 0):
-            raise ValueError(f"invalid format edit {start, end, lines, spaces}")
-        if source[start:end].strip(b" \t\n"):
-            raise ValueError(f"format edit changes source tokens at {start}:{end}")
-        if len(output) + start - cursor + lines + spaces > MAX_FORMAT_BYTES:
-            raise ValueError("format output exceeds 64 MiB")
-        output.extend(source[cursor:start])
-        output.extend(b"\n" * lines)
-        output.extend(b" " * spaces)
-        cursor = end
-    if len(output) + len(source) - cursor > MAX_FORMAT_BYTES:
-        raise ValueError("format output exceeds 64 MiB")
-    output.extend(source[cursor:])
-    return bytes(output)
+def token_stream(source_bytes, *frames):
+    def prefix(length):
+        return f"{length:8d}".encode()
+
+    encoded = [json.dumps(frame, separators=(",", ":")).encode() for frame in frames]
+    return prefix(source_bytes) + b"".join(prefix(len(frame)) + frame for frame in encoded) + prefix(0)
 
 
 class FormatterParityTests(unittest.TestCase):
@@ -56,7 +41,7 @@ class FormatterParityTests(unittest.TestCase):
         )
 
     def render_snapshot(self, snapshot):
-        tokens = self.workspace / "tokens.json"
+        tokens = self.workspace / "tokens"
         tokens.write_bytes(snapshot)
         return run(
             [
@@ -75,7 +60,7 @@ class FormatterParityTests(unittest.TestCase):
     def render(self):
         snapshot = run([TOKEN_EXPORTER, self.source], ROOT)
         raw_plan = self.render_snapshot(snapshot)
-        return apply_edits(self.source.read_bytes(), chain.from_iterable(json.loads(raw_plan)))
+        return run([TOKEN_EXPORTER, "--apply", self.source], ROOT, raw_plan)
 
     def test_rust_parity_and_idempotence(self):
         golden = REPO / "fixtures/fmt/surface.sctt"
@@ -94,6 +79,10 @@ class FormatterParityTests(unittest.TestCase):
             "mixed gaps": b" \t\nfn main ( ) -> Unit { \n \t\n\n\tlet x\t=\t( -1 ) ; \t\n}\t  ",
             "many lines": b"fn main()->Unit {\n" + b"\t// example\n" * 1000 + b"}",
             "prototype": (ROOT / "src/main.sctt").read_bytes(),
+            "large": b"".join(
+                f"fn f_{i}(x:Int)->Int{{\n\t// preserve this comment\nlet y=x+ -1\nreturn ( y*2 )\n}}\n".encode()
+                for i in range(10_000)
+            ),
         }
         for name, source in fixtures.items():
             with self.subTest(name=name):
@@ -112,10 +101,28 @@ class FormatterParityTests(unittest.TestCase):
         self.assertIn(b"E0002[", result.stderr)
 
     def test_invalid_token_offsets_are_rejected(self):
-        snapshot = b'{"source_bytes":3,"tokens":[[15,0,2,0,0],[15,1,3,0,0]]}'
-        self.assertEqual(self.render_snapshot(snapshot), b"invalid token range\n")
-        with self.assertRaisesRegex(ValueError, "format edit changes source tokens"):
-            apply_edits(b"source", [(0, 1, 0, 0)])
+        # Two adjacent two-byte identifiers do not fit in the declared source.
+        snapshot = token_stream(3, [[2, 15]], [[2, 15]])
+        self.assertTrue(self.render_snapshot(snapshot).endswith(b"invalid token range\n"))
+
+    def test_incomplete_streams_are_rejected(self):
+        snapshot = token_stream(1, [[1, 15]])
+        self.assertTrue(self.render_snapshot(snapshot[:-2]).endswith(b"invalid token stream terminator\n"))
+        self.assertTrue(self.render_snapshot(snapshot[:-9]).endswith(b"truncated token frame\n"))
+        self.assertTrue(self.render_snapshot(snapshot + b"x").endswith(b"invalid token stream terminator\n"))
+
+        self.source.write_bytes(b"source")
+        for plan, message in (
+            (b"[[[0,1,0,0]]]\ntrue\n", "format edit changes source tokens"),
+            (b"[[[6,6,1,0]]]\n", "missing or oversized edit frame"),
+            (b" " * (64 * 1024 + 1) + b"\n", "missing or oversized edit frame"),
+        ):
+            with self.subTest(plan=plan), self.assertRaisesRegex(RuntimeError, message):
+                run([TOKEN_EXPORTER, "--apply", self.source], ROOT, plan)
+
+        self.source.write_text("è")
+        with self.assertRaisesRegex(RuntimeError, "invalid format edit range"):
+            run([TOKEN_EXPORTER, "--apply", self.source], ROOT, b"[[[1,1,1,0]]]\ntrue\n")
 
 
 if __name__ == "__main__":

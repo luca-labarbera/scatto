@@ -5,15 +5,10 @@ import std.io
 import std.json
 import std.text
 
-// Token kind, start and end byte, layout of the preceding gap, trimmable suffix length.
-type Token = (Int, Int, Int, Int, Int)
+// Packed relative widths and layout, using the same radices as the Rust exporter.
+type Token = (Int, Int)
 // Replace the given byte range with newlines followed by spaces.
 type Edit = (Int, Int, Int, Int)
-
-pub struct Snapshot {
-    pub source_bytes: Int,
-    pub tokens: Array < Token >,
-}
 
 enum Kind {
     Comment,
@@ -120,37 +115,63 @@ fn needs_space(last: Kind, last_unary: Bool, kind: Kind) -> Bool {
     return binary(last) || binary(kind) || last == Kind.Separator || (wordlike(last) && wordlike(kind))
 }
 
-fn format_tokens(snapshot: Snapshot) -> Result < Array < Array < Edit > >, String > {
-    let source_bytes = snapshot.source_bytes
-    if source_bytes < 0 || source_bytes > 4194304 {
-        return Err("invalid source byte length")
-    }
+struct Layout {
+    depth: Int,
+    last_kind: Option < Kind >,
+    last_unary: Bool,
+    after_comment: Bool,
+    previous_end: Int,
+    previous_tail: Int,
+}
 
-    // Bound the bytes copied by each append to an immutable edit array.
+fn print_encoded(output: String) -> Result < Unit, String > effects [Console] {
+    io.print(output)
+    return Ok(())
+}
+
+fn emit(batches: Array < Array < Edit > >) -> Result < Unit, String > effects [Console] {
+    if array.is_empty(batches) {
+        return Ok(())
+    }
+    return match json.encode(batches) {
+        Ok(output) => print_encoded(output),
+        Err(_) => Err("cannot encode edit batches"),
+    }
+}
+
+fn format_frame(state: Layout, tokens: Array < Token >, source_bytes: Int) -> Result < Layout, String > effects [Console] {
+    if array.is_empty(tokens) || array.len(tokens) > 512 {
+        return Err("invalid token count in frame")
+    }
     let mut batches: Array < Array < Edit > > = array.empty()
     let mut edits: Array < Edit > = array.empty()
-    let mut depth = 0
-    let mut last_kind: Option < Kind > = None
-    let mut last_unary = false
-    let mut after_comment = false
-    let mut previous_end = 0
-    let mut previous_tail = 0
+    let mut depth = state.depth
+    let mut last_kind = state.last_kind
+    let mut last_unary = state.last_unary
+    let mut after_comment = state.after_comment
+    let mut previous_end = state.previous_end
+    let mut previous_tail = state.previous_tail
+    let range_radix = 33554432
+    let tag_radix = 32
 
-    for token in snapshot.tokens {
-        let tag = token.0
-        let start = token.1
-        let end = token.2
-        let gap = token.3
-        let tail = token.4
-        if start < previous_end || end <= start || end > source_bytes || tail < 0 || tail >= end - start {
+    for token in tokens {
+        let widths = token.0
+        let layout = token.1
+        if widths < 0 || layout < 0 {
+            return Err("invalid packed token")
+        }
+        let gap_bytes = widths / range_radix
+        let width = widths % range_radix
+        let start = previous_end + gap_bytes
+        let end = start + width
+        let tail = layout / tag_radix / range_radix
+        if width == 0 || end > source_bytes || tail >= width {
             return Err("invalid token range")
         }
-        let kind = token_kind(tag)?
-        let gap_bytes = start - previous_end
-        let actual_lines = match gap >= 0 {
-            true => gap,
-            false => -1 - gap,
-        }
+        let kind = token_kind(layout % tag_radix)?
+        let gap_layout = layout / tag_radix % range_radix
+        let actual_lines = gap_layout / 2
+        let canonical_gap = gap_layout % 2 == 0
         if actual_lines > gap_bytes {
             return Err("invalid token gap")
         }
@@ -178,9 +199,9 @@ fn format_tokens(snapshot: Snapshot) -> Result < Array < Array < Edit > >, Strin
             }
         }
 
-        if gap != lines || gap_bytes != lines + spaces {
+        if !canonical_gap || actual_lines != lines || gap_bytes != lines + spaces {
             edits = array.push(edits, (previous_end, start, lines, spaces))
-            if array.len(edits) == 128 {
+            if array.len(edits) == 64 {
                 batches = array.push(batches, edits)
                 edits = array.empty()
             }
@@ -201,40 +222,101 @@ fn format_tokens(snapshot: Snapshot) -> Result < Array < Array < Edit > >, Strin
         }
     }
 
-    if previous_end > 0 {
-        edits = array.push(edits, (previous_end - previous_tail, source_bytes, 1, 0))
-    } else if source_bytes > 0 {
-        edits = array.push(edits, (0, source_bytes, 0, 0))
-    }
     if !array.is_empty(edits) {
         batches = array.push(batches, edits)
     }
-    return Ok(batches)
+    let _flushed = emit(batches)?
+    return Ok(Layout {
+            depth: depth,
+            last_kind: last_kind,
+            last_unary: last_unary,
+            after_comment: after_comment,
+            previous_end: previous_end,
+            previous_tail: previous_tail,
+        })
 }
 
-fn render(path: String) -> Result < String, String > effects [FileRead] {
-    let read: Result < Bytes, String > = match fs.read(path, 4194304) {
-        Ok(bytes) => Ok(bytes),
-        Err(_) => Err("cannot read the token snapshot within 4 MiB"),
-    }
-    let decoded: Result < String, String > = match text.from_utf8(read?) {
+fn frame_text(bytes: Bytes, length: Int) -> Result < String, String > {
+    let decoded: Result < String, String > = match text.from_utf8(bytes) {
         Ok(source) => Ok(source),
-        Err(_) => Err("token snapshot is not UTF-8"),
+        Err(_) => Err("token frame is not UTF-8"),
     }
-    let snapshot: Result < Snapshot, String > = match json.decode < Snapshot > (decoded?) {
+    let source = decoded?
+    return match text.slice_bytes(source, length - 1, length) {
+        Ok(_) => Ok(source),
+        Err(_) => Err("truncated token frame"),
+    }
+}
+
+fn read_size(bytes: Bytes) -> Int {
+    return match frame_text(bytes, 8) {
+        Ok(source) => match json.decode < Int > (source) {
+            Ok(length) => length,
+            Err(_) => -1,
+        },
+        Err(_) => -1,
+    }
+}
+
+fn process_frame(state: Result < Layout, String >, bytes: Bytes, length: Int, source_bytes: Int) -> Result < Layout, String > effects [Console] {
+    let tokens: Result < Array < Token >, String > = match json.decode < Array < Token > > (frame_text(bytes, length)?) {
         Ok(value) => Ok(value),
-        Err(_) => Err("invalid token snapshot"),
+        Err(_) => Err("invalid token frame"),
     }
-    return match json.encode(format_tokens(snapshot?)?) {
-        Ok(value) => Ok(value),
-        Err(_) => Err("cannot encode the format plan"),
+    return format_frame(state?, tokens?, source_bytes)
+}
+
+fn finish(progress: Result < Layout, String >, source_bytes: Int) -> Result < Unit, String > effects [Console] {
+    let state = progress?
+    if source_bytes > 0 {
+        let last: Edit = match state.previous_end > 0 {
+            true => (state.previous_end - state.previous_tail, source_bytes, 1, 0),
+            false => (0, source_bytes, 0, 0),
+        }
+        let edits = array.push(array.empty < Edit > (), last)
+        let _flushed = emit(array.push(array.empty < Array < Edit > > (), edits))?
     }
+    return print_encoded("true")
+}
+
+fn stream(path: String) -> Result < Result < Unit, String >, FsError > effects [FileRead, Console] {
+    using file = fs.open(path)?
+    let source_bytes = read_size(fs.read_chunk(file, 8)?)
+    if source_bytes < 0 || source_bytes > 16777216 {
+        return Ok(Err("invalid source byte length"))
+    }
+    let mut progress: Result < Layout, String > = Ok(Layout {
+            depth: 0,
+            last_kind: None,
+            last_unary: false,
+            after_comment: false,
+            previous_end: 0,
+            previous_tail: 0,
+        })
+    let mut length = read_size(fs.read_chunk(file, 8)?)
+    while length > 0 && length <= 65536 {
+        let frame = fs.read_chunk(file, length)?
+        progress = process_frame(progress, frame, length, source_bytes)
+        let failed = match progress {
+            Ok(_) => false,
+            Err(_) => true,
+        }
+        if failed {
+            return Ok(finish(progress, source_bytes))
+        }
+        length = read_size(fs.read_chunk(file, 8)?)
+    }
+    if length != 0 || fs.read_chunk(file, 1)? != text.to_utf8("") {
+        return Ok(Err("invalid token stream terminator"))
+    }
+    return Ok(finish(progress, source_bytes))
 }
 
 fn print_plan(path: String) -> Unit effects [Console, FileRead] {
-    let _ = match render(path) {
-        Ok(output) => io.print(output),
-        Err(message) => io.print(message),
+    let _ = match stream(path) {
+        Ok(Ok(_)) => (),
+        Ok(Err(message)) => io.print(message),
+        Err(_) => io.print("cannot read token stream"),
     }
 }
 

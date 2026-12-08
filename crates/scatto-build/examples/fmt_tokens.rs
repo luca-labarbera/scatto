@@ -1,13 +1,20 @@
-use std::{env, fs, io};
+use std::{
+    env,
+    fs::File,
+    io::{self, BufRead, Read, Write},
+    path::Path,
+};
 
+use scatto_source::DEFAULT_MAX_FILE_BYTES;
 use scatto_syntax::{SyntaxKind, parse};
-use serde::Serialize;
 
-#[derive(Serialize)]
-struct Snapshot {
-    source_bytes: usize,
-    tokens: Vec<(u8, usize, usize, i64, usize)>,
-}
+const TOKENS_PER_FRAME: usize = 512;
+const MAX_EDIT_LINE: usize = 64 * 1024;
+const MAX_FORMAT_BYTES: usize = 64 * 1024 * 1024;
+const RANGE_RADIX: u64 = 1 << 25;
+const TAG_RADIX: u64 = 32;
+type Token = (u64, u64);
+type Edit = (usize, usize, usize, usize);
 
 // Keep these wire tags in sync with token_kind in the Scatto formatter.
 fn token_kind(kind: SyntaxKind) -> u8 {
@@ -39,20 +46,37 @@ fn token_kind(kind: SyntaxKind) -> u8 {
     }
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let path = env::args_os()
-        .nth(1)
-        .ok_or("Usage: fmt_tokens SOURCE.sctt")?;
-    let source = fs::read_to_string(path)?.replace("\r\n", "\n");
-    let parsed = parse(&source);
+fn write_frame(out: &mut impl Write, buffer: &mut Vec<u8>, tokens: &[Token]) -> io::Result<()> {
+    buffer.clear();
+    serde_json::to_writer(&mut *buffer, tokens)?;
+    write!(out, "{:>8}", buffer.len())?;
+    out.write_all(buffer)
+}
+
+fn read_source(path: &Path) -> Result<String, Box<dyn std::error::Error>> {
+    let mut input = String::new();
+    File::open(path)?
+        .take(DEFAULT_MAX_FILE_BYTES as u64 + 1)
+        .read_to_string(&mut input)?;
+    if input.len() > DEFAULT_MAX_FILE_BYTES {
+        return Err("source exceeds the 16 MiB file limit".into());
+    }
+    Ok(if input.contains("\r\n") {
+        input.replace("\r\n", "\n")
+    } else {
+        input
+    })
+}
+
+fn export(source: &str, mut out: impl Write) -> Result<(), Box<dyn std::error::Error>> {
+    let parsed = parse(source);
     if let Some(diagnostic) = parsed.diagnostics.first() {
         return Err(diagnostic.to_string().into());
     }
 
-    let mut snapshot = Snapshot {
-        source_bytes: source.len(),
-        tokens: Vec::new(),
-    };
+    write!(out, "{:>8}", source.len())?;
+    let mut tokens = Vec::with_capacity(TOKENS_PER_FRAME);
+    let mut buffer = Vec::new();
     let mut previous_end = 0;
     for token in parsed
         .syntax
@@ -68,19 +92,100 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let newlines = gap.iter().filter(|&&byte| byte == b'\n').count();
         let canonical_gap = gap[..newlines].iter().all(|&byte| byte == b'\n')
             && gap[newlines..].iter().all(|&byte| byte == b' ');
-        let newlines = i64::try_from(newlines)?;
-        // Negative values retain the newline count for gaps with noncanonical byte order or tabs.
-        let gap_code = if canonical_gap {
-            newlines
-        } else {
-            -1 - newlines
-        };
         let tail = token.text().len() - token.text().trim_end_matches([' ', '\n']).len();
-        snapshot
-            .tokens
-            .push((token_kind(token.kind()), start, end, gap_code, tail));
+        // A 16 MiB source fits in 25 bits per relative width.
+        // A nonempty token leaves at most 2^24 - 1 newlines in its gap.
+        let widths = gap.len() as u64 * RANGE_RADIX + (end - start) as u64;
+        let gap_layout = newlines as u64 * 2 + u64::from(!canonical_gap);
+        let layout = (tail as u64 * RANGE_RADIX + gap_layout) * TAG_RADIX
+            + u64::from(token_kind(token.kind()));
+        tokens.push((widths, layout));
+        if tokens.len() == TOKENS_PER_FRAME {
+            write_frame(&mut out, &mut buffer, &tokens)?;
+            tokens.clear();
+        }
         previous_end = end;
     }
-    serde_json::to_writer(io::stdout().lock(), &snapshot)?;
+    if !tokens.is_empty() {
+        write_frame(&mut out, &mut buffer, &tokens)?;
+    }
+    write!(out, "{:>8}", 0)?;
+    out.flush()?;
     Ok(())
+}
+
+fn apply(
+    source: &str,
+    mut input: impl BufRead,
+    mut out: impl Write,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut line = Vec::new();
+    let mut cursor = 0;
+    let mut written = 0usize;
+    loop {
+        line.clear();
+        let length = (&mut input)
+            .take(MAX_EDIT_LINE as u64 + 1)
+            .read_until(b'\n', &mut line)?;
+        if length == 0 || length > MAX_EDIT_LINE || line.last() != Some(&b'\n') {
+            return Err("missing or oversized edit frame".into());
+        }
+        if line == b"true\n" {
+            if !input.fill_buf()?.is_empty() {
+                return Err("invalid edit stream terminator".into());
+            }
+            break;
+        }
+        let batches: Vec<Vec<Edit>> = serde_json::from_slice(&line)?;
+        for (start, end, lines, spaces) in batches.into_iter().flatten() {
+            if !(cursor <= start
+                && start <= end
+                && end <= source.len()
+                && source.is_char_boundary(start)
+                && source.is_char_boundary(end)
+                && lines <= 2)
+            {
+                return Err("invalid format edit range".into());
+            }
+            if !source.as_bytes()[start..end]
+                .iter()
+                .all(|byte| matches!(byte, b' ' | b'\t' | b'\n'))
+            {
+                return Err("format edit changes source tokens".into());
+            }
+            written = written
+                .checked_add(start - cursor + lines)
+                .and_then(|length| length.checked_add(spaces))
+                .filter(|&length| length <= MAX_FORMAT_BYTES)
+                .ok_or("format output exceeds 64 MiB")?;
+            out.write_all(&source.as_bytes()[cursor..start])?;
+            out.write_all(&b"\n\n"[..lines])?;
+            let padding = [b' '; 4096];
+            for _ in 0..spaces / padding.len() {
+                out.write_all(&padding)?;
+            }
+            out.write_all(&padding[..spaces % padding.len()])?;
+            cursor = end;
+        }
+    }
+    if written + source.len() - cursor > MAX_FORMAT_BYTES {
+        return Err("format output exceeds 64 MiB".into());
+    }
+    out.write_all(&source.as_bytes()[cursor..])?;
+    out.flush()?;
+    Ok(())
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut args = env::args_os().skip(1);
+    let usage = "Usage: fmt_tokens [--apply] SOURCE.sctt";
+    let first = args.next().ok_or(usage)?;
+    let out = io::BufWriter::new(io::stdout().lock());
+    match (first.to_str(), args.next(), args.next()) {
+        (Some("--apply"), Some(path), None) => {
+            apply(&read_source(Path::new(&path))?, io::stdin().lock(), out)
+        }
+        (_, None, None) if first != "--apply" => export(&read_source(Path::new(&first))?, out),
+        _ => Err(usage.into()),
+    }
 }

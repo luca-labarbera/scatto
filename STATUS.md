@@ -1,5 +1,40 @@
 # Implementation status
 
+## Streaming formatter experiment
+
+The [Scatto formatter experiment](tools/scatto-formatter/README.md) processes
+at most 512 packed token descriptors per frame and emits edits incrementally.
+The Rust helper applies edits one line at a time and requires an explicit
+completion marker. The formatter retains layout and byte-offset state across
+frames. The previous 4 MiB limit on the complete token snapshot is gone.
+
+On macOS arm64, Scatto 0.3.0 matched the Rust formatter byte for byte and
+remained idempotent on nine fixtures, including 10,000 generated functions.
+The test suite rejects invalid syntax, positions outside the source, truncated
+frames, trailing data and edits that remove source tokens. A separate CRLF
+fixture with 1,100 Unicode comments also matched across multiple token frames
+under GC stress.
+
+Medians from five warm, interleaved release runs on an Apple M4 Pro with
+Scatto 0.3.0 (ABI 0.53.0). Each result matched the reference bytes.
+Times include export, rendering, application and intermediate files. RSS is
+the largest measured peak among the sequential processes. Render RSS is for
+the prebuilt Scatto renderer alone. The 8.71 MB case contains an 8 MiB comment
+and 4,000 generated functions.
+
+| Source | Rust time | Streaming time | Rust peak RSS | Streaming peak RSS | Renderer peak RSS |
+|---|---:|---:|---:|---:|---:|
+| 79,890 B | 40.85 ms | 37.29 ms | 8.34 MiB | 7.52 MiB | 7.52 MiB |
+| 322,890 B | 68.32 ms | 117.68 ms | 19.19 MiB | 10.77 MiB | 8.36 MiB |
+| 1,300,890 B | 153.30 ms | 547.05 ms | 60.61 MiB | 32.39 MiB | 8.55 MiB |
+| 1,956,890 B | 169.09 ms | 702.96 ms | 71.53 MiB | 46.95 MiB | 8.52 MiB |
+| 8,711,501 B | 319.45 ms | 340.88 ms | 62.11 MiB | 28.89 MiB | 8.25 MiB |
+
+On 322,890 bytes, the previous batched prototype used 68.55 MiB peak RSS and
+took 255.85 ms. On 1,956,890 bytes, packing the streamed token descriptors
+reduced the intermediate token file from 14,156,595 to 5,914,557 bytes.
+At this size the Rust token exporter sets the new peak RSS.
+
 ## Formatter prototype with compact edits
 
 The [Scatto formatter experiment](tools/scatto-formatter/README.md) now
