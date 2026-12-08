@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Scatto MCP local ask response v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "revision", "status", "answer", "truncated"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "revision": { "type": ["string", "null"] },
+    "status": { "enum": ["ok", "no_match", "incomplete"] },
+    "answer": { "type": "string" },
+    "truncated": { "type": "boolean" }
+  }
+}

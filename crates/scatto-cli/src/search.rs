@@ -131,6 +131,39 @@ pub(crate) fn ask(
     Ok(0)
 }
 
+pub(crate) fn retrieve_ask_at(query: &str, root: &Path) -> Result<RetrievalReport, String> {
+    retrieve_at(query, ASK_RESULT_LIMIT, Some(root))
+}
+
+pub(crate) fn bounded_ask_answer(mut report: RetrievalReport) -> Result<Value, String> {
+    loop {
+        let mut answer = Vec::new();
+        write_ask_answer(&report, &mut answer).map_err(|error| error.to_string())?;
+        let answer = String::from_utf8(answer).map_err(|error| error.to_string())?;
+        let value = json!({
+            "schema_version": 1,
+            "revision": report.revision,
+            "status": report.status,
+            "answer": answer,
+            "truncated": report.truncated,
+        });
+        let bytes = serde_json::to_vec(&value).map_err(|error| error.to_string())?;
+        if bytes.len() <= crate::semantic::MAX_SEMANTIC_BYTES {
+            return Ok(value);
+        }
+        // Keep at least one match when matches exist. Reporting no match
+        // after dropping the entire evidence set would misrepresent retrieval.
+        if report.results.len() <= 1 {
+            return Err(format!(
+                "ask answer exceeds the {}-byte response limit",
+                crate::semantic::MAX_SEMANTIC_BYTES
+            ));
+        }
+        report.results.pop();
+        report.truncated = true;
+    }
+}
+
 fn retrieve(query: &str, limit: usize) -> Result<RetrievalReport, String> {
     retrieve_at(query, limit, None)
 }
@@ -921,5 +954,30 @@ mod tests {
         let results = value["results"].as_array().unwrap();
         assert!(!results.is_empty());
         assert!(results.len() < 50);
+    }
+    #[test]
+    fn bounded_ask_truncates_and_preserves_a_truthful_status() {
+        let mut report = RetrievalReport {
+            query: "command".to_owned(),
+            revision: Some("revision".to_owned()),
+            status: "ok",
+            results: diagnostic_results("E2017"),
+            truncated: false,
+            offset: 0,
+            cursor_fingerprint: 0,
+            emit_next_cursor: false,
+            warnings: vec!["local warning".to_owned()],
+        };
+        let mut oversized = diagnostic_results("E6003").remove(0);
+        oversized.summary = "\u{1b}".repeat(crate::semantic::MAX_SEMANTIC_BYTES);
+        report.results.push(oversized);
+        let value = bounded_ask_answer(report).unwrap();
+        assert_eq!(value["status"], "ok");
+        assert_eq!(value["truncated"], true);
+        let answer = value["answer"].as_str().unwrap();
+        assert!(answer.contains("E2017"));
+        assert!(!answer.contains("E6003"));
+        assert!(answer.contains("local warning"));
+        assert!(serde_json::to_vec(&value).unwrap().len() <= crate::semantic::MAX_SEMANTIC_BYTES);
     }
 }

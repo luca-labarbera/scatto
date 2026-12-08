@@ -56,8 +56,11 @@ Extend existing MCP stdio adapter with `scatto_search`, `scatto_explain`, `scatt
 
 The bounded X2.3 slice now adds `scatto_search`, `scatto_explain`,
 `scatto_schema`, `scatto_doctor` and `scatto_audit` over the existing CLI JSON
-contracts under ADR 0074/0075. `scatto_ask` and `scatto_recipe` remain future
-slices; this paragraph does not promote X2.3 or X2.2 to complete.
+contracts under ADR 0074/0075. ADR 0179 adds `scatto_ask` with the CLI's
+five-match limit and shared answer template. It accepts a query and optional
+project root and revision and returns the
+[Ask v1 structured response](../../schemas/extensions/ask-result.schema.json).
+Verified `scatto_recipe` remains staged.
 
 ## Acceptance
 

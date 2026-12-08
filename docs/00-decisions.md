@@ -212,6 +212,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D212 | IMPLEMENTED | [ADR 0176](../adr/0176-resident-memory-and-unicode-regex.md) restores one-pass regex for Unicode word boundaries, sizes the encrypted TCP input buffer separately from HTTP framing, and collects managed allocations before long timed waits. It preserves the validation, ownership and ABI contracts. |
 | D213 | IMPLEMENTED | [ADR 0177](../adr/0177-bounded-html-charset-discovery.md) adds `std.text.decode_html` with bounded initial HTML head discovery after BOM and transport charset. Runtime ABI 0.56.0 adds one entry. |
 | D214 | IMPLEMENTED | [ADR 0178](../adr/0178-be03-array-slice.md) adds pure `std.array.slice` with checked half-open bounds and an immutable Array result. Runtime ABI 0.57.0 adds one entry. |
+| D215 | IMPLEMENTED | [ADR 0179](../adr/0179-mcp-local-ask.md) adds read-only MCP `scatto_ask` over the shared five-match CLI retrieval and template. It validates project root and revision and returns bounded structured JSON. |
 
 D064 implementation note: the first slice now also rejects live `using`
 resources across `await`, rejects resource-bearing async payloads, validates

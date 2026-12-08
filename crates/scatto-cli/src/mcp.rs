@@ -99,6 +99,18 @@ pub struct SearchInput {
 }
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct AskInput {
+    /// Local question, at most 4096 UTF-8 bytes.
+    pub query: String,
+    /// Optional project root. It must resolve to the server's project root.
+    #[serde(default)]
+    pub root: Option<String>,
+    /// Optional checked project revision. A stale revision is rejected.
+    #[serde(default)]
+    pub revision: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct ExplainInput {
     /// One canonical diagnostic code: uppercase E followed by four ASCII digits.
     pub code: String,
@@ -345,15 +357,17 @@ impl ScattoMcpServer {
         }
         let root = self.root(params.root.as_deref())?;
         let report = search::retrieve_at(&query, usize::from(limit), Some(root))?;
-        if let Some(expected) = params.revision.as_deref()
-            && report.revision() != Some(expected)
-        {
-            return Err(format!(
-                "stale revision: expected {expected}, current {}",
-                report.revision().unwrap_or("unavailable")
-            ));
-        }
+        check_retrieval_revision(params.revision.as_deref(), report.revision())?;
         parse_json(report.into_bounded_json()?, "search")
+    }
+
+    async fn scatto_ask_json(&self, params: Parameters<AskInput>) -> Result<Json<Value>, String> {
+        let params = params.0;
+        let query = discovery::parse_query(&params.query)?;
+        let root = self.root(params.root.as_deref())?;
+        let report = search::retrieve_ask_at(&query, root)?;
+        check_retrieval_revision(params.revision.as_deref(), report.revision())?;
+        search::bounded_ask_answer(report).map(Json)
     }
 
     async fn scatto_explain_json(
@@ -395,6 +409,18 @@ impl ScattoMcpServer {
             params.strict,
         )))
     }
+}
+
+fn check_retrieval_revision(expected: Option<&str>, current: Option<&str>) -> Result<(), String> {
+    if let Some(expected) = expected
+        && current != Some(expected)
+    {
+        return Err(format!(
+            "stale revision: expected {expected}, current {}",
+            current.unwrap_or("unavailable")
+        ));
+    }
+    Ok(())
 }
 
 fn semantic_limit(limit: Option<u16>) -> Result<usize, String> {
@@ -539,6 +565,14 @@ impl ScattoMcpServer {
     }
 
     #[tool(
+        name = "scatto_ask",
+        description = "Answer from up to five local command, API and diagnostic matches using the CLI ask template. Read-only retrieval; never calls a model or executes commands."
+    )]
+    async fn scatto_ask(&self, params: Parameters<AskInput>) -> Result<Json<Value>, String> {
+        self.scatto_ask_json(params).await
+    }
+
+    #[tool(
         name = "scatto_explain",
         description = "Explain one canonical E#### diagnostic code from the shared registry. Read-only."
     )]
@@ -580,7 +614,7 @@ impl ServerHandler for ScattoMcpServer {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("scatto", COMPILER_VERSION))
             .with_instructions(format!(
-                "Read-only Scatto semantic, search, explanation, command-schema, doctor and audit tools for edition {EDITION}. The server root is fixed at startup; queries reject stale revisions and responses use bounded JSON."
+                "Read-only Scatto semantic, search, ask, explanation, command-schema, doctor and audit tools for edition {EDITION}. The server root is fixed at startup; queries reject stale revisions and responses use bounded JSON."
             ))
     }
 }

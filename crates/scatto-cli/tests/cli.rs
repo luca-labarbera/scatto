@@ -2482,6 +2482,12 @@ fn mcp_stdio_exposes_only_implemented_read_only_tools() {
     let cli_audit_strict_value: Value = serde_json::from_slice(&cli_audit_strict.stdout).unwrap();
     validate_audit_schema(&cli_audit_strict_value);
     assert_eq!(cli_audit_strict_value["overall"], "fail");
+    let ask_queries = ["E2017", "diagnostic", "quasar winch \u{1b}[31m"];
+    let cli_answers = ask_queries.map(|query| {
+        let output = project.command(&["ask", query]);
+        assert!(output.status.success());
+        String::from_utf8(output.stdout).unwrap()
+    });
     let before = tree_fingerprint(&project.root);
 
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -2516,6 +2522,7 @@ fn mcp_stdio_exposes_only_implemented_read_only_tools() {
         assert_eq!(
             names,
             [
+                "scatto_ask",
                 "scatto_audit",
                 "scatto_check",
                 "scatto_context",
@@ -2689,6 +2696,45 @@ fn mcp_stdio_exposes_only_implemented_read_only_tools() {
         assert_eq!(search_value["results"].as_array().map(Vec::len), Some(10));
         assert_eq!(search_value["truncated"], true);
 
+        for (index, (query, expected)) in ask_queries.into_iter().zip(cli_answers).enumerate() {
+            let arguments = serde_json::from_value(serde_json::json!({
+                "query": query,
+                "revision": current_revision,
+            }))
+            .unwrap();
+            let ask = client
+                .call_tool(CallToolRequestParams::new("scatto_ask").with_arguments(arguments))
+                .await
+                .unwrap();
+            assert_eq!(ask.is_error, Some(false));
+            let value = ask
+                .structured_content
+                .as_ref()
+                .expect("ask structured content");
+            validate_schema(
+                "../../schemas/extensions/ask-result.schema.json",
+                value,
+                "MCP ask",
+            );
+            assert_eq!(value["revision"], current_revision);
+            assert_eq!(value["answer"], expected);
+            assert!(!value["answer"].as_str().unwrap().contains('\u{1b}'));
+            match index {
+                0 => assert!(expected.contains("next: scatto explain E2017")),
+                1 => {
+                    assert_eq!(value["truncated"], true);
+                    assert_eq!(
+                        expected
+                            .lines()
+                            .filter(|line| line.starts_with("   source: "))
+                            .count(),
+                        5
+                    );
+                }
+                _ => assert!(expected.starts_with("ask: no verified answer\n")),
+            }
+        }
+
         let arguments = serde_json::from_value(serde_json::json!({"code": "E6003"})).unwrap();
         let explain = client
             .call_tool(CallToolRequestParams::new("scatto_explain").with_arguments(arguments))
@@ -2839,6 +2885,21 @@ fn mcp_stdio_exposes_only_implemented_read_only_tools() {
                 "scatto_search",
                 serde_json::json!({"query": "diagnostic", "revision": "stale"}),
                 "stale revision",
+            ),
+            (
+                "scatto_ask",
+                serde_json::json!({"query": "é".repeat(2049)}),
+                "the maximum is 4096",
+            ),
+            (
+                "scatto_ask",
+                serde_json::json!({"query": "diagnostic", "revision": "stale"}),
+                "stale revision",
+            ),
+            (
+                "scatto_ask",
+                serde_json::json!({"query": "diagnostic", "root": "/"}),
+                "outside the server scope",
             ),
             (
                 "scatto_explain",
