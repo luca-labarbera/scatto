@@ -1,4 +1,4 @@
-# ADR 0185: Validate pinned native adapters during registry export
+# ADR 0188: Validate pinned native adapters during registry export
 
 Status: implemented for X3.10.
 
@@ -28,7 +28,7 @@ Validating the exported copy lets the command use the local registry and
 lock as inputs. Each pinned package uses one bounded extraction during
 the export. The shape and identity checks apply to static data. The
 publisher's ABI report retains the trust model from
-[ADR 0184](0184-native-adapter-abi-probe-reports.md).
+[ADR 0187](0187-native-adapter-abi-probe-reports.md).
 
 ## Verification
 

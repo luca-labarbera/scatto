@@ -8182,10 +8182,10 @@ SSD. The probe creates its temporary files in Cargo's test directory.
 ./scripts/cargo clippy --locked --offline -p scatto-build --all-targets -- -D warnings
 ```
 
-#### D220 / ADR 0184 ABI probe reports
+#### D223 / ADR 0187 ABI probe reports
 
 `scatto adapter validate`, `adapter pin` and locked builds verify an
-optional [C ABI probe report](adr/0184-native-adapter-abi-probe-reports.md).
+optional [C ABI probe report](adr/0187-native-adapter-abi-probe-reports.md).
 The closed report format records the exact manifest SHA-256, archive
 SHA-256, target, bridge ABI and the publisher's probe executable hash.
 The loader checks those bindings offline and bounds report reads to
@@ -8219,9 +8219,9 @@ Remaining gates: broader manifest coverage, dependency resolution,
 release integration and smoke tests with the extracted macOS and Linux
 toolchains. X3.9 remains open.
 
-## X3.10 pinned adapter registry export (D221 / ADR 0185)
+## X3.10 pinned adapter registry export (D224 / ADR 0188)
 
-[D221](adr/0185-validate-native-adapters-on-registry-export.md) validates
+[D224](adr/0188-validate-native-adapters-on-registry-export.md) validates
 each pinned adapter against its lock entry using the copied archive
 during `scatto adapter export-registry`. The check uses the locked
 target and bridge ABI together with the existing manifest, artifact and

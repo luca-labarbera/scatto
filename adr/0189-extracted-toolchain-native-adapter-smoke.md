@@ -1,4 +1,4 @@
-# ADR 0186 · Verify pinned C ABI packages with the extracted toolchain
+# ADR 0189 · Verify pinned C ABI packages with the extracted toolchain
 
 Status: implemented release check for X3.10.
 
