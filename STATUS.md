@@ -1,5 +1,26 @@
 # Implementation status
 
+## Formatter prototype in Scatto
+
+[`tools/scatto-formatter`](tools/scatto-formatter/README.md) runs indentation,
+spacing, blank-line and final-newline rules in Scatto over lossless tokens
+exported by the existing Rust parser. The production formatter keeps its
+in-process Rust path.
+
+On macOS arm64 with packaged Scatto 0.3.0 (ABI 0.53.0), six sources matched
+`scatto fmt` byte for byte and remained unchanged on a second pass. The
+same checks passed with the compiler built from `6a9bac9` (ABI 0.56.0).
+The token exporter rejected invalid syntax with `E0002` and passed Clippy
+with warnings denied. All 11 existing Rust formatter tests passed.
+
+A warm-cache smoke measurement on an Apple M4 Pro used the prototype's
+6,429-byte source and seven paired runs per path. The token snapshot was
+139,710 bytes. In the batch using the prebuilt Scatto renderer, Rust CLI
+formatting took 123 ms median (5.16 MiB peak RSS), while Rust token export plus
+the native Scatto renderer took 281 ms median. The renderer's median peak RSS
+was 22.56 MiB. This prototype measurement includes process and JSON transport
+costs, with high wall-time variation between samples.
+
 ## Scatto diagnostics diff utility
 
 [`tools/scatto-check-diff`](tools/scatto-check-diff/README.md) compares schema-v1

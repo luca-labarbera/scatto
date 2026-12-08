@@ -1,0 +1,200 @@
+import std.array
+import std.env
+import std.fs
+import std.io
+import std.json
+import std.text
+
+pub struct Token {
+    pub kind: String,
+    pub text: String,
+    pub byte_len: Int,
+    pub keyword: Bool,
+}
+
+pub struct FormatPlan {
+    pub fragments: Array < String >,
+    pub trim_bytes: Int,
+    pub final_newline: Bool,
+}
+
+fn opening(kind: String) -> Bool {
+    return kind == "L_PAREN" || kind == "L_BRACE" || kind == "L_BRACKET"
+}
+
+fn closing(kind: String) -> Bool {
+    return kind == "R_PAREN" || kind == "R_BRACE" || kind == "R_BRACKET"
+}
+
+fn comment(kind: String) -> Bool {
+    return kind == "LINE_COMMENT" || kind == "DOC_COMMENT" || kind == "BLOCK_COMMENT"
+}
+
+fn scalar_or_name(kind: String) -> Bool {
+    return kind == "IDENT" || kind == "INT_LITERAL" || kind == "FLOAT_LITERAL" || kind == "STRING_LITERAL"
+}
+
+fn can_end_expression(kind: String) -> Bool {
+    return scalar_or_name(kind) || kind == "TRUE" || kind == "FALSE" || kind == "R_PAREN" ||
+    kind == "R_BRACKET" || kind == "QUESTION"
+}
+
+fn can_start_expression(kind: String) -> Bool {
+    return scalar_or_name(kind) || kind == "TRUE" || kind == "FALSE" || kind == "UNDERSCORE" ||
+    kind == "L_PAREN" || kind == "MINUS" || kind == "BANG" || kind == "QUESTION_QUESTION"
+}
+
+fn binary(kind: String) -> Bool {
+    return kind == "EQ" || kind == "EQ_EQ" || kind == "BANG_EQ" || kind == "LT" || kind == "LT_EQ" ||
+    kind == "GT" || kind == "GT_EQ" || kind == "PLUS" || kind == "MINUS" || kind == "STAR" ||
+    kind == "SLASH" || kind == "PERCENT" || kind == "AMP_AMP" || kind == "PIPE_PIPE" ||
+    kind == "ARROW" || kind == "FAT_ARROW"
+}
+
+fn separator(kind: String) -> Bool {
+    return kind == "COMMA" || kind == "SEMICOLON" || kind == "COLON"
+}
+
+fn needs_space(last: String, last_wordlike: Bool, last_unary: Bool, current: Token) -> Bool {
+    let kind = current.kind
+    if last == "" || (last_unary && can_start_expression(kind)) {
+        return false
+    }
+    if closing(kind) || separator(kind) || kind == "DOT" || kind == "QUESTION" {
+        return false
+    }
+    if opening(last) || last == "DOT" {
+        return false
+    }
+    if (last == "R_BRACE" && kind == "ELSE") || kind == "QUESTION_QUESTION" || (kind == "BANG" && last_wordlike) {
+        return true
+    }
+    if kind == "L_PAREN" {
+        return last != "IDENT"
+    }
+    if kind == "L_BRACKET" {
+        return last == "EFFECTS"
+    }
+    if kind == "L_BRACE" {
+        return last != "L_BRACE"
+    }
+    return binary(last) || binary(kind) || separator(last) ||
+    (last_wordlike && (current.keyword || scalar_or_name(kind) || kind == "UNDERSCORE"))
+}
+
+fn trailing_space_or_newline(fragment: String, byte_len: Int) -> Int {
+    let mut end = byte_len
+    while end > 0 {
+        let trimmable = match text.slice_bytes(fragment, end - 1, end) {
+            Ok(value) => value == " " || value == "\n",
+            Err(_) => false,
+        }
+        if !trimmable {
+            break
+        }
+        end = end - 1
+    }
+    return byte_len - end
+}
+
+fn format_tokens(tokens: Array < Token >) -> FormatPlan {
+    let mut fragments: Array < String > = array.empty()
+    let mut depth = 0
+    let mut at_line_start = true
+    let mut newline_run = 0
+    let mut last_kind = ""
+    let mut last_wordlike = false
+    let mut last_unary = false
+    let mut after_comment = false
+    let mut tail = 0
+    let mut has_content = false
+
+    for token in tokens {
+        let kind = token.kind
+        if kind == "WHITESPACE" {
+            continue
+        }
+        if kind == "NEWLINE" {
+            if !array.is_empty(fragments) {
+                if newline_run < 2 {
+                    fragments = array.push(fragments, "\n")
+                    tail = tail + 1
+                    newline_run = newline_run + 1
+                }
+                at_line_start = true
+                after_comment = false
+            }
+            continue
+        }
+
+        let is_comment = comment(kind)
+        if closing(kind) && depth > 0 {
+            depth = depth - 1
+        }
+        if at_line_start {
+            let mut indent = depth
+            while indent > 0 {
+                fragments = array.push(fragments, "    ")
+                tail = tail + 4
+                indent = indent - 1
+            }
+        } else if tail == 0 && (is_comment || after_comment || needs_space(last_kind, last_wordlike, last_unary, token)) {
+            fragments = array.push(fragments, " ")
+            tail = 1
+        }
+
+        fragments = array.push(fragments, token.text)
+        let token_tail = trailing_space_or_newline(token.text, token.byte_len)
+        if token_tail < token.byte_len {
+            has_content = true
+            tail = token_tail
+        } else {
+            tail = tail + token_tail
+        }
+        at_line_start = false
+        newline_run = 0
+        after_comment = is_comment
+        if !is_comment {
+            last_unary = kind == "BANG" || (kind == "MINUS" && !can_end_expression(last_kind))
+            last_kind = kind
+            last_wordlike = token.keyword || scalar_or_name(kind) || kind == "UNDERSCORE"
+            if opening(kind) {
+                depth = depth + 1
+            }
+        }
+    }
+    return FormatPlan {fragments: fragments, trim_bytes: tail, final_newline: has_content}
+}
+
+fn render(path: String) -> Result < String, String > effects [FileRead] {
+    let read: Result < Bytes, String > = match fs.read(path, 4194304) {
+        Ok(bytes) => Ok(bytes),
+        Err(_) => Err("cannot read the token snapshot within 4 MiB"),
+    }
+    let decoded: Result < String, String > = match text.from_utf8(read?) {
+        Ok(source) => Ok(source),
+        Err(_) => Err("token snapshot is not UTF-8"),
+    }
+    let tokens: Result < Array < Token >, String > = match json.decode < Array < Token > > (decoded?) {
+        Ok(value) => Ok(value),
+        Err(_) => Err("invalid token snapshot"),
+    }
+    return match json.encode(format_tokens(tokens?)) {
+        Ok(value) => Ok(value),
+        Err(_) => Err("cannot encode the format plan"),
+    }
+}
+
+fn print_plan(path: String) -> Unit effects [Console, FileRead] {
+    let _ = match render(path) {
+        Ok(output) => io.print(output),
+        Err(message) => io.print(message),
+    }
+}
+
+fn main() -> Unit effects [Console, Env, FileRead] {
+    let _ = match array.get(env.args(), 0) {
+        Some(path) => print_plan(path),
+        None => io.print("expected a token snapshot path"),
+    }
+}
