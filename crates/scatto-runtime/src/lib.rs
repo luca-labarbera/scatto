@@ -2904,6 +2904,17 @@ fn map_entry_offset(header: &MapHeader, index: usize) -> usize {
         .unwrap_or_else(|| runtime_failure("scatto runtime: map entry offset overflow\n"))
 }
 
+fn checked_map_entries(payload: usize, payload_size: usize, layout: MapLayout) -> MapHeader {
+    let header = map_geometry_with_layout(payload, payload_size, layout);
+    let _ = map_table_bounds(payload, payload_size, &header);
+    let entry_capacity = map_entry_capacity(&header);
+    if header.length > entry_capacity || header.table_capacity != table_capacity_for(entry_capacity)
+    {
+        runtime_failure("scatto runtime: invalid map geometry\n");
+    }
+    header
+}
+
 fn array_header(
     payload: usize,
     descriptor: &ObjectDescriptor,
@@ -3922,14 +3933,7 @@ pub unsafe extern "C" fn scatto_rt_map_empty(descriptor: *const ObjectDescriptor
 pub unsafe extern "C" fn scatto_rt_map_len(value: *const u8) -> i64 {
     let payload = value as usize;
     let view = object_view(payload);
-    let layout = map_layout(view.descriptor);
-    let header = map_geometry_with_layout(payload, view.payload_size, layout);
-    let _ = map_table_bounds(payload, view.payload_size, &header);
-    let entry_capacity = map_entry_capacity(&header);
-    if header.length > entry_capacity || header.table_capacity != table_capacity_for(entry_capacity)
-    {
-        runtime_failure("scatto runtime: invalid map geometry\n");
-    }
+    let header = checked_map_entries(payload, view.payload_size, map_layout(view.descriptor));
     i64::try_from(header.length)
         .unwrap_or_else(|_| runtime_failure("scatto runtime: map length exceeds i64\n"))
 }
@@ -3961,30 +3965,14 @@ pub unsafe extern "C" fn scatto_rt_map_keys(
         runtime_failure("scatto runtime: map.keys descriptor mismatch\n");
     }
     let layout = map_layout(map_descriptor);
-    let (entries_offset, _, entry_stride, key_kind, _) = layout;
+    let (_, _, _, key_kind, _) = layout;
     let (expected_key_size, expected_key_align) = map_key_storage_layout(key_kind);
     let (data_offset, key_size, key_align, key_stride) = array_layout(array_descriptor);
     if key_size != expected_key_size || key_align != expected_key_align {
         runtime_failure("scatto runtime: map.keys array element layout mismatch\n");
     }
 
-    let header = map_geometry_with_layout(source, source_view.payload_size, layout);
-    let _ = map_table_bounds(source, source_view.payload_size, &header);
-    let entry_capacity = map_entry_capacity(&header);
-    if header.length > entry_capacity || header.table_capacity != table_capacity_for(entry_capacity)
-    {
-        runtime_failure("scatto runtime: invalid map geometry\n");
-    }
-    let entries_bytes = header
-        .length
-        .checked_mul(entry_stride)
-        .unwrap_or_else(|| runtime_failure("scatto runtime: map.keys entry size overflow\n"));
-    let entries_end = entries_offset
-        .checked_add(entries_bytes)
-        .unwrap_or_else(|| runtime_failure("scatto runtime: map.keys entry bounds overflow\n"));
-    if entries_end > header.table_offset || entries_end > source_view.payload_size {
-        runtime_failure("scatto runtime: map.keys entries exceed validated geometry\n");
-    }
+    let header = checked_map_entries(source, source_view.payload_size, layout);
 
     // Validate managed key objects before publishing a copied Array. The source
     // Map remains rooted by the generated caller during the allocation below.
@@ -4061,6 +4049,51 @@ pub unsafe extern "C" fn scatto_rt_map_keys(
                 destination_offset as *mut u8,
                 key_size,
             );
+        }
+    }
+    destination as *mut u8
+}
+
+#[unsafe(no_mangle)]
+/// Copies the live values of a Map into an Array in insertion order.
+///
+/// # Safety
+/// `value` must be a live Map payload rooted throughout the call.
+/// `array_descriptor` must be the exact static Array descriptor for the Map's
+/// value type, including its GC root layout.
+pub unsafe extern "C" fn scatto_rt_map_values(
+    value: *const u8,
+    array_descriptor: *const ObjectDescriptor,
+) -> *mut u8 {
+    let source = value as usize;
+    let view = object_view(source);
+    let layout = map_layout(view.descriptor);
+    let header = checked_map_entries(source, view.payload_size, layout);
+    let (entries_offset, value_offset, entry_stride, _, value_size) = layout;
+    let map_blob = view.descriptor.root_blob;
+    let (_, _, child_offset) = validate_root_descriptor_header(map_blob, ROOT_KIND_MAP);
+    let (_, value_align) = container_child(map_blob, child_offset);
+    let array_descriptor = validate_object_descriptor(array_descriptor as usize);
+    let (data_offset, element_size, element_align, stride) = array_layout(array_descriptor);
+    if value_size != element_size || value_align != element_align {
+        runtime_failure("scatto runtime: map.values array element layout mismatch\n");
+    }
+
+    let destination = allocate_array(array_descriptor, header.length);
+    if header.length != 0 && value_size != 0 {
+        // SAFETY: verified Map geometry bounds the live entries and the value
+        // range in each entry. The destination is a fresh Array of the exact
+        // value type, and the rooted Map keeps its references alive throughout.
+        unsafe {
+            let input = value.add(entries_offset + value_offset);
+            let output = (destination as *mut u8).add(data_offset);
+            for index in 0..header.length {
+                ptr::copy_nonoverlapping(
+                    input.add(index * entry_stride),
+                    output.add(index * stride),
+                    value_size,
+                );
+            }
         }
     }
     destination as *mut u8

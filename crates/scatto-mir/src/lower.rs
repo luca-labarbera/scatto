@@ -1514,6 +1514,20 @@ impl<'a> FunctionLowerer<'a> {
                         let result = self.new_value();
                         self.emit_value(Inst::MapKeys { result, map: *map })
                     }
+                    CallTarget::Builtin(BuiltinFunction::MapValues) => {
+                        let [map] = values.as_slice() else {
+                            return Err(self.invalid(
+                                "map.values requires one checked argument",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        let result = self.new_value();
+                        self.emit_value(Inst::MapValues {
+                            result,
+                            map: *map,
+                            array_type: expression.ty,
+                        })
+                    }
                     CallTarget::Builtin(BuiltinFunction::MapInsert) => {
                         let [map, key, value] = values.as_slice() else {
                             return Err(self.invalid(
@@ -3612,6 +3626,7 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::MapGet { result, .. }
             | Inst::MapLen { result, .. }
             | Inst::MapKeys { result, .. }
+            | Inst::MapValues { result, .. }
             | Inst::MapContainsKey { result, .. }
             | Inst::MapRemove { result, .. }
             | Inst::MapInsert { result, .. }

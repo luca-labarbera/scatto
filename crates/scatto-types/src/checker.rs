@@ -6704,6 +6704,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             BuiltinFunction::MapGet
             | BuiltinFunction::MapLen
             | BuiltinFunction::MapKeys
+            | BuiltinFunction::MapValues
             | BuiltinFunction::MapIsEmpty
             | BuiltinFunction::MapContainsKey
             | BuiltinFunction::MapInsert
@@ -6714,6 +6715,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     function,
                     BuiltinFunction::MapLen
                         | BuiltinFunction::MapKeys
+                        | BuiltinFunction::MapValues
                         | BuiltinFunction::MapIsEmpty
                 ) {
                     1
@@ -6796,6 +6798,8 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     Type::Int
                 } else if function == BuiltinFunction::MapIsEmpty {
                     Type::Bool
+                } else if function == BuiltinFunction::MapValues {
+                    self.types.array(value)
                 } else if function == BuiltinFunction::MapKeys {
                     self.types.array(key)
                 } else if function == BuiltinFunction::MapGet {

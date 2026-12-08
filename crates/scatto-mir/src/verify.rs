@@ -2212,29 +2212,44 @@ fn verify_instruction(
             }
             define_value(function, block, *result, Type::Int, values, seen_values)
         }
-        Inst::MapKeys { result, map } => {
+        Inst::MapKeys { result, map } | Inst::MapValues { result, map, .. } => {
+            let keys = matches!(instruction, Inst::MapKeys { .. });
+            let name = if keys { "map.keys" } else { "map.values" };
             let map_type = value_type(function, block, *map, values)?;
-            let TypeKind::Map(key_type, _) = program.types.kind(map_type) else {
+            let TypeKind::Map(key_type, element_type) = program.types.kind(map_type) else {
                 return Err(function_error(
                     function,
                     Some(block),
-                    format!("map.keys argument must be Map, found {map_type:?}"),
+                    format!("{name} argument must be Map, found {map_type:?}"),
                 ));
             };
             if !is_hash_capable(program, *key_type) {
                 return Err(function_error(
                     function,
                     Some(block),
-                    "map.keys key type is not Hash-capable",
+                    format!("{name} key type is not Hash-capable"),
                 ));
             }
-            let array_type = program.types.array_type(*key_type).ok_or_else(|| {
+            let element_type = if keys { *key_type } else { *element_type };
+            let array_type = program.types.array_type(element_type).ok_or_else(|| {
                 function_error(
                     function,
                     Some(block),
-                    "map.keys result Array type is not registered",
+                    format!("{name} result Array type is not registered"),
                 )
             })?;
+            if let Inst::MapValues {
+                array_type: declared,
+                ..
+            } = instruction
+                && *declared != array_type
+            {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "map.values result type does not match the Map value type",
+                ));
+            }
             define_value(function, block, *result, array_type, values, seen_values)
         }
         Inst::MapGet { result, map, key } => {
