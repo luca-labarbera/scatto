@@ -218,6 +218,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D219 | IMPLEMENTED | [ADR 0183](../adr/0183-mcp-verified-recipes.md) adds bundled verified examples through `scatto recipes search/show` and the read-only MCP tool `scatto_recipe`. Entries carry executable source, expected output and native fixture evidence. |
 | D220 | IMPLEMENTED | [ADR 0184](../adr/0184-native-adapter-abi-probe-reports.md) adds optional C ABI probe reports bound to the exact manifest bytes, archive digest, target and bridge ABI. Validation is offline and extensions preserve the runtime ABI and lockfile layout. |
 | D221 | IMPLEMENTED | [ADR 0185](../adr/0185-validate-native-adapters-on-registry-export.md) validates pinned native adapters from the copied package archives before publishing an offline registry index. The lock supplies the target and the build validator checks declared ABI probe reports. |
+| D222 | IMPLEMENTED | [ADR 0186](../adr/0186-extracted-toolchain-native-adapter-smoke.md) adds an offline replay of a pinned C ABI package with its probe report to the extracted-toolchain release smoke. The compiler must reject a missing cached dependency, then fetch, build and run with the pinned lock. |
 
 D064 implementation note: the first slice now also rejects live `using`
 resources across `await`, rejects resource-bearing async payloads, validates

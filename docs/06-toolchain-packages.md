@@ -422,9 +422,11 @@ artifact provenance. Release signatures and attestations remain optional.
 Push a `vMAJOR.MINOR.PATCH` tag matching the version in the generated package
 manifests to run the release workflow. The Linux x86_64 and macOS arm64 jobs
 each run release tests, build the compiler/runtime/SQLite adapter, package the
-toolchain and target kit, and smoke-test the extracted toolchain. Only after
-both jobs succeed does the publish job create a GitHub Release and attach each
-target's archives, SHA-256 files, SBOM, notices and release manifest. The
+toolchain and target kit, and smoke-test the extracted toolchain. The smoke
+replays a pinned C ABI fixture from an exported local registry using a fresh
+package cache and checks that the locked build requires an explicit fetch.
+Only after both jobs succeed does the publish job create a GitHub Release and
+attach each target's archives, SHA-256 files, SBOM, notices and release manifest. The
 asset-preparation step rejects a tag/version mismatch, missing target, source
 commit mismatch or archive digest/size mismatch.
 

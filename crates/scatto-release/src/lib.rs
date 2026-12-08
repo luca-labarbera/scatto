@@ -16,6 +16,7 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+mod native_adapter;
 mod notices;
 mod outbox;
 mod sbom;
@@ -626,6 +627,8 @@ pub fn smoke(archive: &Path, work_dir: &Path) -> Result<SmokeOutcome, ReleaseErr
             .map_err(|error| ReleaseError::io("remove old smoke directory", work_dir, error))?;
     }
     create_directory(work_dir)?;
+    let work_dir = &fs::canonicalize(work_dir)
+        .map_err(|error| ReleaseError::io("resolve smoke directory", work_dir, error))?;
     let root = fs::canonicalize(extract_archive(archive, work_dir)?)
         .map_err(|error| ReleaseError::io("resolve extracted root", work_dir, error))?;
     let compiler = root.join("bin/scatto");
@@ -717,6 +720,7 @@ fn main() -> Unit effects [Console] {
     if root.join(outbox::INDEX_PATH).is_file() {
         outbox::smoke(&compiler, &root, work_dir)?;
     }
+    native_adapter::smoke(&compiler, &metadata.target, work_dir)?;
 
     let doctor = run_clean(&compiler, &project, work_dir, &["doctor", "--json"])?;
     require_success(&doctor, "packaged doctor")?;
