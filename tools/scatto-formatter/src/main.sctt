@@ -5,8 +5,6 @@ import std.io
 import std.json
 import std.text
 
-// Packed relative widths and layout, using the same radices as the Rust exporter.
-type Token = (Int, Int)
 // Pack distance and width relative to the preceding edit, followed by whitespace counts.
 type Edit = (Int, Int)
 
@@ -90,8 +88,10 @@ fn emit(batches: Array < Array < Edit > >) -> Result < Unit, String > effects [C
     }
 }
 
-fn format_frame(state: Layout, tokens: Array < Token >, source_bytes: Int) -> Result < Layout, String > effects [Console] {
-    if array.is_empty(tokens) || array.len(tokens) > 512 {
+fn format_frame(state: Layout, words: Array < Int >, compact: Bool, source_bytes: Int) -> Result < Layout, String > effects [Console] {
+    let word_count = array.len(words)
+    if word_count == 0 || (compact && word_count > 512) ||
+    (!compact && (word_count > 1024 || word_count % 2 != 0)) {
         return Err("invalid token count in frame")
     }
     let mut batches: Array < Array < Edit > > = array.empty()
@@ -105,26 +105,36 @@ fn format_frame(state: Layout, tokens: Array < Token >, source_bytes: Int) -> Re
     let mut edit_end = state.edit_end
     let range_radix = 33554432
     let tag_radix = 32
+    let mut wide_widths = 0
+    let mut reading_widths = true
 
-    for token in tokens {
-        let widths = token.0
-        let layout = token.1
-        if widths < 0 || layout < 0 {
+    for word in words {
+        if word < 0 || (compact && word >= 1073741824) {
             return Err("invalid packed token")
         }
-        let gap_bytes = widths / range_radix
-        let width = widths % range_radix
+        if !compact && reading_widths {
+            wide_widths = word
+            reading_widths = false
+            continue
+        }
+        reading_widths = true
+        let fields = match compact {
+            true => (word / 4194304, word / 16384 % 256, word / 512 % 32, word / tag_radix % 16),
+            false => (wide_widths / range_radix, wide_widths % range_radix, word / tag_radix / range_radix, word / tag_radix % range_radix),
+        }
+        let gap_bytes = fields.0
+        let width = fields.1
         let start = previous_end + gap_bytes
         let end = start + width
-        let tail = layout / tag_radix / range_radix
+        let tail = fields.2
         if width == 0 || end > source_bytes || tail >= width {
             return Err("invalid token range")
         }
-        let kind = layout % tag_radix
+        let kind = word % tag_radix
         if kind == 0 || kind > 21 {
             return Err("invalid token kind")
         }
-        let gap_layout = layout / tag_radix % range_radix
+        let gap_layout = fields.3
         let actual_lines = gap_layout / 2
         let canonical_gap = gap_layout % 2 == 0
         if actual_lines > gap_bytes {
@@ -207,12 +217,12 @@ fn read_size(bytes: Bytes) -> Int {
     }
 }
 
-fn process_frame(state: Result < Layout, String >, bytes: Bytes, length: Int, source_bytes: Int) -> Result < Layout, String > effects [Console] {
-    let tokens: Result < Array < Token >, String > = match json.decode < Array < Token > > (frame_text(bytes, length)?) {
+fn process_frame(state: Result < Layout, String >, bytes: Bytes, header: Int, source_bytes: Int) -> Result < Layout, String > effects [Console] {
+    let words: Result < Array < Int >, String > = match json.decode < Array < Int > > (frame_text(bytes, header / 2)?) {
         Ok(value) => Ok(value),
         Err(_) => Err("invalid token frame"),
     }
-    return format_frame(state?, tokens?, source_bytes)
+    return format_frame(state?, words?, header % 2 == 0, source_bytes)
 }
 
 fn finish(progress: Result < Layout, String >, source_bytes: Int) -> Result < Unit, String > effects [Console] {
@@ -243,10 +253,10 @@ fn stream(path: String) -> Result < Result < Unit, String >, FsError > effects [
             previous_tail: 0,
             edit_end: 0,
         })
-    let mut length = read_size(fs.read_chunk(file, 8)?)
-    while length > 0 && length <= 65536 {
-        let frame = fs.read_chunk(file, length)?
-        progress = process_frame(progress, frame, length, source_bytes)
+    let mut header = read_size(fs.read_chunk(file, 8)?)
+    while header >= 2 && header / 2 <= 65536 {
+        let frame = fs.read_chunk(file, header / 2)?
+        progress = process_frame(progress, frame, header, source_bytes)
         let failed = match progress {
             Ok(_) => false,
             Err(_) => true,
@@ -254,9 +264,9 @@ fn stream(path: String) -> Result < Result < Unit, String >, FsError > effects [
         if failed {
             return Ok(finish(progress, source_bytes))
         }
-        length = read_size(fs.read_chunk(file, 8)?)
+        header = read_size(fs.read_chunk(file, 8)?)
     }
-    if length != 0 || fs.read_chunk(file, 1)? != text.to_utf8("") {
+    if header != 0 || fs.read_chunk(file, 1)? != text.to_utf8("") {
         return Ok(Err("invalid token stream terminator"))
     }
     return Ok(finish(progress, source_bytes))

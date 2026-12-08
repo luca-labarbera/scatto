@@ -22,12 +22,16 @@ def run(command, cwd, input_data=None):
     return result.stdout
 
 
-def token_stream(source_bytes, *frames):
+def token_stream(source_bytes, *frames, compact=False):
     def prefix(length):
         return f"{length:8d}".encode()
 
     encoded = [json.dumps(frame, separators=(",", ":")).encode() for frame in frames]
-    return prefix(source_bytes) + b"".join(prefix(len(frame)) + frame for frame in encoded) + prefix(0)
+    return (
+        prefix(source_bytes)
+        + b"".join(prefix(len(frame) * 2 + (not compact)) + frame for frame in encoded)
+        + prefix(0)
+    )
 
 
 class FormatterParityTests(unittest.TestCase):
@@ -81,6 +85,7 @@ class FormatterParityTests(unittest.TestCase):
             "typed hole": b"fn main()->Int{\nreturn   ??calculate\n}\n",
             "mixed gaps": b" \t\nfn main ( ) -> Unit { \n \t\n\n\tlet x\t=\t( -1 ) ; \t\n}\t  ",
             "many lines": b"fn main()->Unit {\n" + b"\t// example\n" * 1000 + b"}",
+            "wide token frame": b"fn main()->Unit {\n" + b" " * 300 + b"//" + b"x" * 500 + b" " * 40 + b"\n}\n",
             "prototype": (ROOT / "src/main.sctt").read_bytes(),
             "large": b"".join(
                 f"fn f_{i}(x:Int)->Int{{\n\t// preserve this comment\nlet y=x+ -1\nreturn ( y*2 )\n}}\n".encode()
@@ -105,11 +110,15 @@ class FormatterParityTests(unittest.TestCase):
 
     def test_invalid_token_offsets_are_rejected(self):
         # Two adjacent two-byte identifiers do not fit in the declared source.
-        snapshot = token_stream(3, [[2, 15]], [[2, 15]])
+        snapshot = token_stream(3, [2, 15], [2, 15])
         self.assertTrue(self.render_snapshot(snapshot).endswith(b"invalid token range\n"))
+        odd = token_stream(3, [2])
+        self.assertIn(b"invalid token count in frame", self.render_snapshot(odd))
+        invalid_compact = token_stream(3, [1 << 30], compact=True)
+        self.assertIn(b"invalid packed token", self.render_snapshot(invalid_compact))
 
     def test_incomplete_streams_are_rejected(self):
-        snapshot = token_stream(1, [[1, 15]])
+        snapshot = token_stream(1, [1, 15])
         self.assertTrue(self.render_snapshot(snapshot[:-2]).endswith(b"invalid token stream terminator\n"))
         self.assertTrue(self.render_snapshot(snapshot[:-9]).endswith(b"truncated token frame\n"))
         self.assertTrue(self.render_snapshot(snapshot + b"x").endswith(b"invalid token stream terminator\n"))

@@ -49,8 +49,34 @@ fn token_kind(kind: SyntaxKind) -> u8 {
 
 fn write_frame(out: &mut impl Write, buffer: &mut Vec<u8>, tokens: &[Token]) -> io::Result<()> {
     buffer.clear();
-    serde_json::to_writer(&mut *buffer, tokens)?;
-    write!(out, "{:>8}", buffer.len())?;
+    let mut words = [0; TOKENS_PER_FRAME * 2];
+    let compact = tokens
+        .iter()
+        .zip(&mut words)
+        .all(|(&(widths, layout), word)| {
+            let (gap, width) = (widths / RANGE_RADIX, widths % RANGE_RADIX);
+            let (tail, gap_layout) = (
+                layout / TAG_RADIX / RANGE_RADIX,
+                layout / TAG_RADIX % RANGE_RADIX,
+            );
+            if gap >= 256 || width >= 256 || tail >= 32 || gap_layout >= 16 {
+                return false;
+            }
+            // Gap and width occupy 8 bits each. Then come tail (5), gap layout (4), tag (5).
+            *word = (((gap * 256 + width) * 32 + tail) * 16 + gap_layout) * TAG_RADIX
+                + layout % TAG_RADIX;
+            true
+        });
+    let word_count = if compact {
+        tokens.len()
+    } else {
+        for (&(widths, layout), pair) in tokens.iter().zip(words.chunks_exact_mut(2)) {
+            pair.copy_from_slice(&[widths, layout]);
+        }
+        tokens.len() * 2
+    };
+    serde_json::to_writer(&mut *buffer, &words[..word_count])?;
+    write!(out, "{:>8}", buffer.len() * 2 + usize::from(!compact))?;
     out.write_all(buffer)
 }
 

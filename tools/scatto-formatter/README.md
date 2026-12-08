@@ -4,7 +4,9 @@ The Rust parser checks syntax and exports packed relative token
 descriptors against the CRLF-normalized source. Each descriptor keeps a token's
 width, the size and layout of the preceding gap, its category and the length of
 its trimmable suffix. The token path runs the same grammar checks without
-building a syntax tree. The Scatto program carries layout state across
+building a syntax tree. Common tokens fit in one number per token. Frames with
+wide fields use two numbers per token and the same range checks. The Scatto
+program carries layout state across
 length-prefixed JSON frames and emits bounded batches of packed relative edits.
 The Rust helper's `--apply` mode decodes those edits a line at a time. The parity
 tests compare the output with `scatto fmt`, including a second pass for
