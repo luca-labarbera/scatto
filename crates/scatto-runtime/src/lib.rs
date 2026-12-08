@@ -4100,6 +4100,71 @@ pub unsafe extern "C" fn scatto_rt_map_values(
 }
 
 #[unsafe(no_mangle)]
+/// Copies the live entries of a Map into an Array of (key, value) pairs.
+///
+/// # Safety
+/// `value` must be a live Map payload rooted throughout the call.
+/// `array_descriptor` must be the exact static Array descriptor for the Map's
+/// key/value tuple, including its GC root layout.
+pub unsafe extern "C" fn scatto_rt_map_entries(
+    value: *const u8,
+    array_descriptor: *const ObjectDescriptor,
+) -> *mut u8 {
+    let source = value as usize;
+    let view = object_view(source);
+    let layout = map_layout(view.descriptor);
+    let header = checked_map_entries(source, view.payload_size, layout);
+    let (entries_offset, value_offset, entry_stride, key_kind, value_size) = layout;
+    let map_blob = view.descriptor.root_blob;
+    let (_, _, child_offset) = validate_root_descriptor_header(map_blob, ROOT_KIND_MAP);
+    let (_, value_align) = container_child(map_blob, child_offset);
+    let (key_size, key_align) = map_key_storage_layout(key_kind);
+    let pair_align = key_align.max(value_align);
+    let pair_value_offset = align_up(key_size, value_align)
+        .unwrap_or_else(|| runtime_failure("scatto runtime: map.entries value offset overflow\n"));
+    let pair_size = pair_value_offset
+        .checked_add(value_size)
+        .and_then(|end| align_up(end, pair_align))
+        .unwrap_or_else(|| runtime_failure("scatto runtime: map.entries tuple size overflow\n"));
+    let array_descriptor = validate_object_descriptor(array_descriptor as usize);
+    let (data_offset, element_size, element_align, stride) = array_layout(array_descriptor);
+    if pair_size != element_size || pair_align != element_align {
+        runtime_failure("scatto runtime: map.entries array element layout mismatch\n");
+    }
+
+    let destination = allocate_array(array_descriptor, header.length);
+    if header.length != 0 {
+        // SAFETY: verified Map geometry bounds the key and value in every
+        // live entry. The destination uses the exact tuple layout and is
+        // zero-initialized, including padding. The rooted Map keeps the key
+        // and value references live across allocation.
+        unsafe {
+            let input = value.add(entries_offset);
+            let output = (destination as *mut u8).add(data_offset);
+            for index in 0..header.length {
+                let entry = input.add(index * entry_stride);
+                let pair = output.add(index * stride);
+                let key = ptr::read_unaligned(entry.cast::<usize>()).to_ne_bytes();
+                let key_start = if cfg!(target_endian = "little") {
+                    0
+                } else {
+                    key.len() - key_size
+                };
+                ptr::copy_nonoverlapping(key.as_ptr().add(key_start), pair, key_size);
+                if value_size != 0 {
+                    ptr::copy_nonoverlapping(
+                        entry.add(value_offset),
+                        pair.add(pair_value_offset),
+                        value_size,
+                    );
+                }
+            }
+        }
+    }
+    destination as *mut u8
+}
+
+#[unsafe(no_mangle)]
 /// Looks up a Map key and returns a pointer to its value, or null when absent.
 ///
 /// # Safety

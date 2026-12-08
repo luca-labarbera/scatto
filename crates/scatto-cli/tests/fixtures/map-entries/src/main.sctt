@@ -1,0 +1,49 @@
+import std.array
+import std.io
+import std.map
+import std.text
+
+struct Row {
+    name: String,
+    pieces: Array < String >,
+}
+
+fn snapshot() -> Array < (String, Row) > effects [Console] {
+    let prefix = match text.slice_bytes("x temporary key", 2, 15) {
+        Ok(key) => key,
+        Err(_) => "missing",
+    }
+    let spare = array.empty < String > ()
+    let empty = map.empty < String, Row > ()
+    io.print_int(array.len(map.entries(empty)))
+    let first = map.insert(empty, prefix, Row {name: "prima", pieces: spare})
+    let original = map.insert(first, "later", Row {name: "seconda", pieces: array.push(spare, "è")})
+    let updated = map.insert(original, prefix, Row {name: "aggiornata", pieces: array.push(spare, "€")})
+    let before = map.entries(original)
+    let after = map.entries < String, Row > (updated)
+    let _printed = match array.get(before, 0) {
+        Some(entry) => io.print(entry.1.name),
+        None => io.print("missing"),
+    }
+    return after
+}
+
+fn main() -> Unit effects [Console] {
+    let rows = snapshot()
+    let empty = map.empty < Bool, Unit > ()
+    let units = map.insert(map.insert(empty, true, ()), false, ())
+    for pair in map.entries(units) {
+        if pair.0 {
+            io.print_int(1)
+        } else {
+            io.print_int(0)
+        }
+    }
+    for pair in rows {
+        io.print(pair.0)
+        io.print(pair.1.name)
+        for piece in pair.1.pieces {
+            io.print(piece)
+        }
+    }
+}

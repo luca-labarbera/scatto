@@ -1,7 +1,38 @@
 use scatto_diagnostics::DiagnosticCode;
 use scatto_syntax::{
-    ByteRange, Parse, SyntaxKind, SyntaxLimits, SyntaxNode, parse, parse_with_limits,
+    ByteRange, Parse, SyntaxKind, SyntaxLimits, SyntaxNode, checked_tokens, parse,
+    parse_with_limits,
 };
+
+#[test]
+fn checked_token_stream_matches_tree_tokens_and_diagnostics() {
+    let source = include_str!("../../../fixtures/fmt/surface.sctt");
+    let tree = parse(source);
+    assert!(tree.diagnostics.is_empty());
+    let from_tree: Vec<_> = tree
+        .syntax
+        .descendants_with_tokens()
+        .filter_map(|element| element.into_token())
+        .map(|token| (token.kind(), token.text_range()))
+        .collect();
+    let tokens = checked_tokens(source).expect("fixture parses");
+    assert_eq!(tokens.len(), from_tree.len());
+    for (checked, (kind, range)) in tokens.into_iter().zip(from_tree) {
+        assert_eq!(checked.kind, kind);
+        assert_eq!(checked.range.start(), usize::from(range.start()));
+        assert_eq!(checked.range.end(), usize::from(range.end()));
+    }
+
+    let deep = format!(
+        "fn f()->Int {{ return {}1{} }}",
+        "(".repeat(300),
+        ")".repeat(300)
+    );
+    for invalid in ["fn broken( {\n", "fn f()->Int { return @ }", deep.as_str()] {
+        let diagnostics = checked_tokens(invalid).expect_err("invalid fixture is rejected");
+        assert_eq!(diagnostics, parse(invalid).diagnostics);
+    }
+}
 
 fn range_of(source: &str, needle: &str) -> ByteRange {
     let start = source

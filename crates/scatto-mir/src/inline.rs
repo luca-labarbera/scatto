@@ -833,6 +833,7 @@ fn inst_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::MapLen { result, .. }
         | Inst::MapKeys { result, .. }
         | Inst::MapValues { result, .. }
+        | Inst::MapEntries { result, .. }
         | Inst::MapGet { result, .. }
         | Inst::MapContainsKey { result, .. }
         | Inst::MapRemove { result, .. }
@@ -1002,7 +1003,9 @@ fn inst_uses(instruction: &Inst) -> Vec<ValueId> {
         Inst::ArrayLen { array, .. } | Inst::ArrayReverse { array, .. } => vec![*array],
         Inst::ArrayConcat { left, right, .. } => vec![*left, *right],
         Inst::MapLen { map, .. } => vec![*map],
-        Inst::MapKeys { map, .. } | Inst::MapValues { map, .. } => vec![*map],
+        Inst::MapKeys { map, .. } | Inst::MapValues { map, .. } | Inst::MapEntries { map, .. } => {
+            vec![*map]
+        }
         Inst::ArrayGet { array, index, .. } => vec![*array, *index],
         Inst::ArrayPush { array, value, .. } => vec![*array, *value],
         Inst::ArraySet {
@@ -1251,7 +1254,9 @@ fn remap_instruction(mut instruction: Inst, remap: &BTreeMap<ValueId, ValueId>) 
             apply(right);
         }
         Inst::MapLen { map, .. } => apply(map),
-        Inst::MapKeys { map, .. } | Inst::MapValues { map, .. } => apply(map),
+        Inst::MapKeys { map, .. } | Inst::MapValues { map, .. } | Inst::MapEntries { map, .. } => {
+            apply(map)
+        }
         Inst::ArrayGet { array, index, .. } => {
             apply(array);
             apply(index);

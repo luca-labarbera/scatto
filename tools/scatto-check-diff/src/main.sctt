@@ -1,0 +1,173 @@
+import std.array
+import std.env
+import std.fs
+import std.io
+import std.json
+import std.map
+import std.text
+
+pub struct Span {
+    pub path: String,
+    pub start_byte: Int,
+    pub end_byte: Int,
+}
+
+pub struct Diagnostic {
+    pub code: String,
+    pub severity: String,
+    pub message: String,
+    pub primary: Option < Span >,
+}
+
+pub struct Occurrences {
+    pub diagnostic: Diagnostic,
+    pub count: Int,
+}
+
+struct Report {
+    success: Bool,
+    diagnostics: Map < String, Int >,
+}
+
+pub struct Diff {
+    pub before_success: Bool,
+    pub after_success: Bool,
+    pub added: Array < Occurrences >,
+    pub removed: Array < Occurrences >,
+}
+
+fn read_span(value: Value) -> Result < Option < Span >, JsonError > {
+    if json.is_null(value) {
+        return Ok(None)
+    }
+    let path = json.as_string(json.field(value, "path")?)?
+    let start_byte = json.as_int(json.field(value, "start_byte")?)?
+    let end_byte = json.as_int(json.field(value, "end_byte")?)?
+    if start_byte < 0 || end_byte < start_byte {
+        return Err(JsonError.Range("/diagnostics/primary"))
+    }
+    return Ok(Some(Span {path: path, start_byte: start_byte, end_byte: end_byte}))
+}
+
+fn read_diagnostic(value: Value) -> Result < Diagnostic, JsonError > {
+    let code = json.as_string(json.field(value, "code")?)?
+    let severity = json.as_string(json.field(value, "severity")?)?
+    let message = json.as_string(json.field(value, "message")?)?
+    let primary = read_span(json.field(value, "primary")?)?
+    return Ok(Diagnostic {code: code, severity: severity, message: message, primary: primary})
+}
+
+enum Failure {
+    Input(String, String),
+    Internal,
+}
+
+fn count(diagnostics: Map < String, Int >, key: String) -> Int {
+    return match map.get(diagnostics, key) {
+        Some(entries) => entries,
+        None => 0,
+    }
+}
+
+fn parse_report(source: String) -> Result < Report, JsonError > {
+    let root = json.parse(source)?
+    if json.as_int(json.field(root, "schema_version")?)? != 1 {
+        return Err(JsonError.Range("/schema_version"))
+    }
+    if json.as_string(json.field(root, "revision")?)? == "" {
+        return Err(JsonError.Range("/revision"))
+    }
+    let success = json.as_bool(json.field(root, "success")?)?
+    let values = json.field(root, "diagnostics")?
+    let length = json.array_len(values)?
+    let mut diagnostics: Map < String, Int > = map.empty()
+    let mut index = 0
+    while index < length {
+        let diagnostic = read_diagnostic(json.array_get(values, index)?)?
+        let key = json.encode(diagnostic)?
+        let occurrences = count(diagnostics, key) + 1
+        diagnostics = map.insert(diagnostics, key, occurrences)
+        index = index + 1
+    }
+    return Ok(Report {success: success, diagnostics: diagnostics})
+}
+
+fn excess(source: Map < String, Int >, other: Map < String, Int >) -> Result < Array < Occurrences >, Failure > {
+    let mut changes: Array < Occurrences > = array.empty()
+    for key in map.keys(source) {
+        let difference = count(source, key) - count(other, key)
+        if difference > 0 {
+            let decoded: Result < Diagnostic, Failure > = match json.decode < Diagnostic > (key) {
+                Ok(diagnostic) => Ok(diagnostic),
+                Err(_) => Err(Failure.Internal),
+            }
+            let diagnostic = decoded?
+            changes = array.push(changes, Occurrences {diagnostic: diagnostic, count: difference})
+        }
+    }
+    return Ok(changes)
+}
+
+fn read_report(path: String) -> Result < Report, Failure > effects [FileRead] {
+    let read: Result < Bytes, Failure > = match fs.read(path, 67108864) {
+        Ok(data) => Ok(data),
+        Err(_) => Err(Failure.Input(path, "cannot read the report within the 64 MiB limit")),
+    }
+    let bytes = read?
+    let decoded: Result < String, Failure > = match text.from_utf8(bytes) {
+        Ok(value) => Ok(value),
+        Err(_) => Err(Failure.Input(path, "report is not UTF-8")),
+    }
+    let source = decoded?
+    return match parse_report(source) {
+        Ok(report) => Ok(report),
+        Err(_) => Err(Failure.Input(path, "expected valid scatto check JSON (schema version 1)")),
+    }
+}
+
+fn compare(baseline: String, candidate: String) -> Result < (Bool, String), Failure > effects [FileRead] {
+    let before = read_report(baseline)?
+    let after = read_report(candidate)?
+    let added = excess(after.diagnostics, before.diagnostics)?
+    let removed = excess(before.diagnostics, after.diagnostics)?
+    let diff = Diff {before_success: before.success, after_success: after.success, added: added, removed: removed}
+    let same = before.success == after.success && array.is_empty(added) && array.is_empty(removed)
+    return match json.encode(diff) {
+        Ok(output) => Ok((same, output)),
+        Err(_) => Err(Failure.Internal),
+    }
+}
+
+fn print_diff(unchanged: Bool, output: String) -> Unit effects [Console] {
+    if unchanged {
+        io.print("same")
+    } else {
+        io.print("changed")
+    }
+    io.print(output)
+}
+
+fn print_error(path: String, message: String) -> Unit effects [Console] {
+    io.print("input-error")
+    io.print(path)
+    io.print(message)
+}
+
+fn print_comparison(baseline: String, candidate: String) -> Unit effects [FileRead, Console] {
+    let _ = match compare(baseline, candidate) {
+        Ok(output) => print_diff(output.0, output.1),
+        Err(Failure.Input(path, message)) => print_error(path, message),
+        Err(Failure.Internal) => io.print("internal-error"),
+    }
+}
+
+fn main() -> Unit effects [Console, Env, FileRead] {
+    let args = env.args()
+    if array.len(args) != 2 {
+        return print_error("./run BASELINE.json CANDIDATE.json", "expected two report paths")
+    }
+    let _ = match (array.get(args, 0), array.get(args, 1)) {
+        (Some(before), Some(after)) => print_comparison(before, after),
+        _ => print_error("./run BASELINE.json CANDIDATE.json", "expected two report paths"),
+    }
+}

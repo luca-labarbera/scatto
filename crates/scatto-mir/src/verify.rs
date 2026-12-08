@@ -2252,6 +2252,39 @@ fn verify_instruction(
             }
             define_value(function, block, *result, array_type, values, seen_values)
         }
+        Inst::MapEntries {
+            result,
+            map,
+            array_type,
+        } => {
+            let map_type = value_type(function, block, *map, values)?;
+            let TypeKind::Map(key, value) = program.types.kind(map_type) else {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "map.entries argument must be Map",
+                ));
+            };
+            if !is_hash_capable(program, *key) {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "map.entries key type is not Hash-capable",
+                ));
+            }
+            if !matches!(
+                program.types.kind(*array_type),
+                TypeKind::Array(pair)
+                    if matches!(program.types.kind(*pair), TypeKind::Tuple(fields) if fields.as_slice() == [*key, *value])
+            ) {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "map.entries result must be Array<(K, V)>",
+                ));
+            }
+            define_value(function, block, *result, *array_type, values, seen_values)
+        }
         Inst::MapGet { result, map, key } => {
             let map_type = value_type(function, block, *map, values)?;
             let TypeKind::Map(key_type, map_value_type) = program.types.kind(map_type) else {

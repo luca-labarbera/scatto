@@ -643,6 +643,11 @@ pub enum Inst {
         map: ValueId,
         array_type: Type,
     },
+    MapEntries {
+        result: ValueId,
+        map: ValueId,
+        array_type: Type,
+    },
     MapGet {
         result: ValueId,
         map: ValueId,

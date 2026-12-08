@@ -6705,6 +6705,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             | BuiltinFunction::MapLen
             | BuiltinFunction::MapKeys
             | BuiltinFunction::MapValues
+            | BuiltinFunction::MapEntries
             | BuiltinFunction::MapIsEmpty
             | BuiltinFunction::MapContainsKey
             | BuiltinFunction::MapInsert
@@ -6716,6 +6717,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     BuiltinFunction::MapLen
                         | BuiltinFunction::MapKeys
                         | BuiltinFunction::MapValues
+                        | BuiltinFunction::MapEntries
                         | BuiltinFunction::MapIsEmpty
                 ) {
                     1
@@ -6798,6 +6800,9 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     Type::Int
                 } else if function == BuiltinFunction::MapIsEmpty {
                     Type::Bool
+                } else if function == BuiltinFunction::MapEntries {
+                    let pair = self.types.tuple(vec![key, value]);
+                    self.types.array(pair)
                 } else if function == BuiltinFunction::MapValues {
                     self.types.array(value)
                 } else if function == BuiltinFunction::MapKeys {

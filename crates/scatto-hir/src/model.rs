@@ -1128,6 +1128,7 @@ pub enum BuiltinFunction {
     MapLen,
     MapKeys,
     MapValues,
+    MapEntries,
     MapIsEmpty,
     MapGet,
     MapContainsKey,
@@ -1323,6 +1324,7 @@ impl BuiltinFunction {
         Self::MapLen,
         Self::MapKeys,
         Self::MapValues,
+        Self::MapEntries,
         Self::MapIsEmpty,
         Self::MapGet,
         Self::MapContainsKey,
@@ -1506,6 +1508,7 @@ impl BuiltinFunction {
             Self::MapLen => "len",
             Self::MapKeys => "keys",
             Self::MapValues => "values",
+            Self::MapEntries => "entries",
             Self::ArrayIsEmpty => "is_empty",
             Self::MapIsEmpty => "is_empty",
             Self::ArrayGet | Self::MapGet => "get",
@@ -1700,6 +1703,7 @@ impl BuiltinFunction {
             | Self::MapLen
             | Self::MapKeys
             | Self::MapValues
+            | Self::MapEntries
             | Self::MapIsEmpty
             | Self::MapGet
             | Self::MapContainsKey
@@ -1907,6 +1911,7 @@ impl BuiltinFunction {
             | Self::MapLen
             | Self::MapKeys
             | Self::MapValues
+            | Self::MapEntries
             | Self::MapIsEmpty
             | Self::MapGet
             | Self::MapContainsKey
@@ -2105,6 +2110,7 @@ impl BuiltinFunction {
             | Self::MapLen
             | Self::MapKeys
             | Self::MapValues
+            | Self::MapEntries
             | Self::MapIsEmpty
             | Self::MapGet
             | Self::MapContainsKey
@@ -2241,6 +2247,7 @@ impl BuiltinFunction {
             | Self::MapLen
             | Self::MapKeys
             | Self::MapValues
+            | Self::MapEntries
             | Self::MapIsEmpty
             | Self::MapGet
             | Self::MapContainsKey
@@ -2551,6 +2558,7 @@ impl BuiltinFunction {
             (BuiltinModule::StdMap, "len") => Some(Self::MapLen),
             (BuiltinModule::StdMap, "keys") => Some(Self::MapKeys),
             (BuiltinModule::StdMap, "values") => Some(Self::MapValues),
+            (BuiltinModule::StdMap, "entries") => Some(Self::MapEntries),
             (BuiltinModule::StdMap, "is_empty") => Some(Self::MapIsEmpty),
             (BuiltinModule::StdMap, "get") => Some(Self::MapGet),
             (BuiltinModule::StdMap, "contains_key") => Some(Self::MapContainsKey),
@@ -2774,6 +2782,7 @@ impl BuiltinFunction {
                 | Self::MapLen
                 | Self::MapKeys
                 | Self::MapValues
+                | Self::MapEntries
                 | Self::MapIsEmpty
                 | Self::MapGet
                 | Self::MapContainsKey

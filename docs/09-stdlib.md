@@ -49,6 +49,9 @@ with a typed limit checked before allocation.
 [ADR 0182](../adr/0182-be03-map-values.md) adds pure `std.map.values`
 for immutable snapshots of the current values in insertion order.
 
+[ADR 0184](../adr/0184-be03-map-entries.md) adds pure `std.map.entries`
+for immutable key/value pairs in insertion order.
+
 ADR 0094 adds the pure `std.array.is_empty` predicate with the existing runtime
 ABI. Map and integer-range iteration remain staged. `std.num` uses fixed
 prelude types `Result<Int, NumericError>`
