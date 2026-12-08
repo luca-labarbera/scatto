@@ -8512,7 +8512,8 @@ lockfile byte for byte and checks the program output.
 Verification with Rust 1.97.1:
 
 - The first adapter merge (`7025083`, ABI 0.59.0) passed the macOS arm64
-  workspace suite with 1,491 passing tests, 45 ignored and no failures.
+  workspace suite with 1,476 passing tests, 45 ignored and no failures,
+  counting the final result of each test suite once.
 - Optimized host archives passed the extracted smoke on macOS arm64
   and OrbStack-emulated Linux x86_64 at ABI 0.59.0. Linux used
   `--network none`. At ABI 0.60.0 (`a562731`), the optimized macOS
@@ -8537,6 +8538,37 @@ scatto-release smoke --archive PATH --work-dir DIRECTORY
 
 General native catalog integration and application policy enforcement
 remain open under X3.10.
+
+## X3.10 offline audit of pinned adapters (D226 / ADR 0190)
+
+`261b7f2` adds [pinned adapter integrity checks](adr/0190-audit-pinned-native-adapter-integrity.md)
+to `scatto audit` and MCP `scatto_audit`. The shared validator checks the
+manifest, artifact, locked metadata and any declared ABI probe report in
+the verified package cache. Audit rule version 2 reports
+`native_adapter.invalid` for a failed check and records incomplete
+coverage when a pinned package cannot be inspected.
+
+On macOS arm64 with Rust 1.97.1, the full workspace result was 1,481 passed,
+45 ignored and no failures across 144 suites. The targeted replay fixture
+checks an intact pin, an empty cache, a stale ABI report and a permission
+mismatch in the lock. It verifies the rule, package and evidence and
+compares the cache and lock contents after audit. The CLI and MCP report
+parity fixture also passed.
+
+The replay fixture passed on OrbStack-emulated Linux x86_64 with Rust 1.97.1
+and `--network none`. The merged source (`ace6f61`) passed the targeted
+replay, workspace Clippy with warnings denied, formatting and Markdown
+links on macOS arm64.
+
+```sh
+./scripts/cargo test --locked --offline --workspace
+./scripts/cargo test --locked --offline -p scatto-cli --test cli adapter_export_registry_checks_probe_reports_and_replays_in_a_clean_cache -- --exact
+./scripts/cargo test --locked --offline -p scatto-cli --test cli audit
+./scripts/cargo test --locked --offline -p scatto-cli --test cli mcp
+./scripts/cargo fmt --all -- --check
+./scripts/cargo clippy --locked --offline --workspace --all-targets -- -D warnings
+python3 scripts/check_markdown_links.py
+```
 
 ## X3.13 JSON arrays and scalar decoding — IN PROGRESS
 
