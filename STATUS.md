@@ -1,5 +1,31 @@
 # Implementation status
 
+## Formatter pipeline for dense sources
+
+The [Scatto formatter experiment](tools/scatto-formatter/README.md) overlaps
+token export, layout and edit application through a private FIFO and a pipe.
+The launcher stages the formatted bytes until all three processes succeed.
+The syntax crate exposes checked tokens through the same parser with a
+no-tree sink. The formatter uses numeric token categories and packed relative
+edits while retaining range and completion checks.
+
+On macOS arm64, the parser's checked tokens matched the lossless tree and
+reported the same diagnostics for invalid and over-nested sources. The
+formatter matched Rust byte for byte and remained idempotent on nine
+fixtures. A pipeline test also rejected invalid syntax without publishing
+partial output.
+
+Medians from eight warm, interleaved release runs on Apple M4 Pro with
+packaged Scatto 0.3.0 (ABI 0.53.0) and prebuilt helpers. Both piped paths use
+the same launcher with startup excluded. Every output matched Rust.
+
+| Dense source | Rust CLI | Previous files | Previous pipes | New pipes |
+|---|---:|---:|---:|---:|
+| 79,890 B | 35.31 ms | 31.57 ms | 25.71 ms | 19.94 ms |
+| 322,890 B | 51.36 ms | 106.74 ms | 78.48 ms | 55.56 ms |
+| 1,300,890 B | 134.97 ms | 483.56 ms | 308.76 ms | 218.76 ms |
+| 1,956,890 B | 196.99 ms | 835.78 ms | 558.50 ms | 354.80 ms |
+
 ## Streaming formatter experiment
 
 The [Scatto formatter experiment](tools/scatto-formatter/README.md) processes

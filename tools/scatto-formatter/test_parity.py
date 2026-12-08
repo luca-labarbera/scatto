@@ -1,9 +1,12 @@
+import io
 import json
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+
+from run_pipeline import format_source
 
 
 ROOT = Path(__file__).resolve().parent
@@ -113,8 +116,8 @@ class FormatterParityTests(unittest.TestCase):
 
         self.source.write_bytes(b"source")
         for plan, message in (
-            (b"[[[0,1,0,0]]]\ntrue\n", "format edit changes source tokens"),
-            (b"[[[6,6,1,0]]]\n", "missing or oversized edit frame"),
+            (b"[[[1,0]]]\ntrue\n", "format edit changes source tokens"),
+            (b"[[[201326592,1]]]\n", "missing or oversized edit frame"),
             (b" " * (64 * 1024 + 1) + b"\n", "missing or oversized edit frame"),
         ):
             with self.subTest(plan=plan), self.assertRaisesRegex(RuntimeError, message):
@@ -122,7 +125,26 @@ class FormatterParityTests(unittest.TestCase):
 
         self.source.write_text("è")
         with self.assertRaisesRegex(RuntimeError, "invalid format edit range"):
-            run([TOKEN_EXPORTER, "--apply", self.source], ROOT, b"[[[1,1,1,0]]]\ntrue\n")
+            run([TOKEN_EXPORTER, "--apply", self.source], ROOT, b"[[[33554432,1]]]\ntrue\n")
+
+    def test_pipeline_matches_rust_and_withholds_failed_output(self):
+        run([SCATTO, "build"], ROOT)
+        renderer = ROOT / "dist" / "program"
+        source = b"fn main()->Unit {\r\n" + "\t// caffè  \r\n".encode() * 1100 + b"}"
+        self.source.write_bytes(source)
+        run([SCATTO, "fmt"], self.workspace)
+        expected = self.source.read_bytes()
+        self.source.write_bytes(source)
+
+        output = io.BytesIO()
+        format_source(self.source, TOKEN_EXPORTER, renderer, output)
+        self.assertEqual(output.getvalue(), expected)
+
+        self.source.write_text("fn broken( {\n")
+        failed_output = io.BytesIO()
+        with self.assertRaisesRegex(RuntimeError, "E0002"):
+            format_source(self.source, TOKEN_EXPORTER, renderer, failed_output)
+        self.assertEqual(failed_output.getvalue(), b"")
 
 
 if __name__ == "__main__":

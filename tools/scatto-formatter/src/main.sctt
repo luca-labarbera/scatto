@@ -7,121 +7,72 @@ import std.text
 
 // Packed relative widths and layout, using the same radices as the Rust exporter.
 type Token = (Int, Int)
-// Replace the given byte range with newlines followed by spaces.
-type Edit = (Int, Int, Int, Int)
+// Pack distance and width relative to the preceding edit, followed by whitespace counts.
+type Edit = (Int, Int)
 
-enum Kind {
-    Comment,
-    LeftParen,
-    LeftBrace,
-    LeftBracket,
-    RightParen,
-    RightBrace,
-    RightBracket,
-    Separator,
-    Dot,
-    Question,
-    Hole,
-    Bang,
-    Minus,
-    Binary,
-    Ident,
-    Literal,
-    Underscore,
-    Effects,
-    Else,
-    Keyword,
-    Other,
+// These numeric categories match token_kind in the Rust exporter.
+fn opening(kind: Int) -> Bool {
+    return kind >= 2 && kind <= 4
 }
 
-// Keep the wire tags in sync with the Rust exporter.
-fn token_kind(tag: Int) -> Result < Kind, String > {
-    return match tag {
-        1 => Ok(Kind.Comment),
-        2 => Ok(Kind.LeftParen),
-        3 => Ok(Kind.LeftBrace),
-        4 => Ok(Kind.LeftBracket),
-        5 => Ok(Kind.RightParen),
-        6 => Ok(Kind.RightBrace),
-        7 => Ok(Kind.RightBracket),
-        8 => Ok(Kind.Separator),
-        9 => Ok(Kind.Dot),
-        10 => Ok(Kind.Question),
-        11 => Ok(Kind.Hole),
-        12 => Ok(Kind.Bang),
-        13 => Ok(Kind.Minus),
-        14 => Ok(Kind.Binary),
-        15 => Ok(Kind.Ident),
-        16 => Ok(Kind.Literal),
-        17 => Ok(Kind.Underscore),
-        18 => Ok(Kind.Effects),
-        19 => Ok(Kind.Else),
-        20 => Ok(Kind.Keyword),
-        21 => Ok(Kind.Other),
-        _ => Err("invalid token kind"),
-    }
+fn closing(kind: Int) -> Bool {
+    return kind >= 5 && kind <= 7
 }
 
-fn opening(kind: Kind) -> Bool {
-    return kind == Kind.LeftParen || kind == Kind.LeftBrace || kind == Kind.LeftBracket
+fn wordlike(kind: Int) -> Bool {
+    return kind >= 15 && kind <= 20
 }
 
-fn closing(kind: Kind) -> Bool {
-    return kind == Kind.RightParen || kind == Kind.RightBrace || kind == Kind.RightBracket
+fn can_end_expression(kind: Int) -> Bool {
+    return kind == 15 || kind == 16 || kind == 5 || kind == 7 || kind == 10
 }
 
-fn wordlike(kind: Kind) -> Bool {
-    return kind == Kind.Ident || kind == Kind.Literal || kind == Kind.Underscore ||
-    kind == Kind.Effects || kind == Kind.Else || kind == Kind.Keyword
+fn can_start_expression(kind: Int) -> Bool {
+    return (kind >= 15 && kind <= 17) || kind == 2 || (kind >= 11 && kind <= 13)
 }
 
-fn can_end_expression(kind: Kind) -> Bool {
-    return kind == Kind.Ident || kind == Kind.Literal || kind == Kind.RightParen ||
-    kind == Kind.RightBracket || kind == Kind.Question
+fn binary(kind: Int) -> Bool {
+    return kind == 13 || kind == 14
 }
 
-fn can_start_expression(kind: Kind) -> Bool {
-    return kind == Kind.Ident || kind == Kind.Literal || kind == Kind.Underscore ||
-    kind == Kind.LeftParen || kind == Kind.Minus || kind == Kind.Bang || kind == Kind.Hole
-}
-
-fn binary(kind: Kind) -> Bool {
-    return kind == Kind.Binary || kind == Kind.Minus
-}
-
-fn needs_space(last: Kind, last_unary: Bool, kind: Kind) -> Bool {
-    if last_unary && can_start_expression(kind) {
+fn needs_space(last: Int, last_unary: Bool, kind: Int) -> Bool {
+    if last == 0 || (last_unary && can_start_expression(kind)) {
         return false
     }
-    if closing(kind) || kind == Kind.Separator || kind == Kind.Dot || kind == Kind.Question {
+    if closing(kind) || kind == 8 || kind == 9 || kind == 10 {
         return false
     }
-    if opening(last) || last == Kind.Dot {
+    if opening(last) || last == 9 {
         return false
     }
-    if (last == Kind.RightBrace && kind == Kind.Else) || kind == Kind.Hole ||
-    (kind == Kind.Bang && wordlike(last)) {
+    // A closing brace before else, a typed hole, or a bang after a word.
+    if (last == 6 && kind == 19) || kind == 11 || (kind == 12 && wordlike(last)) {
         return true
     }
-    if kind == Kind.LeftParen {
-        return last != Kind.Ident
+    if kind == 2 {
+        return last != 15
     }
-    if kind == Kind.LeftBracket {
-        return last == Kind.Effects
+    if kind == 4 {
+        return last == 18
     }
-    if kind == Kind.LeftBrace {
+    if kind == 3 {
         return true
     }
-    return binary(last) || binary(kind) || last == Kind.Separator || (wordlike(last) && wordlike(kind))
+    return binary(last) || binary(kind) || last == 8 || (wordlike(last) && wordlike(kind))
+}
+
+fn pack_edit(previous_end: Int, start: Int, end: Int, lines: Int, spaces: Int) -> Edit {
+    return ((start - previous_end) * 33554432 + (end - start), spaces * 4 + lines)
 }
 
 struct Layout {
     depth: Int,
-    last_kind: Option < Kind >,
+    last_kind: Int,
     last_unary: Bool,
     after_comment: Bool,
     previous_end: Int,
     previous_tail: Int,
+    edit_end: Int,
 }
 
 fn print_encoded(output: String) -> Result < Unit, String > effects [Console] {
@@ -151,6 +102,7 @@ fn format_frame(state: Layout, tokens: Array < Token >, source_bytes: Int) -> Re
     let mut after_comment = state.after_comment
     let mut previous_end = state.previous_end
     let mut previous_tail = state.previous_tail
+    let mut edit_end = state.edit_end
     let range_radix = 33554432
     let tag_radix = 32
 
@@ -168,7 +120,10 @@ fn format_frame(state: Layout, tokens: Array < Token >, source_bytes: Int) -> Re
         if width == 0 || end > source_bytes || tail >= width {
             return Err("invalid token range")
         }
-        let kind = token_kind(layout % tag_radix)?
+        let kind = layout % tag_radix
+        if kind == 0 || kind > 21 {
+            return Err("invalid token kind")
+        }
         let gap_layout = layout / tag_radix % range_radix
         let actual_lines = gap_layout / 2
         let canonical_gap = gap_layout % 2 == 0
@@ -190,32 +145,25 @@ fn format_frame(state: Layout, tokens: Array < Token >, source_bytes: Int) -> Re
             }
             spaces = depth * 4
         } else if previous_tail == 0 {
-            let separates = match last_kind {
-                Some(last) => needs_space(last, last_unary, kind),
-                None => false,
-            }
-            if kind == Kind.Comment || after_comment || separates {
+            if kind == 1 || after_comment || needs_space(last_kind, last_unary, kind) {
                 spaces = 1
             }
         }
 
         if !canonical_gap || actual_lines != lines || gap_bytes != lines + spaces {
-            edits = array.push(edits, (previous_end, start, lines, spaces))
-            if array.len(edits) == 64 {
+            edits = array.push(edits, pack_edit(edit_end, previous_end, start, lines, spaces))
+            edit_end = start
+            if array.len(edits) == 32 {
                 batches = array.push(batches, edits)
                 edits = array.empty()
             }
         }
         previous_end = end
         previous_tail = tail
-        after_comment = kind == Kind.Comment
+        after_comment = kind == 1
         if !after_comment {
-            let prior_ends = match last_kind {
-                Some(last) => can_end_expression(last),
-                None => false,
-            }
-            last_unary = kind == Kind.Bang || (kind == Kind.Minus && !prior_ends)
-            last_kind = Some(kind)
+            last_unary = kind == 12 || (kind == 13 && !can_end_expression(last_kind))
+            last_kind = kind
             if opening(kind) {
                 depth = depth + 1
             }
@@ -233,6 +181,7 @@ fn format_frame(state: Layout, tokens: Array < Token >, source_bytes: Int) -> Re
             after_comment: after_comment,
             previous_end: previous_end,
             previous_tail: previous_tail,
+            edit_end: edit_end,
         })
 }
 
@@ -270,8 +219,8 @@ fn finish(progress: Result < Layout, String >, source_bytes: Int) -> Result < Un
     let state = progress?
     if source_bytes > 0 {
         let last: Edit = match state.previous_end > 0 {
-            true => (state.previous_end - state.previous_tail, source_bytes, 1, 0),
-            false => (0, source_bytes, 0, 0),
+            true => pack_edit(state.edit_end, state.previous_end - state.previous_tail, source_bytes, 1, 0),
+            false => pack_edit(0, 0, source_bytes, 0, 0),
         }
         let edits = array.push(array.empty < Edit > (), last)
         let _flushed = emit(array.push(array.empty < Array < Edit > > (), edits))?
@@ -287,11 +236,12 @@ fn stream(path: String) -> Result < Result < Unit, String >, FsError > effects [
     }
     let mut progress: Result < Layout, String > = Ok(Layout {
             depth: 0,
-            last_kind: None,
+            last_kind: 0,
             last_unary: false,
             after_comment: false,
             previous_end: 0,
             previous_tail: 0,
+            edit_end: 0,
         })
     let mut length = read_size(fs.read_chunk(file, 8)?)
     while length > 0 && length <= 65536 {

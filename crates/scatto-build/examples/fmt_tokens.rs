@@ -6,7 +6,7 @@ use std::{
 };
 
 use scatto_source::DEFAULT_MAX_FILE_BYTES;
-use scatto_syntax::{SyntaxKind, parse};
+use scatto_syntax::{SyntaxKind, checked_tokens};
 
 const TOKENS_PER_FRAME: usize = 512;
 const MAX_EDIT_LINE: usize = 64 * 1024;
@@ -14,9 +14,10 @@ const MAX_FORMAT_BYTES: usize = 64 * 1024 * 1024;
 const RANGE_RADIX: u64 = 1 << 25;
 const TAG_RADIX: u64 = 32;
 type Token = (u64, u64);
-type Edit = (usize, usize, usize, usize);
+type Edit = (u64, u64);
+const SPACE_PADDING: [u8; 4096] = [b' '; 4096];
 
-// Keep these wire tags in sync with token_kind in the Scatto formatter.
+// The formatter uses the contiguous ranges for opening, closing and word-like kinds.
 fn token_kind(kind: SyntaxKind) -> u8 {
     use SyntaxKind::*;
 
@@ -69,36 +70,34 @@ fn read_source(path: &Path) -> Result<String, Box<dyn std::error::Error>> {
 }
 
 fn export(source: &str, mut out: impl Write) -> Result<(), Box<dyn std::error::Error>> {
-    let parsed = parse(source);
-    if let Some(diagnostic) = parsed.diagnostics.first() {
-        return Err(diagnostic.to_string().into());
-    }
-
+    let checked = checked_tokens(source).map_err(|diagnostics| {
+        diagnostics.first().map_or_else(
+            || "syntax validation failed".to_owned(),
+            ToString::to_string,
+        )
+    })?;
     write!(out, "{:>8}", source.len())?;
     let mut tokens = Vec::with_capacity(TOKENS_PER_FRAME);
     let mut buffer = Vec::new();
     let mut previous_end = 0;
-    for token in parsed
-        .syntax
-        .descendants_with_tokens()
-        .filter_map(|it| it.into_token())
-    {
-        if matches!(token.kind(), SyntaxKind::WHITESPACE | SyntaxKind::NEWLINE) {
+    for token in checked {
+        if matches!(token.kind, SyntaxKind::WHITESPACE | SyntaxKind::NEWLINE) {
             continue;
         }
-        let start = usize::from(token.text_range().start());
-        let end = usize::from(token.text_range().end());
+        let start = token.range.start();
+        let end = token.range.end();
         let gap = &source.as_bytes()[previous_end..start];
         let newlines = gap.iter().filter(|&&byte| byte == b'\n').count();
         let canonical_gap = gap[..newlines].iter().all(|&byte| byte == b'\n')
             && gap[newlines..].iter().all(|&byte| byte == b' ');
-        let tail = token.text().len() - token.text().trim_end_matches([' ', '\n']).len();
+        let text = &source[start..end];
+        let tail = text.len() - text.trim_end_matches([' ', '\n']).len();
         // A 16 MiB source fits in 25 bits per relative width.
         // A nonempty token leaves at most 2^24 - 1 newlines in its gap.
         let widths = gap.len() as u64 * RANGE_RADIX + (end - start) as u64;
         let gap_layout = newlines as u64 * 2 + u64::from(!canonical_gap);
         let layout = (tail as u64 * RANGE_RADIX + gap_layout) * TAG_RADIX
-            + u64::from(token_kind(token.kind()));
+            + u64::from(token_kind(token.kind));
         tokens.push((widths, layout));
         if tokens.len() == TOKENS_PER_FRAME {
             write_frame(&mut out, &mut buffer, &tokens)?;
@@ -120,7 +119,7 @@ fn apply(
     mut out: impl Write,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut line = Vec::new();
-    let mut cursor = 0;
+    let mut cursor = 0usize;
     let mut written = 0usize;
     loop {
         line.clear();
@@ -137,10 +136,18 @@ fn apply(
             break;
         }
         let batches: Vec<Vec<Edit>> = serde_json::from_slice(&line)?;
-        for (start, end, lines, spaces) in batches.into_iter().flatten() {
-            if !(cursor <= start
-                && start <= end
-                && end <= source.len()
+        for (range, layout) in batches.into_iter().flatten() {
+            let skip = usize::try_from(range / RANGE_RADIX)?;
+            let width = usize::try_from(range % RANGE_RADIX)?;
+            let lines = (layout % 4) as usize;
+            let spaces = usize::try_from(layout / 4)?;
+            let start = cursor
+                .checked_add(skip)
+                .ok_or("invalid format edit range")?;
+            let end = start
+                .checked_add(width)
+                .ok_or("invalid format edit range")?;
+            if !(end <= source.len()
                 && source.is_char_boundary(start)
                 && source.is_char_boundary(end)
                 && lines <= 2)
@@ -160,11 +167,10 @@ fn apply(
                 .ok_or("format output exceeds 64 MiB")?;
             out.write_all(&source.as_bytes()[cursor..start])?;
             out.write_all(&b"\n\n"[..lines])?;
-            let padding = [b' '; 4096];
-            for _ in 0..spaces / padding.len() {
-                out.write_all(&padding)?;
+            for _ in 0..spaces / SPACE_PADDING.len() {
+                out.write_all(&SPACE_PADDING)?;
             }
-            out.write_all(&padding[..spaces % padding.len()])?;
+            out.write_all(&SPACE_PADDING[..spaces % SPACE_PADDING.len()])?;
             cursor = end;
         }
     }
