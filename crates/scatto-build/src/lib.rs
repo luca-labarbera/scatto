@@ -29,7 +29,10 @@ pub use agent_actions::{
     MAX_ACTION_ITEMS, PlannedTest, ProposedDiagnostic, ProposedEdit, ProposedFixReport,
     TestPlanReason, TestPlanReport, propose_fix, test_plan,
 };
-pub use c_binding::{CBindingReport, analyze_c_binding};
+pub use c_binding::{
+    CBindingBundleAction, CBindingBundleReport, CBindingReport, analyze_c_binding,
+    process_c_binding_bundle,
+};
 pub use documentation::{
     DocumentationOutput, PublicApi, PublicField, PublicFunction, PublicModule, PublicParameter,
     PublicType, PublicVariant,

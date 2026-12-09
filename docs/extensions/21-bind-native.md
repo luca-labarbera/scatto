@@ -24,9 +24,22 @@ These developer commands use the local Clang syntax frontend.
 See [ADR 0193](../../adr/0193-inspect-and-plan-scalar-c-bindings.md) for the
 accepted header and policy shape.
 
+`scatto bind generate --plan JSON --header FILE --policy TOML --output NEW_DIR`
+rebuilds the saved scalar C plan from its inputs and writes a reviewable
+C facade, a header, a manifest draft, an upstream header snapshot and a
+syntax-only signature check. `scatto bind verify --plan JSON --header FILE
+--policy TOML --generated DIR` checks these generated files byte for byte.
+Both commands accept `--json`. See [ADR 0194](../../adr/0194-generate-scalar-c-facades.md)
+for the generated symbol names and how to check the original C declarations.
+
 ### Planned commands
 
-`scatto bind generate --plan plan.json --output DIR` emits wrapper + C/Rust adapter skeleton only for supported declarations, explicit gap report; no empty fake successful implementations. `scatto bind verify --plan plan.json` checks signatures, layout probes and link/runtime tests for approved artifacts (separate explicit execution permission). `scatto bind --from go` is not generic cgo translation; use RPC in 22 or explicit reviewed C ABI ADR. `scatto bind --from openapi|proto` future typed service binding generator, separate protocol schema ADR; no arbitrary URL fetch. CLI names and manifest schema are proposed until gate.
+Scatto source wrappers and Rust adapter generation, richer C declarations,
+and runner integration for layout and link/runtime probes are later stages.
+Running an approved verification artifact requires explicit execution
+permission. Go integration uses RPC in 22 or a reviewed C ABI adapter.
+OpenAPI and Protobuf binding generation each require their own protocol
+schema ADR.
 
 ## C/Rust boundary
 

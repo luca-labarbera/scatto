@@ -1,15 +1,21 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use clap::{Arg, ArgMatches, Command};
-use scatto_build::{Project, analyze_c_binding, validate_locked_adapter};
+use clap::{Arg, ArgAction, ArgMatches, Command};
+use scatto_build::{
+    CBindingBundleAction, Project, analyze_c_binding, process_c_binding_bundle,
+    validate_locked_adapter,
+};
 use scatto_package::{
     LockedNativeAdapter, LockedNativeAdapterBridge, Lockfile, PackageCache, PackageError,
     default_package_cache_root,
 };
 use serde::Serialize;
 
-use crate::{ARG_FROM, ARG_HEADER, ARG_TARGET, EXIT_DIAGNOSTIC, EXIT_USAGE, metadata};
+use crate::{
+    ARG_FROM, ARG_HEADER, ARG_JSON, ARG_PLAN, ARG_POLICY, ARG_TARGET, EXIT_DIAGNOSTIC, EXIT_USAGE,
+    metadata,
+};
 
 pub(crate) fn c_header_command(name: &'static str, about: &'static str) -> Command {
     Command::new(name)
@@ -49,6 +55,57 @@ pub(crate) fn analyze_header(
         .map_or(metadata::TARGET, String::as_str);
     let report = analyze_c_binding(header, target, policy);
     if json {
+        serde_json::to_writer(&mut *output, &report)?;
+        writeln!(output)?;
+    } else {
+        report.write_human(output)?;
+    }
+    Ok(if report.success() { 0 } else { EXIT_DIAGNOSTIC })
+}
+
+pub(crate) fn c_bundle_command(
+    name: &'static str,
+    about: &'static str,
+    directory: &'static str,
+    directory_label: &'static str,
+) -> Command {
+    let path_arg = |name, value_name| {
+        Arg::new(name)
+            .long(name)
+            .required(true)
+            .value_name(value_name)
+            .value_parser(clap::value_parser!(PathBuf))
+    };
+    Command::new(name)
+        .about(about)
+        .arg(path_arg(ARG_PLAN, "JSON"))
+        .arg(path_arg(ARG_HEADER, "FILE"))
+        .arg(path_arg(ARG_POLICY, "TOML"))
+        .arg(path_arg(directory, directory_label))
+        .arg(
+            Arg::new(ARG_JSON)
+                .long(ARG_JSON)
+                .action(ArgAction::SetTrue)
+                .help("Write the versioned binding bundle report"),
+        )
+}
+
+pub(crate) fn bundle(
+    matches: &ArgMatches,
+    action: CBindingBundleAction,
+    directory: &str,
+    output: &mut impl Write,
+) -> io::Result<u8> {
+    let (Some(plan), Some(header), Some(policy), Some(directory)) = (
+        matches.get_one::<PathBuf>(ARG_PLAN),
+        matches.get_one::<PathBuf>(ARG_HEADER),
+        matches.get_one::<PathBuf>(ARG_POLICY),
+        matches.get_one::<PathBuf>(directory),
+    ) else {
+        return Ok(EXIT_USAGE);
+    };
+    let report = process_c_binding_bundle(action, plan, header, policy, directory);
+    if matches.get_flag(ARG_JSON) {
         serde_json::to_writer(&mut *output, &report)?;
         writeln!(output)?;
     } else {

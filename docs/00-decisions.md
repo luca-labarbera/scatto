@@ -225,6 +225,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D227 | IMPLEMENTED | [ADR 0191](../adr/0191-check-native-pins-during-fetch.md) checks native pins on `scatto fetch` before publishing a new package tree and before reporting a verified cache hit. |
 | D228 | IMPLEMENTED | [ADR 0192](../adr/0192-native-bind-doctor.md) adds read-only `scatto bind doctor`, JSON reports for adapter validation and binding health, and an opt-in requirement for C ABI probe reports. |
 | D229 | IMPLEMENTED | [ADR 0193](../adr/0193-inspect-and-plan-scalar-c-bindings.md) adds C declaration inventory and draft C ABI metadata from a bounded header and an explicit symbol policy. The local Clang runner uses syntax-only mode and the reports carry exact source hashes. |
+| D230 | IMPLEMENTED | [ADR 0194](../adr/0194-generate-scalar-c-facades.md) rebuilds saved scalar C plans before generating reviewable forwarding facades, syntax-only signature checks and manifest drafts. A read-only command verifies generated files by regenerating and comparing their bytes. |
 
 D064 implementation note: the first slice now also rejects live `using`
 resources across `await`, rejects resource-bearing async payloads, validates

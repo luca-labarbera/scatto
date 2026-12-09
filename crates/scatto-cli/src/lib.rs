@@ -93,6 +93,7 @@ const ARG_BRIDGE_ABI: &str = "bridge-abi";
 const ARG_REQUIRE_PROBE: &str = "require-probe";
 const ARG_HEADER: &str = "header";
 const ARG_POLICY: &str = "policy";
+const ARG_GENERATED: &str = "generated";
 const COMMAND_RECIPES: &str = "recipes";
 const COMMAND_ASK: &str = "ask";
 const COMMAND_CHECK: &str = "check";
@@ -137,6 +138,7 @@ const COMMAND_VERIFY: &str = "verify";
 const COMMAND_CONTRACT: &str = "contract";
 const COMMAND_ADAPTER: &str = "adapter";
 const COMMAND_BIND: &str = "bind";
+const COMMAND_GENERATE: &str = "generate";
 const COMMAND_VALIDATE: &str = "validate";
 const COMMAND_PIN: &str = "pin";
 const COMMAND_EXPORT_REGISTRY: &str = "export-registry";
@@ -688,7 +690,7 @@ pub fn command() -> Command {
         )
         .subcommand(
             Command::new(COMMAND_BIND)
-                .about("Inspect project native library bindings")
+                .about("Inspect and prepare native library bindings")
                 .subcommand_required(true)
                 .arg_required_else_help(true)
                 .subcommand(
@@ -710,6 +712,18 @@ pub fn command() -> Command {
                                 .value_parser(clap::value_parser!(PathBuf)),
                         ),
                 )
+                .subcommand(bind::c_bundle_command(
+                    COMMAND_GENERATE,
+                    "Generate a reviewable scalar C facade from a saved plan",
+                    ARG_OUTPUT,
+                    "NEW_DIR",
+                ))
+                .subcommand(bind::c_bundle_command(
+                    COMMAND_VERIFY,
+                    "Compare generated C binding files with a regenerated plan",
+                    ARG_GENERATED,
+                    "DIR",
+                ))
                 .subcommand(
                     Command::new(COMMAND_DOCTOR)
                         .about("Check pinned adapter hashes, target, bridge ABI and local cache")
@@ -1243,6 +1257,18 @@ where
                 };
                 bind::analyze_header(matches, Some(policy), true, stdout)
             }
+            Some((COMMAND_GENERATE, matches)) => bind::bundle(
+                matches,
+                scatto_build::CBindingBundleAction::Generate,
+                ARG_OUTPUT,
+                stdout,
+            ),
+            Some((COMMAND_VERIFY, matches)) => bind::bundle(
+                matches,
+                scatto_build::CBindingBundleAction::Verify,
+                ARG_GENERATED,
+                stdout,
+            ),
             Some((COMMAND_DOCTOR, matches)) => {
                 let Some(project) = open_project(stderr)? else {
                     return Ok(EXIT_USAGE);

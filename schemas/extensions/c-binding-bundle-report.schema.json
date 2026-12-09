@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://scatto.dev/schemas/extensions/c-binding-bundle-report-v1.json",
+  "title": "Scatto C binding bundle report v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "action", "target", "files", "diagnostic", "ok"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "action": {"enum": ["generate", "verify"]},
+    "target": {"enum": ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu", null]},
+    "files": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "sha256"],
+        "properties": {
+          "path": {"enum": ["adapter.c", "adapter.h", "adapter.draft.json", "abi-check.c", "upstream.h"]},
+          "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+        }
+      }
+    },
+    "diagnostic": {
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "message", "source", "span"],
+          "properties": {
+            "code": {"type": "string", "pattern": "^bind[.][a-z_]+$"},
+            "message": {"type": "string", "minLength": 1},
+            "source": {"enum": ["command", "header", "policy", "plan", "generated"]},
+            "span": {
+              "oneOf": [
+                {"type": "null"},
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["start", "end"],
+                  "properties": {
+                    "start": {"type": "integer", "minimum": 0},
+                    "end": {"type": "integer", "minimum": 0}
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "ok": {"type": "boolean"}
+  },
+  "if": {"properties": {"ok": {"const": true}}},
+  "then": {
+    "properties": {"target": {"type": "string"}, "files": {"minItems": 5, "maxItems": 5}, "diagnostic": {"type": "null"}}
+  },
+  "else": {
+    "properties": {"target": {"type": "null"}, "files": {"maxItems": 0}, "diagnostic": {"type": "object"}}
+  }
+}

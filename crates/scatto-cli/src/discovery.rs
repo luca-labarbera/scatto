@@ -180,6 +180,36 @@ const CATALOG: &[CatalogEntry] = &[
         side_effects: &["read_only", "executes"],
     },
     CatalogEntry {
+        path: &["bind", "generate"],
+        keywords: &[
+            "native binding",
+            "C facade",
+            "scalar wrapper",
+            "saved plan",
+            "adapter draft",
+        ],
+        aliases: &[
+            "generate a C facade from a binding plan",
+            "genera una facciata C dal piano dei binding",
+        ],
+        side_effects: &["writes_artifacts", "executes"],
+    },
+    CatalogEntry {
+        path: &["bind", "verify"],
+        keywords: &[
+            "native binding",
+            "generated C facade",
+            "saved plan",
+            "freshness",
+            "file hash",
+        ],
+        aliases: &[
+            "compare generated C binding files with their plan",
+            "verifica i file generati dal piano dei binding",
+        ],
+        side_effects: &["read_only", "executes"],
+    },
+    CatalogEntry {
         path: &["bind", "doctor"],
         keywords: &[
             "native binding",

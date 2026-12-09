@@ -135,6 +135,9 @@ The [C binding tools](../adr/0193-inspect-and-plan-scalar-c-bindings.md) use
 `/usr/bin/clang` to inventory scalar prototypes and plan draft metadata from
 an explicit TOML policy. The report records header and policy hashes and
 uses byte spans to locate unsupported declarations and input errors.
+[`bind generate` and `bind verify`](../adr/0194-generate-scalar-c-facades.md)
+rebuild that plan to produce or compare the C facade, signature check,
+upstream snapshot and draft adapter metadata.
 
 Toolchain archives with the outbox package include an offline `registry/`.
 Set `SCATTO_REGISTRY` to that directory's absolute path, then run

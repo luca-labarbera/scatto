@@ -1,6 +1,9 @@
-//! Read-only C header inspection and draft C ABI metadata.
+//! C header inspection, binding plans and reviewable scalar facades.
 
+mod bundle;
 mod header;
+
+pub use bundle::{CBindingBundleAction, CBindingBundleReport, process_c_binding_bundle};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{OpenOptions, symlink_metadata};
@@ -18,6 +21,18 @@ use crate::adapter_manifest::{
 };
 
 const MAX_SOURCE_BYTES: u64 = 64 * 1024;
+const SCALAR_TYPES: [(&str, &str); 10] = [
+    ("int8_t", "i8"),
+    ("uint8_t", "u8"),
+    ("int16_t", "i16"),
+    ("uint16_t", "u16"),
+    ("int32_t", "i32"),
+    ("uint32_t", "u32"),
+    ("int64_t", "i64"),
+    ("uint64_t", "u64"),
+    ("float", "f32"),
+    ("double", "f64"),
+];
 
 #[derive(Clone, Copy, Serialize)]
 pub(super) struct ByteSpan {
@@ -135,6 +150,14 @@ impl CBindingReport {
 /// Inventories C declarations and optionally drafts the explicitly selected
 /// symbols. The only external tool is the local syntax-only Clang frontend.
 pub fn analyze_c_binding(header: &Path, target: &str, policy: Option<&Path>) -> CBindingReport {
+    analyze_with_snapshot(header, target, policy).0
+}
+
+fn analyze_with_snapshot(
+    header: &Path,
+    target: &str,
+    policy: Option<&Path>,
+) -> (CBindingReport, Option<String>) {
     let mut report = CBindingReport {
         schema_version: 1,
         mode: if policy.is_some() { "plan" } else { "inspect" },
@@ -146,11 +169,17 @@ pub fn analyze_c_binding(header: &Path, target: &str, policy: Option<&Path>) -> 
         diagnostics: Vec::new(),
         ok: false,
     };
-    match prepare_report(&mut report, header, target, policy) {
-        Ok(()) => report.ok = true,
-        Err(diagnostic) => report.diagnostics.push(diagnostic),
-    }
-    report
+    let snapshot = match prepare_report(&mut report, header, target, policy) {
+        Ok(snapshot) => {
+            report.ok = true;
+            Some(snapshot)
+        }
+        Err(diagnostic) => {
+            report.diagnostics.push(diagnostic);
+            None
+        }
+    };
+    (report, snapshot)
 }
 
 fn prepare_report(
@@ -158,7 +187,7 @@ fn prepare_report(
     header: &Path,
     target: &str,
     policy: Option<&Path>,
-) -> Result<(), BindingDiagnostic> {
+) -> Result<String, BindingDiagnostic> {
     let target = NativeAdapterTarget::parse(target).ok_or_else(|| {
         BindingDiagnostic::new(
             "bind.target",
@@ -167,18 +196,18 @@ fn prepare_report(
             None,
         )
     })?;
-    let source = read_source(header, "header")?;
+    let source = read_text(header, "header", MAX_SOURCE_BYTES)?;
     report.header_sha256 = Some(digest(&source));
     report.declarations = header::inspect(&source, target)?;
     if let Some(policy) = policy {
-        let source = read_source(policy, "policy")?;
+        let source = read_text(policy, "policy", MAX_SOURCE_BYTES)?;
         report.policy_sha256 = Some(digest(&source));
         report.manifest_draft = Some(draft(&source, target, &report.declarations)?);
     }
-    Ok(())
+    Ok(source)
 }
 
-fn read_source(path: &Path, kind: &'static str) -> Result<String, BindingDiagnostic> {
+fn read_text(path: &Path, kind: &'static str, limit: u64) -> Result<String, BindingDiagnostic> {
     let report = |code, message| BindingDiagnostic::new(code, message, kind, None);
     let metadata = symlink_metadata(path).map_err(|error| {
         report(
@@ -192,8 +221,13 @@ fn read_source(path: &Path, kind: &'static str) -> Result<String, BindingDiagnos
             format!("{} must be a regular non-symlink file", path.display()),
         ));
     }
-    let limit_error = || report("bind.input_limit", "the input exceeds 64 KiB".to_owned());
-    if metadata.len() > MAX_SOURCE_BYTES {
+    let limit_error = || {
+        report(
+            "bind.input_limit",
+            format!("the input exceeds {limit} bytes"),
+        )
+    };
+    if metadata.len() > limit {
         return Err(limit_error());
     }
     let mut options = OpenOptions::new();
@@ -222,7 +256,7 @@ fn read_source(path: &Path, kind: &'static str) -> Result<String, BindingDiagnos
         ));
     }
     let mut bytes = Vec::new();
-    file.take(MAX_SOURCE_BYTES + 1)
+    file.take(limit + 1)
         .read_to_end(&mut bytes)
         .map_err(|error| {
             report(
@@ -230,7 +264,7 @@ fn read_source(path: &Path, kind: &'static str) -> Result<String, BindingDiagnos
                 format!("cannot read {}: {error}", path.display()),
             )
         })?;
-    if bytes.len() as u64 > MAX_SOURCE_BYTES {
+    if bytes.len() as u64 > limit {
         return Err(limit_error());
     }
     String::from_utf8(bytes).map_err(|error| {

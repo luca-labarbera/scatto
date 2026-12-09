@@ -73,3 +73,8 @@ covers `scatto bind doctor --json` with project-level and per-pin diagnostics.
 `scatto bind inspect --json` and `scatto bind plan`. Reports contain source
 hashes, declaration spans and syntax or policy diagnostics. A successful
 plan carries draft C ABI metadata for the chosen symbols.
+
+[`c-binding-bundle-report.schema.json`](c-binding-bundle-report.schema.json)
+covers `scatto bind generate --json` and `scatto bind verify --json`.
+Success reports the target and SHA-256 digests of the five generated files.
+A failure carries a diagnostic code, source and byte span when available.

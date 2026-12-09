@@ -666,6 +666,237 @@ fn c_binding_report(output: &Output, code: i32) -> Value {
 }
 
 #[test]
+fn bind_c_bundle_builds_callable_facade_and_detects_drift() {
+    let project = TempProject::new("bind-c-bundle");
+    let header = concat!(
+        "#include <stdint.h>\n",
+        "uint64_t mix(uint64_t large, int32_t delta);\n",
+        "void argument_0(int32_t value);\n",
+        "double reading(void);\n",
+        "static int32_t internal_only(void) { return 31; }\n",
+    );
+    let policy = r#"schema = 1
+id = "scalar-demo"
+version = "1.0.0"
+bridge_abi = 1
+license = "MIT"
+effects = ["Native"]
+permissions = ["native.library"]
+[symbols.mix]
+threading = "caller-thread"
+may_block = false
+[symbols.argument_0]
+threading = "caller-thread"
+may_block = false
+[symbols.reading]
+threading = "caller-thread"
+may_block = false
+"#;
+    project.write("api.h", header);
+    project.write("bridge.toml", policy);
+    let cli = |args: &[&str]| project.command_with_runtime(args, Path::new("unused"));
+    let plan = cli(&[
+        "bind",
+        "plan",
+        "--from",
+        "c",
+        "--header",
+        "api.h",
+        "--policy",
+        "bridge.toml",
+    ]);
+    if !Path::new("/usr/bin/clang").is_file() {
+        let report = c_binding_report(&plan, 1);
+        assert_eq!(report["diagnostics"][0]["code"], "bind.clang_unavailable");
+        return;
+    }
+    let plan_report = c_binding_report(&plan, 0);
+    let plan_text = String::from_utf8(plan.stdout).unwrap();
+    project.write("plan.json", &plan_text);
+
+    let bundle = |action, option, directory, code| {
+        let result = cli(&[
+            "bind",
+            action,
+            "--plan",
+            "plan.json",
+            "--header",
+            "api.h",
+            "--policy",
+            "bridge.toml",
+            option,
+            directory,
+            "--json",
+        ]);
+        assert_eq!(result.status.code(), Some(code), "{result:?}");
+        assert!(result.stderr.is_empty(), "{result:?}");
+        let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+        validate_schema(
+            "../../schemas/extensions/c-binding-bundle-report.schema.json",
+            &report,
+            "C binding bundle",
+        );
+        assert_eq!(report["action"], action);
+        assert_eq!(report["ok"], code == 0);
+        report
+    };
+    let generated = bundle("generate", "--output", "generated", 0);
+    let verified = bundle("verify", "--generated", "generated", 0);
+    assert_eq!(generated["files"], verified["files"]);
+    for file in generated["files"].as_array().unwrap() {
+        let path = project
+            .root
+            .join("generated")
+            .join(file["path"].as_str().unwrap());
+        assert_eq!(
+            file["sha256"],
+            format!("{:x}", Sha256::digest(fs::read(path).unwrap()))
+        );
+    }
+    assert_eq!(
+        fs::read(project.root.join("generated/upstream.h")).unwrap(),
+        header.as_bytes()
+    );
+    let existing = bundle("generate", "--output", "generated", 1);
+    assert_eq!(existing["diagnostic"]["code"], "bind.output_exists");
+    assert_eq!(
+        bundle("verify", "--generated", "generated", 0)["files"],
+        generated["files"]
+    );
+
+    project.write(
+        "upstream.c",
+        r#"#include "generated/upstream.h"
+static int32_t saved;
+uint64_t mix(uint64_t large, int32_t delta) { return large + (uint64_t)(int64_t)delta; }
+void argument_0(int32_t value) { saved = value; }
+double reading(void) { return (double)saved + 0.25; }
+"#,
+    );
+    project.write(
+        "consumer.c",
+        r#"#include "generated/adapter.h"
+int main(void) {
+    const uint64_t large = UINT64_C(0xfedcba9876543210);
+    scatto_bind_scalar_demo_argument_0(-13);
+    return scatto_bind_scalar_demo_mix(large, -7) != large - 7
+        || scatto_bind_scalar_demo_reading() != -12.75;
+}
+"#,
+    );
+    let tool = |name: &str, args: &[&str]| {
+        Command::new(name)
+            .args(args)
+            .current_dir(&project.root)
+            .output()
+            .unwrap()
+    };
+    let cc = |args: &[&str]| {
+        tool(
+            "/usr/bin/clang",
+            &[&["-std=c17", "-Werror"][..], args].concat(),
+        )
+    };
+    let assert_success = |output: Output| {
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    assert_success(cc(&["-fsyntax-only", "generated/abi-check.c"]));
+    assert_success(cc(&["-c", "generated/adapter.c", "-o", "adapter.o"]));
+    assert_success(cc(&["-c", "upstream.c", "-o", "upstream.o"]));
+    assert_success(tool(
+        "/usr/bin/ar",
+        &["crs", "generated/libscalar.a", "adapter.o", "upstream.o"],
+    ));
+    assert_success(cc(&["consumer.c", "generated/libscalar.a", "-o", "probe"]));
+    assert_success(tool("./probe", &[]));
+
+    let mut manifest: Value = serde_json::from_slice(
+        &fs::read(project.root.join("generated/adapter.draft.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        manifest["symbols"][0]["name"],
+        "scatto_bind_scalar_demo_argument_0"
+    );
+    assert_eq!(manifest["symbols"][1]["signature"], "(u64, i32) -> u64");
+    assert_eq!(manifest["symbols"][2]["signature"], "() -> f64");
+    let sha256 = |file: &str| {
+        format!(
+            "{:x}",
+            Sha256::digest(fs::read(project.root.join(file)).unwrap())
+        )
+    };
+    manifest["artifact"] = Value::String("libscalar.a".to_owned());
+    manifest["sha256"] = Value::String(sha256("generated/libscalar.a"));
+    manifest["abi_probe"] = Value::String("probe.json".to_owned());
+    let manifest = manifest.to_string();
+    project.write("generated/adapter.json", &manifest);
+    project.write(
+        "generated/probe.json",
+        &serde_json::json!({
+            "schema": 1,
+            "target": generated["target"],
+            "bridge_abi": 1,
+            "manifest_sha256": format!("{:x}", Sha256::digest(manifest.as_bytes())),
+            "artifact_sha256": sha256("generated/libscalar.a"),
+            "probe_sha256": sha256("probe"),
+        })
+        .to_string(),
+    );
+    assert_success(cli(&[
+        "adapter",
+        "validate",
+        "adapter.json",
+        "--package-root",
+        project.root.join("generated").to_str().unwrap(),
+        "--target",
+        generated["target"].as_str().unwrap(),
+        "--bridge-abi",
+        "1",
+        "--require-probe",
+        "--json",
+    ]));
+
+    let changed = header.replace("int32_t delta", "uint32_t delta");
+    project.write("generated/upstream.h", &changed);
+    let failure = cc(&["-fsyntax-only", "generated/abi-check.c"]);
+    assert!(!failure.status.success());
+    assert!(
+        String::from_utf8_lossy(&failure.stderr)
+            .contains("Scatto C binding signature mismatch: mix")
+    );
+    let altered = bundle("verify", "--generated", "generated", 1);
+    assert_eq!(altered["diagnostic"]["code"], "bind.generated_changed");
+    assert_eq!(
+        altered["diagnostic"]["span"]["start"],
+        header.find("int32_t delta").unwrap()
+    );
+    assert_eq!(
+        fs::read(project.root.join("generated/upstream.h")).unwrap(),
+        changed.as_bytes()
+    );
+
+    let mut changed_plan = plan_report;
+    changed_plan["manifest_draft"]["symbols"][1]["signature"] =
+        Value::String("(i64) -> u64".to_owned());
+    project.write("plan.json", &changed_plan.to_string());
+    let tampered = bundle("generate", "--output", "tampered", 1);
+    assert_eq!(tampered["diagnostic"]["code"], "bind.plan_mismatch");
+    assert_eq!(tampered["diagnostic"]["span"]["start"], 0);
+    assert!(!project.root.join("tampered").exists());
+    project.write("plan.json", &plan_text);
+    project.write("bridge.toml", &format!("{policy}\n"));
+    let stale = bundle("generate", "--output", "stale", 1);
+    assert_eq!(stale["diagnostic"]["code"], "bind.plan_stale");
+    assert_eq!(stale["diagnostic"]["span"]["end"], plan_text.len());
+    assert!(!project.root.join("stale").exists());
+}
+
+#[test]
 fn sqlite_explicit_row_decoder_checks_projection_and_tags() {
     let project = TempProject::new("sqlite-row-decoder");
     let fixture_source =
