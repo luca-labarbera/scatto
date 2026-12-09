@@ -718,12 +718,7 @@ pub fn command() -> Command {
                     ARG_OUTPUT,
                     "NEW_DIR",
                 ))
-                .subcommand(bind::c_bundle_command(
-                    COMMAND_VERIFY,
-                    "Compare generated C binding files with a regenerated plan",
-                    ARG_GENERATED,
-                    "DIR",
-                ))
+                .subcommand(bind::c_bundle_verify_command(ARG_GENERATED))
                 .subcommand(
                     Command::new(COMMAND_DOCTOR)
                         .about("Check pinned adapter hashes, target, bridge ABI and local cache")

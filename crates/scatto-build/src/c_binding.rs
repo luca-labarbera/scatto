@@ -3,7 +3,10 @@
 mod bundle;
 mod header;
 
-pub use bundle::{CBindingBundleAction, CBindingBundleReport, process_c_binding_bundle};
+pub use bundle::{
+    CBindingBundleAction, CBindingBundleReport, CBindingProbeOptions, process_c_binding_bundle,
+    verify_c_binding_probe,
+};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{OpenOptions, symlink_metadata};
@@ -208,6 +211,18 @@ fn prepare_report(
 }
 
 fn read_text(path: &Path, kind: &'static str, limit: u64) -> Result<String, BindingDiagnostic> {
+    String::from_utf8(read_bytes(path, kind, limit)?).map_err(|error| {
+        let start = error.utf8_error().valid_up_to();
+        BindingDiagnostic::new(
+            "bind.input_utf8",
+            "use UTF-8 input",
+            kind,
+            Some(ByteSpan::at(start)),
+        )
+    })
+}
+
+fn read_bytes(path: &Path, kind: &'static str, limit: u64) -> Result<Vec<u8>, BindingDiagnostic> {
     let report = |code, message| BindingDiagnostic::new(code, message, kind, None);
     let metadata = symlink_metadata(path).map_err(|error| {
         report(
@@ -267,15 +282,7 @@ fn read_text(path: &Path, kind: &'static str, limit: u64) -> Result<String, Bind
     if bytes.len() as u64 > limit {
         return Err(limit_error());
     }
-    String::from_utf8(bytes).map_err(|error| {
-        let start = error.utf8_error().valid_up_to();
-        BindingDiagnostic::new(
-            "bind.input_utf8",
-            "use UTF-8 input",
-            kind,
-            Some(ByteSpan::at(start)),
-        )
-    })
+    Ok(bytes)
 }
 
 fn digest(source: &str) -> String {

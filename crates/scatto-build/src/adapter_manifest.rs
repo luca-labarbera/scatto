@@ -8,8 +8,9 @@ use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 
 use object::read::archive::ArchiveFile;
+use object::read::elf::{Dyn, ProgramHeader};
 use object::read::{Object, ObjectSymbol};
-use object::{Architecture, BinaryFormat, ObjectKind};
+use object::{Architecture, BinaryFormat, ObjectKind, elf};
 use scatto_effects::Effect;
 use semver::Version;
 use serde::{Deserialize, Deserializer};
@@ -365,6 +366,12 @@ struct RawAbiProbe {
     probe_sha256: String,
 }
 
+pub(crate) struct ValidatedNativeAdapter {
+    pub manifest: NativeAdapterManifest,
+    pub manifest_bytes: Vec<u8>,
+    pub probe_sha256: Option<String>,
+}
+
 /// Parse, validate and hash a native adapter package without loading or
 /// executing its artifact.
 pub fn validate_native_adapter_manifest(
@@ -373,6 +380,21 @@ pub fn validate_native_adapter_manifest(
     expected_target: &str,
     expected_bridge_abi: Option<u32>,
 ) -> Result<NativeAdapterManifest, NativeAdapterManifestError> {
+    validate_native_adapter(
+        manifest_path,
+        artifact_root,
+        expected_target,
+        expected_bridge_abi,
+    )
+    .map(|validated| validated.manifest)
+}
+
+pub(crate) fn validate_native_adapter(
+    manifest_path: &Path,
+    artifact_root: &Path,
+    expected_target: &str,
+    expected_bridge_abi: Option<u32>,
+) -> Result<ValidatedNativeAdapter, NativeAdapterManifestError> {
     let root_metadata = fs::symlink_metadata(artifact_root).map_err(|source| {
         NativeAdapterManifestError::ArtifactIo {
             path: artifact_root.to_path_buf(),
@@ -412,21 +434,28 @@ pub fn validate_native_adapter_manifest(
             actual: actual_digest,
         });
     }
-    match &manifest.bridge {
+    let probe_sha256 = match &manifest.bridge {
         NativeAdapterBridge::CAbi { abi, symbols } => {
             validate_c_abi_archive(&artifact_path, &artifact_bytes, manifest.target, symbols)?;
-            if let Some(report) = &manifest.abi_probe {
-                validate_abi_probe(&root, report, &manifest, *abi, &manifest_bytes)?;
-            }
+            manifest
+                .abi_probe
+                .as_deref()
+                .map(|report| validate_abi_probe(&root, report, &manifest, *abi, &manifest_bytes))
+                .transpose()?
         }
         NativeAdapterBridge::Process { .. } => {
             require_executable(&artifact_path)?;
-            validate_process_binary(&artifact_path, &artifact_bytes, manifest.target)?;
+            validate_native_executable(&artifact_path, &artifact_bytes, manifest.target)?;
+            None
         }
-    }
-    Ok(NativeAdapterManifest {
-        artifact_path,
-        ..manifest
+    };
+    Ok(ValidatedNativeAdapter {
+        manifest: NativeAdapterManifest {
+            artifact_path,
+            ..manifest
+        },
+        manifest_bytes,
+        probe_sha256,
     })
 }
 
@@ -436,7 +465,7 @@ fn validate_abi_probe(
     manifest: &NativeAdapterManifest,
     abi: u32,
     manifest_bytes: &[u8],
-) -> Result<(), NativeAdapterManifestError> {
+) -> Result<String, NativeAdapterManifestError> {
     let path = contained_relative_file(root, report, MAX_ABI_PROBE_BYTES)
         .map_err(|error| invalid("abi_probe", &error.to_string()))?;
     let bytes = read_bounded(&path, MAX_ABI_PROBE_BYTES)
@@ -473,7 +502,7 @@ fn validate_abi_probe(
             "must be 64 lowercase hexadecimal characters",
         ));
     }
-    Ok(())
+    Ok(evidence.probe_sha256)
 }
 
 fn validate_c_abi_archive(
@@ -550,7 +579,7 @@ fn validate_c_abi_archive(
     Ok(())
 }
 
-fn validate_process_binary(
+pub(crate) fn validate_native_executable(
     path: &Path,
     bytes: &[u8],
     target: NativeAdapterTarget,
@@ -559,9 +588,9 @@ fn validate_process_binary(
         artifact_format(path, format!("not a supported executable object: {error}"))
     })?;
     let (expected_format, expected_architecture) = target_object_properties(target);
-    if binary.kind() != ObjectKind::Executable
-        || binary.format() != expected_format
+    if binary.format() != expected_format
         || binary.architecture() != expected_architecture
+        || (binary.kind() != ObjectKind::Executable && !is_elf_pie(&binary))
     {
         return Err(artifact_format(
             path,
@@ -574,6 +603,38 @@ fn validate_process_binary(
         ));
     }
     Ok(())
+}
+
+fn is_elf_pie(binary: &object::File<'_>) -> bool {
+    let object::File::Elf64(file) = binary else {
+        return false;
+    };
+    if file.kind() != ObjectKind::Dynamic || file.entry() == 0 || !file.is_little_endian() {
+        return false;
+    }
+    let endian = file.endian();
+    let headers = file.elf_program_headers();
+    let executable_entry = headers.iter().any(|header| {
+        header.p_type(endian) == elf::PT_LOAD
+            && header.p_flags(endian).0 & elf::PF_X.0 != 0
+            && matches!(
+                header.data_range(endian, file.data(), file.entry(), 1),
+                Ok(Some(_))
+            )
+    });
+    executable_entry
+        && headers
+            .iter()
+            .filter_map(|header| header.dynamic(endian, file.data()).ok().flatten())
+            .any(|entries| {
+                entries
+                    .iter()
+                    .take_while(|entry| entry.tag(endian) != elf::DT_NULL)
+                    .any(|entry| {
+                        entry.tag(endian) == elf::DT_FLAGS_1
+                            && entry.val(endian) & elf::DF_1_PIE.0 != 0
+                    })
+            })
 }
 
 fn target_object_properties(target: NativeAdapterTarget) -> (BinaryFormat, Architecture) {
@@ -1069,7 +1130,7 @@ fn read_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>, NativeAdapterMan
     Ok(bytes)
 }
 
-fn sha256_bytes(bytes: &[u8]) -> String {
+pub(crate) fn sha256_bytes(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
     format!("{:x}", hasher.finalize())
@@ -1139,7 +1200,7 @@ fn require_executable(path: &Path) -> Result<(), NativeAdapterManifestError> {
     ))
 }
 
-fn valid_sha256(value: &str) -> bool {
+pub(crate) fn valid_sha256(value: &str) -> bool {
     value.len() == 64
         && value
             .bytes()

@@ -302,7 +302,7 @@ fn validate_adapter_lock_match(
     Ok(())
 }
 
-fn native_adapter_host_target() -> Option<&'static str> {
+pub(crate) fn native_adapter_host_target() -> Option<&'static str> {
     #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
     {
         Some("aarch64-apple-darwin")

@@ -202,12 +202,15 @@ const CATALOG: &[CatalogEntry] = &[
             "saved plan",
             "freshness",
             "file hash",
+            "ABI probe",
+            "native layout",
         ],
         aliases: &[
             "compare generated C binding files with their plan",
             "verifica i file generati dal piano dei binding",
+            "run an explicitly approved native ABI probe",
         ],
-        side_effects: &["read_only", "executes"],
+        side_effects: &["executes"],
     },
     CatalogEntry {
         path: &["bind", "doctor"],

@@ -138,6 +138,10 @@ uses byte spans to locate unsupported declarations and input errors.
 [`bind generate` and `bind verify`](../adr/0194-generate-scalar-c-facades.md)
 rebuild that plan to produce or compare the C facade, signature check,
 upstream snapshot and draft adapter metadata.
+[`bind verify --probe`](../adr/0195-run-approved-native-abi-probes.md)
+can compile the signature assertions and run an explicitly approved local
+probe tied to the verified adapter archive. Its JSON result records the
+exact manifest, archive and executable hashes after success.
 
 Toolchain archives with the outbox package include an offline `registry/`.
 Set `SCATTO_REGISTRY` to that directory's absolute path, then run

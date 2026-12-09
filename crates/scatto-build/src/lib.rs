@@ -30,8 +30,8 @@ pub use agent_actions::{
     TestPlanReason, TestPlanReport, propose_fix, test_plan,
 };
 pub use c_binding::{
-    CBindingBundleAction, CBindingBundleReport, CBindingReport, analyze_c_binding,
-    process_c_binding_bundle,
+    CBindingBundleAction, CBindingBundleReport, CBindingProbeOptions, CBindingReport,
+    analyze_c_binding, process_c_binding_bundle, verify_c_binding_probe,
 };
 pub use documentation::{
     DocumentationOutput, PublicApi, PublicField, PublicFunction, PublicModule, PublicParameter,

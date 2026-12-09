@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use scatto_build::{
-    CBindingBundleAction, Project, analyze_c_binding, process_c_binding_bundle,
-    validate_locked_adapter,
+    CBindingBundleAction, CBindingProbeOptions, Project, analyze_c_binding,
+    process_c_binding_bundle, validate_locked_adapter, verify_c_binding_probe,
 };
 use scatto_package::{
     LockedNativeAdapter, LockedNativeAdapterBridge, Lockfile, PackageCache, PackageError,
@@ -13,9 +13,12 @@ use scatto_package::{
 use serde::Serialize;
 
 use crate::{
-    ARG_FROM, ARG_HEADER, ARG_JSON, ARG_PLAN, ARG_POLICY, ARG_TARGET, EXIT_DIAGNOSTIC, EXIT_USAGE,
-    metadata,
+    ARG_APPROVE_EXECUTION, ARG_FROM, ARG_HEADER, ARG_JSON, ARG_MANIFEST, ARG_PLAN, ARG_POLICY,
+    ARG_TARGET, COMMAND_VERIFY, EXIT_DIAGNOSTIC, EXIT_USAGE, metadata,
 };
+
+const ARG_PROBE: &str = "probe";
+const ARG_PROBE_SHA256: &str = "probe-sha256";
 
 pub(crate) fn c_header_command(name: &'static str, about: &'static str) -> Command {
     Command::new(name)
@@ -90,6 +93,45 @@ pub(crate) fn c_bundle_command(
         )
 }
 
+pub(crate) fn c_bundle_verify_command(directory: &'static str) -> Command {
+    c_bundle_command(
+        COMMAND_VERIFY,
+        "Check generated binding files and optionally run a native ABI probe",
+        directory,
+        "DIR",
+    )
+    .arg(
+        Arg::new(ARG_PROBE)
+            .long(ARG_PROBE)
+            .value_name("EXECUTABLE")
+            .value_parser(clap::value_parser!(PathBuf))
+            .requires_all([ARG_MANIFEST, ARG_APPROVE_EXECUTION])
+            .help("Run the reviewed host probe linked to the adapter archive"),
+    )
+    .arg(
+        Arg::new(ARG_MANIFEST)
+            .long(ARG_MANIFEST)
+            .value_name("FILE")
+            .value_parser(clap::value_parser!(PathBuf))
+            .requires(ARG_PROBE)
+            .help("Adapter manifest inside the generated package directory"),
+    )
+    .arg(
+        Arg::new(ARG_PROBE_SHA256)
+            .long(ARG_PROBE_SHA256)
+            .value_name("SHA256")
+            .requires(ARG_PROBE)
+            .help("Expected probe digest when the manifest has no ABI report"),
+    )
+    .arg(
+        Arg::new(ARG_APPROVE_EXECUTION)
+            .long(ARG_APPROVE_EXECUTION)
+            .action(ArgAction::SetTrue)
+            .requires(ARG_PROBE)
+            .help("Approve running the specified ABI probe with the caller's OS permissions"),
+    )
+}
+
 pub(crate) fn bundle(
     matches: &ArgMatches,
     action: CBindingBundleAction,
@@ -104,7 +146,29 @@ pub(crate) fn bundle(
     ) else {
         return Ok(EXIT_USAGE);
     };
-    let report = process_c_binding_bundle(action, plan, header, policy, directory);
+    let report = if matches!(action, CBindingBundleAction::Verify)
+        && let Some(executable) = matches.get_one::<PathBuf>(ARG_PROBE)
+    {
+        let Some(manifest) = matches.get_one::<PathBuf>(ARG_MANIFEST) else {
+            return Ok(EXIT_USAGE);
+        };
+        verify_c_binding_probe(
+            plan,
+            header,
+            policy,
+            directory,
+            CBindingProbeOptions {
+                manifest,
+                executable,
+                executable_sha256: matches
+                    .get_one::<String>(ARG_PROBE_SHA256)
+                    .map(String::as_str),
+                approved: matches.get_flag(ARG_APPROVE_EXECUTION),
+            },
+        )
+    } else {
+        process_c_binding_bundle(action, plan, header, policy, directory)
+    };
     if matches.get_flag(ARG_JSON) {
         serde_json::to_writer(&mut *output, &report)?;
         writeln!(output)?;

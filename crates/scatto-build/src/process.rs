@@ -77,6 +77,22 @@ pub(crate) fn run_with_input(
     capture_process(command, timeout, Some(input), stdout_limit)
 }
 
+pub(crate) fn run_silent_with_timeout(
+    mut command: Command,
+    timeout: Duration,
+) -> Result<(ExitStatus, bool), ProcessError> {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    command.process_group(0);
+
+    let started = Instant::now();
+    let mut child = command.spawn().map_err(ProcessError::Spawn)?;
+    wait_bounded(&mut child, started, timeout)
+}
+
 fn capture_process(
     mut command: Command,
     timeout: Duration,
@@ -117,18 +133,7 @@ fn capture_process(
     let stdout_reader = thread::spawn(move || read_bounded(stdout, stdout_limit));
     let stderr_reader = thread::spawn(move || read_bounded(stderr, PROCESS_OUTPUT_LIMIT));
 
-    let mut timed_out = false;
-    let status = loop {
-        if let Some(status) = child.try_wait().map_err(ProcessError::Wait)? {
-            break status;
-        }
-        if started.elapsed() >= timeout {
-            timed_out = true;
-            kill_process_group(&mut child)?;
-            break child.wait().map_err(ProcessError::Wait)?;
-        }
-        thread::sleep(Duration::from_millis(5));
-    };
+    let (status, timed_out) = wait_bounded(&mut child, started, timeout)?;
     let elapsed = started.elapsed();
 
     if let Some(writer) = stdin_writer
@@ -156,6 +161,24 @@ fn capture_process(
         timed_out,
         elapsed,
     })
+}
+
+fn wait_bounded(
+    child: &mut Child,
+    started: Instant,
+    timeout: Duration,
+) -> Result<(ExitStatus, bool), ProcessError> {
+    loop {
+        if let Some(status) = child.try_wait().map_err(ProcessError::Wait)? {
+            return Ok((status, false));
+        }
+        if started.elapsed() >= timeout {
+            kill_process_group(child)?;
+            let status = child.wait().map_err(ProcessError::Wait)?;
+            return Ok((status, true));
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
 }
 
 fn read_bounded(mut pipe: impl Read, limit: usize) -> io::Result<(Vec<u8>, bool)> {
@@ -247,5 +270,15 @@ mod tests {
         assert!(outcome.timed_out);
         assert_eq!(outcome.stdout, b"started");
         assert!(outcome.elapsed < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn silent_probes_enforce_the_process_deadline() {
+        let mut command = Command::new("sh");
+        command.args(["-c", "sleep 5"]);
+        let (status, timed_out) =
+            run_silent_with_timeout(command, Duration::from_millis(100)).unwrap();
+        assert!(timed_out);
+        assert!(!status.success());
     }
 }

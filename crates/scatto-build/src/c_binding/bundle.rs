@@ -1,3 +1,5 @@
+mod probe;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -11,6 +13,8 @@ use crate::adapter_manifest::{NativeAdapterTarget, valid_symbol_name};
 use super::{
     BindingDiagnostic, ByteSpan, CSignature, SCALAR_TYPES, analyze_with_snapshot, digest, read_text,
 };
+pub use probe::CBindingProbeOptions;
+use probe::NativeProbeReport;
 
 const MAX_GENERATED_TEXT_BYTES: u64 = 2 * 1024 * 1024;
 const GENERATED_SOURCE: &str = "generated";
@@ -35,6 +39,8 @@ pub struct CBindingBundleReport {
     target: Option<String>,
     files: Vec<GeneratedFileHash>,
     diagnostic: Option<BindingDiagnostic>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    native_probe: Option<NativeProbeReport>,
     ok: bool,
 }
 
@@ -58,6 +64,13 @@ impl CBindingBundleReport {
         for file in &self.files {
             writeln!(output, "{verb} {} SHA-256 {}", file.path, file.sha256)?;
         }
+        if let Some(probe) = &self.native_probe {
+            writeln!(
+                output,
+                "native ABI probe passed for {} with bridge ABI {} (SHA-256 {})",
+                probe.target, probe.bridge_abi, probe.probe_sha256
+            )?;
+        }
         Ok(())
     }
 }
@@ -69,6 +82,7 @@ struct GeneratedFile {
 
 struct Bundle {
     target: NativeAdapterTarget,
+    manifest_draft: Value,
     files: Vec<GeneratedFile>,
 }
 
@@ -86,10 +100,43 @@ pub fn process_c_binding_bundle(
             CBindingBundleAction::Generate => write_bundle(directory, &bundle.files)?,
             CBindingBundleAction::Verify => verify_bundle(directory, &bundle.files)?,
         }
-        Ok(bundle)
+        Ok((bundle, None))
     });
+    bundle_report(action, result)
+}
+
+/// Performs the ordinary bundle checks before running an explicitly
+/// approved native ABI probe for the reviewed adapter archive.
+pub fn verify_c_binding_probe(
+    plan: &Path,
+    header: &Path,
+    policy: &Path,
+    directory: &Path,
+    options: CBindingProbeOptions<'_>,
+) -> CBindingBundleReport {
+    let result = if options.approved {
+        prepare_bundle(plan, header, policy).and_then(|bundle| {
+            verify_bundle(directory, &bundle.files)?;
+            let report = probe::verify(&bundle, directory, options)?;
+            Ok((bundle, Some(report)))
+        })
+    } else {
+        Err(BindingDiagnostic::new(
+            "bind.probe_not_approved",
+            "native probes require --approve-execution",
+            "command",
+            None,
+        ))
+    };
+    bundle_report(CBindingBundleAction::Verify, result)
+}
+
+fn bundle_report(
+    action: CBindingBundleAction,
+    result: Result<(Bundle, Option<NativeProbeReport>), BindingDiagnostic>,
+) -> CBindingBundleReport {
     match result {
-        Ok(bundle) => CBindingBundleReport {
+        Ok((bundle, native_probe)) => CBindingBundleReport {
             schema_version: 1,
             action,
             target: Some(bundle.target.to_string()),
@@ -102,6 +149,7 @@ pub fn process_c_binding_bundle(
                 })
                 .collect(),
             diagnostic: None,
+            native_probe,
             ok: true,
         },
         Err(diagnostic) => CBindingBundleReport {
@@ -110,6 +158,7 @@ pub fn process_c_binding_bundle(
             target: None,
             files: Vec::new(),
             diagnostic: Some(diagnostic),
+            native_probe: None,
             ok: false,
         },
     }
@@ -240,10 +289,11 @@ fn prepare_bundle(plan: &Path, header: &Path, policy: &Path) -> Result<Bundle, B
         signature_checks.push_str(&fragments.signature_check);
         symbol["name"] = Value::String(wrapper);
     }
-    let draft = serde_json::to_string_pretty(&draft)
+    let draft_text = serde_json::to_string_pretty(&draft)
         .map_err(|error| plan_error("bind.plan_invalid", &error.to_string()))?;
     Ok(Bundle {
         target,
+        manifest_draft: draft,
         files: vec![
             GeneratedFile {
                 path: "adapter.c",
@@ -255,7 +305,7 @@ fn prepare_bundle(plan: &Path, header: &Path, policy: &Path) -> Result<Bundle, B
             },
             GeneratedFile {
                 path: "adapter.draft.json",
-                contents: format!("{draft}\n"),
+                contents: format!("{draft_text}\n"),
             },
             GeneratedFile {
                 path: "abi-check.c",

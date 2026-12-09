@@ -78,3 +78,5 @@ plan carries draft C ABI metadata for the chosen symbols.
 covers `scatto bind generate --json` and `scatto bind verify --json`.
 Success reports the target and SHA-256 digests of the five generated files.
 A failure carries a diagnostic code, source and byte span when available.
+Successful native verification adds `native_probe` with the v1 ABI report
+fields measured for the exact manifest, archive and executed probe.

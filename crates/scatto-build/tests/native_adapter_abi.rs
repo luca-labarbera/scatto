@@ -235,6 +235,68 @@ fn check_probe_report(directory: &Path, executable: &Path, target: &str, check_e
     assert_invalid("abi_probe.manifest_sha256");
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_accepts_native_pie_and_rejects_shared_library() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let target = "x86_64-unknown-linux-gnu";
+    let scratch = Scratch::new();
+    let cc = tool("CC", "cc");
+    let source = scratch.0.join("healthy.c");
+    fs::write(&source, "int main(void) { return 0; }\n").unwrap();
+    let manifest = scratch.0.join("adapter.json");
+    let validate = |name, flags: &[&str]| {
+        let artifact = scratch.0.join(name);
+        run_ok(
+            Command::new(&cc)
+                .args(flags)
+                .arg(&source)
+                .arg("-o")
+                .arg(&artifact),
+            "compile ELF validation fixture",
+        );
+        fs::set_permissions(&artifact, fs::Permissions::from_mode(0o700)).unwrap();
+        let sha256 = format!("{:x}", Sha256::digest(fs::read(&artifact).unwrap()));
+        fs::write(
+            &manifest,
+            serde_json::to_vec(&json!({
+                "schema": 1,
+                "id": "elf-fixture",
+                "version": "1.0.0",
+                "bridge": "process",
+                "target": target,
+                "artifact": name,
+                "sha256": sha256,
+                "license": "MIT",
+                "effects": ["Process"],
+                "permissions": ["process.exec"],
+                "process": {
+                    "protocol": "bytes-v1",
+                    "max_stdin_bytes": 4096,
+                    "max_stdout_bytes": 4096,
+                    "max_stderr_bytes": 4096,
+                    "timeout_ms": 1000
+                }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        validate_native_adapter_manifest(&manifest, &scratch.0, target, None)
+    };
+    validate("fixture-pie", &["-fPIE", "-pie"]).unwrap();
+    run_ok(
+        &mut Command::new(scratch.0.join("fixture-pie")),
+        "run ELF PIE fixture",
+    );
+    let rejected = validate("fixture-shared.so", &["-fPIC", "-shared", "-Wl,-e,main"]).unwrap_err();
+    assert!(matches!(
+        rejected,
+        NativeAdapterManifestError::ArtifactFormat { path, reason }
+            if path.ends_with("fixture-shared.so") && reason.contains("expected executable")
+    ));
+}
+
 #[test]
 fn c_abi_probes_match_signatures_and_layouts() {
     let target = if cfg!(target_os = "macos") {

@@ -32,12 +32,17 @@ syntax-only signature check. `scatto bind verify --plan JSON --header FILE
 Both commands accept `--json`. See [ADR 0194](../../adr/0194-generate-scalar-c-facades.md)
 for the generated symbol names and how to check the original C declarations.
 
+`bind verify` also accepts `--manifest FILE --probe EXECUTABLE
+--approve-execution` for a reviewed native ABI probe linked to the adapter
+archive. The default probe digest comes from a validated publisher report.
+Use `--probe-sha256` for a first run with a manifest that has no report.
+Scatto compiles the saved signature checks before executing the approved
+probe for layout and call checks. See [ADR 0195](../../adr/0195-run-approved-native-abi-probes.md).
+
 ### Planned commands
 
-Scatto source wrappers and Rust adapter generation, richer C declarations,
-and runner integration for layout and link/runtime probes are later stages.
-Running an approved verification artifact requires explicit execution
-permission. Go integration uses RPC in 22 or a reviewed C ABI adapter.
+Scatto source wrappers, Rust adapter generation and richer C declarations
+are later stages. Go integration uses RPC in 22 or a reviewed C ABI adapter.
 OpenAPI and Protobuf binding generation each require their own protocol
 schema ADR.
 

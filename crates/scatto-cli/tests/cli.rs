@@ -673,6 +673,7 @@ fn bind_c_bundle_builds_callable_facade_and_detects_drift() {
         "uint64_t mix(uint64_t large, int32_t delta);\n",
         "void argument_0(int32_t value);\n",
         "double reading(void);\n",
+        "uint64_t layout(uint32_t field);\n",
         "static int32_t internal_only(void) { return 31; }\n",
     );
     let policy = r#"schema = 1
@@ -691,9 +692,13 @@ may_block = false
 [symbols.reading]
 threading = "caller-thread"
 may_block = false
+[symbols.layout]
+threading = "caller-thread"
+may_block = false
 "#;
     project.write("api.h", header);
     project.write("bridge.toml", policy);
+    fs::create_dir(project.root.join("tmp")).unwrap();
     let cli = |args: &[&str]| project.command_with_runtime(args, Path::new("unused"));
     let plan = cli(&[
         "bind",
@@ -743,6 +748,7 @@ may_block = false
     let generated = bundle("generate", "--output", "generated", 0);
     let verified = bundle("verify", "--generated", "generated", 0);
     assert_eq!(generated["files"], verified["files"]);
+    assert!(verified.get("native_probe").is_none());
     for file in generated["files"].as_array().unwrap() {
         let path = project
             .root
@@ -767,16 +773,41 @@ may_block = false
     project.write(
         "upstream.c",
         r#"#include "generated/upstream.h"
+#include <stddef.h>
 static int32_t saved;
 uint64_t mix(uint64_t large, int32_t delta) { return large + (uint64_t)(int64_t)delta; }
 void argument_0(int32_t value) { saved = value; }
 double reading(void) { return (double)saved + 0.25; }
+struct ProbeLayout { uint8_t tag; uint64_t value; int32_t count; };
+uint64_t layout(uint32_t field) {
+    switch (field) {
+        case 0: return sizeof(struct ProbeLayout);
+        case 1: return _Alignof(struct ProbeLayout);
+        case 2: return offsetof(struct ProbeLayout, tag);
+        case 3: return offsetof(struct ProbeLayout, value);
+        case 4: return offsetof(struct ProbeLayout, count);
+        default: return 0;
+    }
+}
 "#,
     );
     project.write(
         "consumer.c",
         r#"#include "generated/adapter.h"
+#include <stddef.h>
+#include <stdlib.h>
+#ifdef WRONG_LAYOUT
+struct ProbeLayout { int32_t count; uint64_t value; uint8_t tag; };
+#else
+struct ProbeLayout { uint8_t tag; uint64_t value; int32_t count; };
+#endif
 int main(void) {
+    if (getenv("SCATTO_HOME") != NULL) return 24;
+    if (scatto_bind_scalar_demo_layout(0) != sizeof(struct ProbeLayout)
+        || scatto_bind_scalar_demo_layout(1) != _Alignof(struct ProbeLayout)) return 22;
+    if (scatto_bind_scalar_demo_layout(2) != offsetof(struct ProbeLayout, tag)
+        || scatto_bind_scalar_demo_layout(3) != offsetof(struct ProbeLayout, value)
+        || scatto_bind_scalar_demo_layout(4) != offsetof(struct ProbeLayout, count)) return 23;
     const uint64_t large = UINT64_C(0xfedcba9876543210);
     scatto_bind_scalar_demo_argument_0(-13);
     return scatto_bind_scalar_demo_mix(large, -7) != large - 7
@@ -812,7 +843,13 @@ int main(void) {
         &["crs", "generated/libscalar.a", "adapter.o", "upstream.o"],
     ));
     assert_success(cc(&["consumer.c", "generated/libscalar.a", "-o", "probe"]));
-    assert_success(tool("./probe", &[]));
+    assert_success(cc(&[
+        "-DWRONG_LAYOUT",
+        "consumer.c",
+        "generated/libscalar.a",
+        "-o",
+        "probe-wrong-layout",
+    ]));
 
     let mut manifest: Value = serde_json::from_slice(
         &fs::read(project.root.join("generated/adapter.draft.json")).unwrap(),
@@ -822,8 +859,9 @@ int main(void) {
         manifest["symbols"][0]["name"],
         "scatto_bind_scalar_demo_argument_0"
     );
-    assert_eq!(manifest["symbols"][1]["signature"], "(u64, i32) -> u64");
-    assert_eq!(manifest["symbols"][2]["signature"], "() -> f64");
+    assert_eq!(manifest["symbols"][1]["signature"], "(u32) -> u64");
+    assert_eq!(manifest["symbols"][2]["signature"], "(u64, i32) -> u64");
+    assert_eq!(manifest["symbols"][3]["signature"], "() -> f64");
     let sha256 = |file: &str| {
         format!(
             "{:x}",
@@ -832,6 +870,90 @@ int main(void) {
     };
     manifest["artifact"] = Value::String("libscalar.a".to_owned());
     manifest["sha256"] = Value::String(sha256("generated/libscalar.a"));
+    let first_manifest = manifest.to_string();
+    project.write("generated/adapter.json", &first_manifest);
+    let native_args = [
+        "bind",
+        "verify",
+        "--plan",
+        "plan.json",
+        "--header",
+        "api.h",
+        "--policy",
+        "bridge.toml",
+        "--generated",
+        "generated",
+        "--json",
+        "--manifest",
+        "adapter.json",
+        "--probe",
+    ];
+    let probe_sha256 = sha256("probe");
+    let denied = cli(&[
+        native_args.as_slice(),
+        &["probe", "--probe-sha256", &probe_sha256],
+    ]
+    .concat());
+    assert_eq!(denied.status.code(), Some(2), "{denied:?}");
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("--approve-execution"));
+    let native = |executable, extra: &[&str], code| {
+        let output = cli(&[
+            native_args.as_slice(),
+            &[executable, "--approve-execution"],
+            extra,
+        ]
+        .concat());
+        assert_eq!(output.status.code(), Some(code), "{output:?}");
+        assert!(output.stderr.is_empty(), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        validate_schema(
+            "../../schemas/extensions/c-binding-bundle-report.schema.json",
+            &report,
+            "native C binding probe",
+        );
+        assert_eq!(report["ok"], code == 0);
+        report
+    };
+    let missing_pin = native("probe", &[], 1);
+    assert_eq!(
+        missing_pin["diagnostic"]["code"],
+        "bind.probe_hash_required"
+    );
+    let passed = native("probe", &["--probe-sha256", &probe_sha256], 0);
+    assert_eq!(passed["native_probe"]["probe_sha256"], probe_sha256);
+    assert_eq!(
+        passed["native_probe"]["manifest_sha256"],
+        format!("{:x}", Sha256::digest(first_manifest.as_bytes()))
+    );
+    assert_eq!(
+        passed["native_probe"]["artifact_sha256"],
+        manifest["sha256"]
+    );
+
+    let wrong_layout = native(
+        "probe-wrong-layout",
+        &["--probe-sha256", &sha256("probe-wrong-layout")],
+        1,
+    );
+    assert_eq!(wrong_layout["diagnostic"]["code"], "bind.probe_failed");
+    assert!(
+        wrong_layout["diagnostic"]["message"]
+            .as_str()
+            .unwrap()
+            .ends_with("23")
+    );
+    assert!(wrong_layout.get("native_probe").is_none());
+    project.write("text-probe", "this file is not a native executable\n");
+    let text_probe = native("text-probe", &["--probe-sha256", &sha256("text-probe")], 1);
+    assert_eq!(text_probe["diagnostic"]["code"], "bind.probe_executable");
+
+    let mut wrong_signature = manifest.clone();
+    wrong_signature["symbols"][2]["signature"] = Value::String("(u64, u32) -> u64".to_owned());
+    project.write("generated/adapter.json", &wrong_signature.to_string());
+    let mismatch = native("probe", &["--probe-sha256", &probe_sha256], 1);
+    assert_eq!(mismatch["diagnostic"]["code"], "bind.probe_plan_mismatch");
+    assert_eq!(mismatch["diagnostic"]["span"]["start"], 0);
+
     manifest["abi_probe"] = Value::String("probe.json".to_owned());
     let manifest = manifest.to_string();
     project.write("generated/adapter.json", &manifest);
@@ -847,6 +969,17 @@ int main(void) {
         })
         .to_string(),
     );
+    let replayed = native("probe", &[], 0);
+    assert_eq!(
+        replayed["native_probe"],
+        serde_json::from_slice::<Value>(
+            &fs::read(project.root.join("generated/probe.json")).unwrap()
+        )
+        .unwrap()
+    );
+    let hash_mismatch = native("probe-wrong-layout", &[], 1);
+    assert_eq!(hash_mismatch["diagnostic"]["code"], "bind.probe_hash");
+    assert_eq!(fs::read_dir(project.root.join("tmp")).unwrap().count(), 0);
     assert_success(cli(&[
         "adapter",
         "validate",
@@ -881,7 +1014,7 @@ int main(void) {
     );
 
     let mut changed_plan = plan_report;
-    changed_plan["manifest_draft"]["symbols"][1]["signature"] =
+    changed_plan["manifest_draft"]["symbols"][2]["signature"] =
         Value::String("(i64) -> u64".to_owned());
     project.write("plan.json", &changed_plan.to_string());
     let tampered = bundle("generate", "--output", "tampered", 1);

@@ -32,7 +32,7 @@
           "properties": {
             "code": {"type": "string", "pattern": "^bind[.][a-z_]+$"},
             "message": {"type": "string", "minLength": 1},
-            "source": {"enum": ["command", "header", "policy", "plan", "generated"]},
+            "source": {"enum": ["command", "header", "policy", "plan", "generated", "manifest", "probe"]},
             "span": {
               "oneOf": [
                 {"type": "null"},
@@ -51,7 +51,26 @@
         }
       ]
     },
+    "native_probe": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "target", "bridge_abi", "manifest_sha256", "artifact_sha256", "probe_sha256"],
+      "properties": {
+        "schema": {"const": 1},
+        "target": {"enum": ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"]},
+        "bridge_abi": {"type": "integer", "minimum": 1, "maximum": 4294967295},
+        "manifest_sha256": {"$ref": "#/$defs/sha256"},
+        "artifact_sha256": {"$ref": "#/$defs/sha256"},
+        "probe_sha256": {"$ref": "#/$defs/sha256"}
+      }
+    },
     "ok": {"type": "boolean"}
+  },
+  "$defs": {
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+  },
+  "dependentSchemas": {
+    "native_probe": {"properties": {"action": {"const": "verify"}, "ok": {"const": true}}}
   },
   "if": {"properties": {"ok": {"const": true}}},
   "then": {
