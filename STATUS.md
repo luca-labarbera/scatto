@@ -1,5 +1,34 @@
 # Implementation status
 
+## BE-03 Array membership (D232 / ADR 0196)
+
+`c46c77d` adds [`std.array.contains<T>`](adr/0196-be03-array-contains.md).
+The checker applies the same equality capability as `==`. Lowering uses
+one evaluation of each operand, typed local storage, indexed reads and an
+early exit on equality. This synchronous scan reuses existing runtime
+operations under ABI 0.61.0, including in async functions.
+
+The [source fixture](crates/scatto-cli/tests/fixtures/array-contains/src/main.sctt)
+covers empty arrays, hit and miss, structural equality with managed String
+fields, NaN and signed zero, argument evaluation order and nested expression
+lowering. The checker fixture asserts error codes and spans for wrong arity,
+incompatible types and arrays whose elements do not support equality.
+
+On macOS arm64 with Rust 1.97.1, the native Release fixture with GC stress
+and the checker fixture both passed. Targeted Clippy, Rust formatting,
+fixture formatting and Markdown links passed.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-types -p scatto-cli --test checking --test cli array_contains -- --test-threads=1
+./scripts/cargo clippy --locked --offline -p scatto-hir -p scatto-mir -p scatto-types --lib -- -D warnings
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+```
+
+The same two tests passed with Cargo in the SSD-backed OrbStack
+`linux/amd64` container using Rust 1.97.1 and no external network. Direct
+Map iteration and integer ranges remain open in BE-03.
+
 ## Shared input for the formatter prototype
 
 One [Rust worker](tools/scatto-formatter/README.md) reads and normalizes the
