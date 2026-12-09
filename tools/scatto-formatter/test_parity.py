@@ -7,13 +7,13 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from run_pipeline import connect_writer, format_source
+from run_pipeline import TARGET_DIR, connect_writer, format_source
 
 
 ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parent.parent
 SCATTO = os.environ.get("SCATTO_BIN", "scatto")
-TOKEN_EXPORTER = REPO / "target/debug/examples/fmt_tokens"
+TOKEN_EXPORTER = TARGET_DIR / "debug/examples/fmt_tokens"
 
 
 def run(command, cwd, input_data=None):
@@ -121,7 +121,9 @@ class FormatterParityTests(unittest.TestCase):
         self.assertIn(b"invalid packed token", self.render_snapshot(invalid_group))
         one = (1 << 8) | 15
         triple = (1 << 57) | (one << 38) | (one << 19) | one
-        overfull = token_stream(513, [triple] * 171, compact=True)
+        full = token_stream(1024, [triple] * 341 + [(1 << 14) | 15], compact=True)
+        self.assertTrue(self.render_snapshot(full).endswith(b"true\n"))
+        overfull = token_stream(1026, [triple] * 342, compact=True)
         self.assertIn(b"invalid token count in frame", self.render_snapshot(overfull))
 
     def test_incomplete_streams_are_rejected(self):

@@ -127,5 +127,12 @@ const EXPECTED_OUTPUT: &str = concat!(
     "4\n\n",
     "4\n\n",
     "4\n\n",
+    "0\n",
+    "integer-array\n",
+    "-9223372036854775808\n0\n9223372036854775807\n",
+    "4\n/1\n",
+    "4\n/1\n",
+    "3\n/1\n",
+    "1\n/1\n",
     "json-decode-ok\n",
 );

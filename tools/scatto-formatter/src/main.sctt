@@ -113,8 +113,9 @@ fn emit(batches: Array < Array < Int > >) -> Result < Unit, String > effects [Co
 
 fn format_frame(state: Layout, words: Array < Int >, compact: Bool, source_bytes: Int) -> Result < Layout, String > effects [Console] {
     let word_count = array.len(words)
-    if word_count == 0 || (compact && word_count > 512) ||
-    (!compact && (word_count > 1024 || word_count % 2 != 0)) {
+    let token_limit = 1024
+    if word_count == 0 || (compact && word_count > token_limit) ||
+    (!compact && (word_count > token_limit * 2 || word_count % 2 != 0)) {
         return Err("invalid token count in frame")
     }
     let mut batches: Array < Array < Int > > = array.empty()
@@ -151,7 +152,7 @@ fn format_frame(state: Layout, words: Array < Int >, compact: Bool, source_bytes
             false => 1,
         }
         decoded_tokens = decoded_tokens + count
-        if decoded_tokens > 512 {
+        if decoded_tokens > token_limit {
             return Err("invalid token count in frame")
         }
         let mut divisor = 274877906944

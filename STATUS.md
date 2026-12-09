@@ -1,5 +1,34 @@
 # Implementation status
 
+## Bounded integer decoding for formatter frames
+
+The typed JSON decoder now reads small flat signed 64-bit arrays directly into
+native array storage. It uses the existing descriptor and allocation checks.
+The fast path accepts complete ASCII arrays. Other inputs use the general
+decoder with the same UTF-8 validation, errors and paths. The formatter processes up to 1,024 tokens per frame within the existing
+64 KiB frame limit. Its tests and driver honor `CARGO_TARGET_DIR`.
+
+Six warm interleaved release runs on Apple M4 Pro, comparing the renderer
+built with ABI 0.61.0 against the previous runtime and 512-token frames.
+The Rust reference was `scatto fmt` from packaged Scatto 0.3.0. All measured
+outputs matched the reference bytes.
+[Raw samples](benches/raw/formatter-integer-frames-2026-12-09.json)
+
+| Source | Rust elapsed | Previous elapsed | Updated elapsed | Previous CPU | Updated CPU |
+|---|---:|---:|---:|---:|---:|
+| 322,890 bytes, dense | 42.44 ms | 38.54 ms | 35.56 ms | 24.34 ms | 20.65 ms |
+| 1,956,890 bytes, dense | 175.94 ms | 216.72 ms | 199.40 ms | 93.00 ms | 72.81 ms |
+| 1,588,890 bytes, canonical | 78.22 ms | 143.61 ms | 134.37 ms | 44.17 ms | 32.80 ms |
+
+On the larger dense case, median renderer CPU fell from 59.53 to 41.58 ms
+and median peak renderer RSS rose from 7.55 to 8.09 MiB. The comment-heavy
+8.71 MB file also matched byte for byte. The differential run matched 111
+tracked sources, with both paths rejecting the same two invalid sources.
+The native JSON codec tests passed in debug and release on macOS, with
+GC stress enabled. A multi-frame CRLF and Unicode fixture also matched the
+Rust formatter under GC stress. The two integer parser tests passed on
+Linux x86_64 in OrbStack.
+
 ## Grouped token and edit words in the formatter prototype
 
 The [formatter prototype](tools/scatto-formatter/README.md) groups up to
