@@ -98,6 +98,40 @@ The same two tests passed with Cargo in the SSD-backed OrbStack
 `linux/amd64` container using Rust 1.97.1 and no external network. Direct
 Map iteration and integer ranges remain open in BE-03.
 
+## Stack-buffer integer formatting in the JSON runtime
+
+The Scatto JSON encoder formats signed and unsigned integers into a stack
+buffer. The codec also uses it for index paths. Plain integer arrays build
+the element's diagnostic path on failure and use the same output, geometry
+and document-size checks for every element.
+
+Six warm interleaved release runs on Apple M4 Pro used the same formatter
+and token helper with two builds of runtime ABI 0.62.0. CPU includes the
+launcher and both workers. Packaged Scatto 0.3.0 ran the Rust reference.
+All outputs matched byte for byte.
+[Raw samples](benches/raw/formatter-json-integers-2026-12-09.json)
+
+| Source | Previous CPU | Updated CPU | Rust CPU |
+|---|---:|---:|---:|
+| Dense, 1,956,890 B | 56.93 ms | 54.28 ms | 57.58 ms |
+| Long dense, 4,428,890 B | 66.86 ms | 64.12 ms | 62.59 ms |
+| Nested dense, 1,272,890 B | 48.82 ms | 46.94 ms | 42.68 ms |
+| Expanding comments, 3,145,107 B | 21.27 ms | 20.24 ms | 20.62 ms |
+| Comment-heavy, 8,711,501 B | 24.93 ms | 25.54 ms | 54.32 ms |
+
+The worker and renderer medians on the long dense source were 28.25 and
+8.37 MiB, compared with 28.25 and 8.38 MiB on the previous runtime. Sixteen
+warm alternating runs on the two canonical sources moved from 21.25 to
+21.13 ms and from 24.78 to 24.94 ms.
+
+The macOS workspace suites finished with 1,509 passing tests and 45
+ignored. One HTTP timeout assertion passed on an isolated retry using the
+same workspace build, and the remaining suites ran afterward. The 32 JSON
+runtime tests and both native codec fixtures passed on OrbStack Linux
+x86_64. All 11 prototype tests passed, with matching output on 113 tracked
+sources and rejection of the same two invalid inputs. The bundled
+typed JSON recipe passed with GC stress enabled.
+
 ## Compact edit plans for dense formatter input
 
 The [formatter prototype](tools/scatto-formatter/README.md) packs up to five

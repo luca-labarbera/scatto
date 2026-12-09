@@ -864,7 +864,7 @@ fn push_key(path: &mut String, key: &[u8]) {
 
 fn push_index(path: &mut String, index: usize) {
     path.push('/');
-    path.push_str(&index.to_string());
+    path.push_str(itoa::Buffer::new().format(index));
 }
 
 fn write_json_value_result(output: *mut u8, document: usize, index: u32) {

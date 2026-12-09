@@ -1,0 +1,722 @@
+{
+  "date": "2026-12-09",
+  "hardware": "Apple M4 Pro, macOS arm64",
+  "baseline_commit": "73dd87df2cce7dac83d6e674e889f41cfbb3d477",
+  "build": "Scatto 0.3.0 compiler with runtime ABI 0.62.0 and scatto build --release, Rust helper built with Rust 1.97.1 and cargo build --release. Both prototypes use the identical Rust helper and Scatto source. Only the linked runtime differs. Reference is packaged Scatto 0.3.0's Rust scatto fmt command.",
+  "timing": "Six warm interleaved release runs. Prototype input files were prepared before timing. The Rust formatter writes in place, so it used separately pre-generated copies. The fresh-input canonical samples rewrite the input file just before timing. CPU sums the launcher and all workers. Each timed output was compared byte for byte with the Rust reference.",
+  "sample_columns": [
+    "elapsed_us",
+    "cpu_us"
+  ],
+  "rss": "Four warm samples per process and variant. The launcher reports its own peak via RUSAGE_SELF. The Rust worker and Scatto renderer are individually wrapped with /usr/bin/time -l during separate pipeline runs.",
+  "workloads": {
+    "dense": "fn rule_{i}(x:Int)->Int{{\n\t// applies an adjustment\nlet y=x+ -1\nreturn ( y*2 )\n}}\n",
+    "long-dense": "fn calculate_the_standard_adjustment_for_registered_input_{i}(x:Int)->Int{{\n\t// Keep this longer comment in the formatted output for the registered input.\nlet y=x+ -1\nreturn ( y*2 )\n}}\n",
+    "nested-dense": "fn example_{i}(x:Int)->Int{{\nif x<0{{\n\tif x== -1{{\n// nested fallback\nreturn  0\n}}\nreturn x+1\n}}\nreturn x*2\n}}\n",
+    "canonical": "fn rule_{i}(x: Int) -> Int {{\n    // applies an adjustment\n    let y = x + -1\n    return (y * 2)\n}}\n",
+    "canonical-nested": "fn rule_with_a_longer_identifier_{i}(x: Int) -> Int {{\n    if x < 0 {{\n        if x == -1 {{\n            // use the configured adjustment for negative values\n            return 0\n        }}\n        return x + 1\n    }}\n    return x * 2\n}}\n",
+    "comment-heavy": "Dense 4,000 with a prefixed block comment containing 8 MiB minus 2 ASCII x characters",
+    "expanding-comments": "85,000 comment lines inside eight nested if blocks with missing indentation"
+  },
+  "cases": {
+    "dense-24000": {
+      "source_bytes": 1956890,
+      "pipeline_samples": {
+        "rust": [
+          [155589, 56858],
+          [171047, 55744],
+          [173491, 56143],
+          [152407, 58563],
+          [144208, 58299],
+          [152944, 62876]
+        ],
+        "native_base": [
+          [41583, 55916],
+          [41723, 54909],
+          [43043, 57532],
+          [43680, 58606],
+          [41653, 56326],
+          [44272, 59391]
+        ],
+        "native_updated": [
+          [41190, 55683],
+          [40413, 54506],
+          [39994, 54055],
+          [41646, 56710],
+          [38440, 52785],
+          [39540, 53917]
+        ]
+      },
+      "output_bytes": 2388890,
+      "token_bytes": {
+        "native_base": 3003535,
+        "native_updated": 3003535
+      },
+      "edit_plan_bytes": {
+        "native_base": 1351357,
+        "native_updated": 1351357
+      },
+      "launcher_peak_rss_bytes": {
+        "native_base": [
+          22511616,
+          22511616,
+          22544384,
+          22495232
+        ],
+        "native_updated": [
+          22560768,
+          22740992,
+          22544384,
+          22528000
+        ]
+      },
+      "worker_peak_rss_bytes": {
+        "native_base": [
+          27131904,
+          27131904,
+          27131904,
+          27131904
+        ],
+        "native_updated": [
+          27131904,
+          27131904,
+          27148288,
+          27131904
+        ]
+      },
+      "renderer_peak_rss_bytes": {
+        "native_base": [
+          8355840,
+          8355840,
+          8421376,
+          8437760
+        ],
+        "native_updated": [
+          8372224,
+          8355840,
+          8388608,
+          8372224
+        ]
+      }
+    },
+    "long-dense-24000": {
+      "source_bytes": 4428890,
+      "pipeline_samples": {
+        "rust": [
+          [733504, 60900],
+          [418294, 62603],
+          [383015, 61768],
+          [351623, 62581],
+          [389516, 64060],
+          [354620, 62685]
+        ],
+        "native_base": [
+          [308801, 66542],
+          [300983, 66410],
+          [275038, 65709],
+          [334577, 67185],
+          [289311, 67338],
+          [268714, 67715]
+        ],
+        "native_updated": [
+          [608363, 63046],
+          [312214, 64263],
+          [285829, 64375],
+          [305958, 63976],
+          [291252, 66601],
+          [262216, 63575]
+        ]
+      },
+      "output_bytes": 4860890,
+      "token_bytes": {
+        "native_base": 3363721,
+        "native_updated": 3363721
+      },
+      "edit_plan_bytes": {
+        "native_base": 1351372,
+        "native_updated": 1351372
+      },
+      "launcher_peak_rss_bytes": {
+        "native_base": [
+          19890176,
+          19791872,
+          19922944,
+          19857408
+        ],
+        "native_updated": [
+          20463616,
+          20103168,
+          19939328,
+          20119552
+        ]
+      },
+      "worker_peak_rss_bytes": {
+        "native_base": [
+          29622272,
+          29605888,
+          29622272,
+          29622272
+        ],
+        "native_updated": [
+          29622272,
+          29622272,
+          29622272,
+          29622272
+        ]
+      },
+      "renderer_peak_rss_bytes": {
+        "native_base": [
+          8781824,
+          8781824,
+          8798208,
+          8814592
+        ],
+        "native_updated": [
+          8880128,
+          8765440,
+          8765440,
+          8781824
+        ]
+      }
+    },
+    "nested-dense-12000": {
+      "source_bytes": 1272890,
+      "pipeline_samples": {
+        "rust": [
+          [321731, 42967],
+          [447235, 44865],
+          [500621, 42249],
+          [398082, 42141],
+          [289535, 42390],
+          [381244, 43298]
+        ],
+        "native_base": [
+          [37705, 48854],
+          [37444, 48794],
+          [37504, 48576],
+          [38174, 49792],
+          [37587, 48757],
+          [37899, 48915]
+        ],
+        "native_updated": [
+          [35571, 46662],
+          [35308, 46500],
+          [36195, 47312],
+          [36233, 47448],
+          [39238, 46640],
+          [36212, 47218]
+        ]
+      },
+      "output_bytes": 2124890,
+      "token_bytes": {
+        "native_base": 2102482,
+        "native_updated": 2102482
+      },
+      "edit_plan_bytes": {
+        "native_base": 1135228,
+        "native_updated": 1135228
+      },
+      "launcher_peak_rss_bytes": {
+        "native_base": [
+          22233088,
+          22315008,
+          22216704,
+          22413312
+        ],
+        "native_updated": [
+          22200320,
+          22478848,
+          22396928,
+          22413312
+        ]
+      },
+      "worker_peak_rss_bytes": {
+        "native_base": [
+          20430848,
+          20414464,
+          20430848,
+          20430848
+        ],
+        "native_updated": [
+          20398080,
+          20430848,
+          20398080,
+          20414464
+        ]
+      },
+      "renderer_peak_rss_bytes": {
+        "native_base": [
+          8765440,
+          8634368,
+          8830976,
+          8601600
+        ],
+        "native_updated": [
+          8585216,
+          8585216,
+          8634368,
+          8617984
+        ]
+      }
+    },
+    "canonical-16000": {
+      "source_bytes": 1588890,
+      "pipeline_samples": {
+        "rust": [
+          [48101, 44352],
+          [48164, 44411],
+          [48286, 44365],
+          [46927, 43530],
+          [46614, 43116],
+          [48121, 43781]
+        ],
+        "native_base": [
+          [20362, 24219],
+          [20761, 24882],
+          [21352, 25925],
+          [75558, 24394],
+          [20439, 24354],
+          [20577, 24291]
+        ],
+        "native_updated": [
+          [20268, 24152],
+          [20676, 24556],
+          [68070, 25313],
+          [33495, 24130],
+          [20996, 24606],
+          [21028, 24594]
+        ]
+      },
+      "output_bytes": 1588890,
+      "fresh_source_samples": {
+        "rust": [
+          [121763, 44619],
+          [113719, 44615],
+          [127754, 44976],
+          [122774, 43371],
+          [120655, 43356],
+          [112275, 45125]
+        ],
+        "native_base": [
+          [102532, 24776],
+          [102807, 25998],
+          [72374, 26458],
+          [108985, 24046],
+          [77183, 24676],
+          [96709, 25153]
+        ],
+        "native_updated": [
+          [95212, 25068],
+          [98200, 24356],
+          [100225, 25143],
+          [119125, 24910],
+          [123959, 24811],
+          [139973, 25665]
+        ]
+      },
+      "token_bytes": {
+        "native_base": 2002365,
+        "native_updated": 2002365
+      },
+      "edit_plan_bytes": {
+        "native_base": 27,
+        "native_updated": 27
+      },
+      "launcher_peak_rss_bytes": {
+        "native_base": [
+          21397504,
+          21463040,
+          21413888,
+          21446656
+        ],
+        "native_updated": [
+          21463040,
+          21479424,
+          21479424,
+          21495808
+        ]
+      },
+      "worker_peak_rss_bytes": {
+        "native_base": [
+          23019520,
+          23019520,
+          23019520,
+          23003136
+        ],
+        "native_updated": [
+          23052288,
+          23019520,
+          23019520,
+          23019520
+        ]
+      },
+      "renderer_peak_rss_bytes": {
+        "native_base": [
+          7012352,
+          6979584,
+          6963200,
+          6946816
+        ],
+        "native_updated": [
+          6995968,
+          6995968,
+          7012352,
+          6995968
+        ]
+      }
+    },
+    "canonical-nested-10000": {
+      "source_bytes": 2328890,
+      "pipeline_samples": {
+        "rust": [
+          [47720, 44271],
+          [48959, 44702],
+          [50010, 46081],
+          [48400, 44400],
+          [47353, 43461],
+          [50039, 45781]
+        ],
+        "native_base": [
+          [23093, 27159],
+          [24106, 28027],
+          [24911, 28960],
+          [23549, 27805],
+          [23443, 27237],
+          [23810, 27694]
+        ],
+        "native_updated": [
+          [23542, 27547],
+          [23708, 27934],
+          [23516, 27671],
+          [23637, 28102],
+          [25512, 29900],
+          [24449, 28516]
+        ]
+      },
+      "output_bytes": 2328890,
+      "fresh_source_samples": {
+        "rust": [
+          [166970, 45801],
+          [151250, 44210],
+          [47353, 44181],
+          [139457, 44479],
+          [143953, 45790],
+          [154573, 61217]
+        ],
+        "native_base": [
+          [118409, 30418],
+          [138431, 29661],
+          [157802, 28073],
+          [150777, 28091],
+          [147550, 30706],
+          [120194, 43533]
+        ],
+        "native_updated": [
+          [141882, 28016],
+          [113600, 27466],
+          [138725, 28323],
+          [140592, 28810],
+          [148652, 31326],
+          [60059, 32821]
+        ]
+      },
+      "token_bytes": {
+        "native_base": 2131546,
+        "native_updated": 2131546
+      },
+      "edit_plan_bytes": {
+        "native_base": 27,
+        "native_updated": 27
+      },
+      "launcher_peak_rss_bytes": {
+        "native_base": [
+          22544384,
+          22528000,
+          22659072,
+          22855680
+        ],
+        "native_updated": [
+          22478848,
+          22855680,
+          22724608,
+          22806528
+        ]
+      },
+      "worker_peak_rss_bytes": {
+        "native_base": [
+          23674880,
+          23642112,
+          23642112,
+          23642112
+        ],
+        "native_updated": [
+          23674880,
+          23625728,
+          23625728,
+          23642112
+        ]
+      },
+      "renderer_peak_rss_bytes": {
+        "native_base": [
+          7143424,
+          7143424,
+          7159808,
+          7127040
+        ],
+        "native_updated": [
+          7143424,
+          7143424,
+          7143424,
+          7159808
+        ]
+      }
+    },
+    "comment-heavy-4000": {
+      "source_bytes": 8711501,
+      "pipeline_samples": {
+        "rust": [
+          [582867, 55153],
+          [818592, 54161],
+          [401910, 54991],
+          [398171, 51337],
+          [1222444, 54485],
+          [2632184, 51950]
+        ],
+        "native_base": [
+          [583879, 24616],
+          [494435, 26368],
+          [292446, 25379],
+          [309230, 25246],
+          [1702394, 24546],
+          [727691, 24243]
+        ],
+        "native_updated": [
+          [416048, 26456],
+          [309176, 24701],
+          [320151, 25796],
+          [291030, 26446],
+          [459872, 25286],
+          [531607, 23606]
+        ]
+      },
+      "output_bytes": 8783501,
+      "token_bytes": {
+        "native_base": 504964,
+        "native_updated": 504964
+      },
+      "edit_plan_bytes": {
+        "native_base": 225262,
+        "native_updated": 225262
+      },
+      "launcher_peak_rss_bytes": {
+        "native_base": [
+          20152320,
+          20168704,
+          19906560,
+          20070400
+        ],
+        "native_updated": [
+          20070400,
+          20119552,
+          20103168,
+          19857408
+        ]
+      },
+      "worker_peak_rss_bytes": {
+        "native_base": [
+          16138240,
+          16187392,
+          16171008,
+          16203776
+        ],
+        "native_updated": [
+          16154624,
+          16171008,
+          16154624,
+          16171008
+        ]
+      },
+      "renderer_peak_rss_bytes": {
+        "native_base": [
+          6717440,
+          6782976,
+          6684672,
+          6701056
+        ],
+        "native_updated": [
+          6701056,
+          6717440,
+          6733824,
+          6684672
+        ]
+      }
+    },
+    "expanding-comments-85000": {
+      "source_bytes": 3145107,
+      "pipeline_samples": {
+        "rust": [
+          [231264, 20920],
+          [221178, 20746],
+          [221292, 20538],
+          [226449, 20502],
+          [223833, 20560],
+          [220503, 20689]
+        ],
+        "native_base": [
+          [173325, 20556],
+          [173005, 21533],
+          [179213, 21334],
+          [171717, 21208],
+          [171335, 21081],
+          [177269, 21666]
+        ],
+        "native_updated": [
+          [172214, 20025],
+          [173471, 22774],
+          [173871, 20151],
+          [171932, 20338],
+          [170348, 20114],
+          [172237, 21429]
+        ]
+      },
+      "output_bytes": 6205406,
+      "token_bytes": {
+        "native_base": 680730,
+        "native_updated": 680730
+      },
+      "edit_plan_bytes": {
+        "native_base": 1184,
+        "native_updated": 1184
+      },
+      "launcher_peak_rss_bytes": {
+        "native_base": [
+          20135936,
+          19841024,
+          20316160,
+          20054016
+        ],
+        "native_updated": [
+          19922944,
+          19857408,
+          20070400,
+          20103168
+        ]
+      },
+      "worker_peak_rss_bytes": {
+        "native_base": [
+          11091968,
+          11075584,
+          11075584,
+          11075584
+        ],
+        "native_updated": [
+          11075584,
+          11091968,
+          11091968,
+          11059200
+        ]
+      },
+      "renderer_peak_rss_bytes": {
+        "native_base": [
+          4718592,
+          4718592,
+          4751360,
+          4718592
+        ],
+        "native_updated": [
+          4653056,
+          4702208,
+          4669440,
+          4685824
+        ]
+      }
+    }
+  },
+  "canonical_latency_check": {
+    "timing": "Sixteen warm alternating runs reading established canonical files. The pipeline publishes to /dev/null. A matching run per variant checked the complete output before timing.",
+    "cases": {
+      "canonical-16000": {
+        "source_bytes": 1588890,
+        "pipeline_samples": {
+          "native_base": [
+            [21042, 25024],
+            [21603, 25807],
+            [21374, 25223],
+            [20244, 24189],
+            [21416, 25840],
+            [21061, 24844],
+            [21286, 25596],
+            [20192, 24362],
+            [20855, 24858],
+            [21672, 26562],
+            [21843, 26519],
+            [20798, 25220],
+            [21768, 26416],
+            [21208, 25424],
+            [21377, 25838],
+            [20500, 24890]
+          ],
+          "native_updated": [
+            [20670, 24672],
+            [21732, 26222],
+            [21390, 25690],
+            [20838, 25231],
+            [21571, 25732],
+            [21606, 26116],
+            [20356, 24756],
+            [20848, 25430],
+            [21168, 25713],
+            [21033, 25983],
+            [22584, 27122],
+            [20838, 25036],
+            [21100, 25508],
+            [20600, 25133],
+            [21769, 26044],
+            [21698, 25890]
+          ]
+        }
+      },
+      "canonical-nested-10000": {
+        "source_bytes": 2328890,
+        "pipeline_samples": {
+          "native_base": [
+            [24000, 28328],
+            [24703, 29454],
+            [26811, 31654],
+            [25759, 29894],
+            [25450, 30015],
+            [25095, 29739],
+            [25119, 29333],
+            [25215, 29897],
+            [24259, 28481],
+            [24248, 28682],
+            [24905, 28919],
+            [24059, 28133],
+            [24180, 28209],
+            [24308, 28440],
+            [24858, 28978],
+            [24192, 28698]
+          ],
+          "native_updated": [
+            [23959, 28198],
+            [25925, 30340],
+            [25561, 30107],
+            [26658, 31399],
+            [24970, 29405],
+            [24839, 29578],
+            [25030, 29411],
+            [25624, 30169],
+            [25605, 30650],
+            [25067, 29286],
+            [24499, 28788],
+            [24560, 29138],
+            [24562, 28762],
+            [24693, 28851],
+            [24444, 28768],
+            [24913, 29503]
+          ]
+        }
+      }
+    }
+  }
+}
