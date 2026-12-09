@@ -410,13 +410,13 @@ BE-03 remains open for its other collection APIs and iteration forms.
 `scatto recipes search/show` over three bundled, dependency-free projects:
 TOML defaults, a configured timer and log cleanup. Exact lookup returns
 the original `.sctt` source, manifest, expected output and verification
-record. Recipe hits in unified search and ask remain open under X2.3.
+record. D240 extends the catalog to unified search and ask.
 
 On macOS arm64 with Rust 1.97.1, the native test ran `scatto check` and
 `scatto run` on all three catalog projects reproduced from the response
 and verified exact stdout. The MCP test verified CLI parity, schema,
-input bounds, fixed-root scope and absence of project writes. The
-verification record lists macOS arm64.
+input bounds, fixed-root scope and absence of project writes. D219's
+verification record initially listed macOS arm64.
 
 The full CLI crate suite passed 205 tests across 21 test binaries,
 including the 60-query relevance fixture. That run used the local debug

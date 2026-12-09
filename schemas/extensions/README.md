@@ -21,9 +21,10 @@ real X1.2 `scatto doc` output, including advisory and strict check reports with
 broken local Markdown reference findings and an explicit stale-example gap.
 `benchmark-report.schema.json` retains its benchmark-harness validation.
 `search-result.schema.json` is validated against the initial schema-v1
-`scatto search --json` slice (live CLI commands, checked local public API
-results and diagnostic-registry records). Recipes, private symbols and
-standalone documents are not emitted by that slice.
+`scatto search --json` results (live CLI commands, checked local public API,
+diagnostics and bundled recipes verified on the running target).
+`ask-result.schema.json` validates MCP `scatto_ask` responses using the same
+evidence as the CLI's read-only answer template.
 [`recipe-result.schema.json`](recipe-result.schema.json) validates the shared
 v1 response from `scatto recipes search/show --json` and MCP
 `scatto_recipe`. An exact lookup includes the example project and its

@@ -3561,6 +3561,15 @@ fn semantic_queries_report_checked_context_references_and_impact() {
     assert!(String::from_utf8_lossy(&missing.stderr).contains("was not found"));
 }
 
+const VERIFIED_RECIPE_TARGET: bool = cfg!(any(
+    all(target_arch = "aarch64", target_os = "macos"),
+    all(
+        target_arch = "x86_64",
+        target_os = "linux",
+        target_env = "gnu"
+    )
+));
+
 #[test]
 fn bundled_recipe_programs_compile_and_run_offline() {
     let output = scatto(&["recipes", "search", "", "--limit", "50", "--json"]);
@@ -3590,6 +3599,10 @@ fn bundled_recipe_programs_compile_and_run_offline() {
         );
         let row = &shown["recipes"][0];
         let files = &row["project"];
+        assert_eq!(
+            row["verification"]["current_target_verified"],
+            VERIFIED_RECIPE_TARGET
+        );
         assert_eq!(
             row["verification"]["fixture"],
             "crates/scatto-cli/tests/cli.rs#bundled_recipe_programs_compile_and_run_offline"
@@ -3666,7 +3679,12 @@ fn mcp_stdio_exposes_only_implemented_read_only_tools() {
     let cli_audit_strict_value: Value = serde_json::from_slice(&cli_audit_strict.stdout).unwrap();
     validate_audit_schema(&cli_audit_strict_value);
     assert_eq!(cli_audit_strict_value["overall"], "fail");
-    let ask_queries = ["E2017", "diagnostic", "quasar winch \u{1b}[31m"];
+    let ask_queries = [
+        "E2017",
+        "diagnostic",
+        "quasar winch \u{1b}[31m",
+        "ripulisci riga log",
+    ];
     let cli_answers = ask_queries.map(|query| {
         let output = project.command(&["ask", query]);
         assert!(output.status.success());
@@ -3881,6 +3899,22 @@ fn mcp_stdio_exposes_only_implemented_read_only_tools() {
         assert_eq!(search_value["results"].as_array().map(Vec::len), Some(10));
         assert_eq!(search_value["truncated"], true);
 
+        let query = "text/cleanup";
+        let cli = project.command(&["search", query, "--json"]);
+        assert!(cli.status.success());
+        let cli: Value = serde_json::from_slice(&cli.stdout).unwrap();
+        let arguments = serde_json::from_value(serde_json::json!({
+            "query": query,
+            "revision": current_revision,
+        }))
+        .unwrap();
+        let search = client
+            .call_tool(CallToolRequestParams::new("scatto_search").with_arguments(arguments))
+            .await
+            .unwrap();
+        assert_eq!(search.is_error, Some(false));
+        assert_eq!(search.structured_content.as_ref().unwrap(), &cli);
+
         for (index, (query, expected)) in ask_queries.into_iter().zip(cli_answers).enumerate() {
             let arguments = serde_json::from_value(serde_json::json!({
                 "query": query,
@@ -3916,7 +3950,11 @@ fn mcp_stdio_exposes_only_implemented_read_only_tools() {
                         5
                     );
                 }
-                _ => assert!(expected.starts_with("ask: no verified answer\n")),
+                2 => assert!(expected.starts_with("ask: no verified answer\n")),
+                _ => assert_eq!(
+                    expected.contains("next: scatto recipes show text/cleanup"),
+                    VERIFIED_RECIPE_TARGET
+                ),
             }
         }
 
@@ -6295,14 +6333,6 @@ fn unified_search_combines_live_commands_and_checked_public_api() {
             .iter()
             .any(|result| result["kind"] == "command" && result["id"] == "cli.build")
     );
-    assert!(
-        report["warnings"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|warning| warning.as_str().unwrap().contains("recipes are omitted"))
-    );
-
     let docs = project.command(&["doc", "--json"]);
     assert_eq!(docs.status.code(), Some(0));
     let docs: Value = serde_json::from_slice(&docs.stdout).unwrap();
@@ -6311,6 +6341,84 @@ fn unified_search_combines_live_commands_and_checked_public_api() {
     let repeated = project.command(&["search", "build a greeting", "--json", "--limit", "50"]);
     assert_eq!(repeated.status.code(), Some(0));
     assert_eq!(output.stdout, repeated.stdout);
+}
+
+#[test]
+fn unified_search_and_ask_cite_only_matching_verified_recipes() {
+    let project = TempProject::new("recipe-retrieval");
+    let outside = project.root.join("outside");
+    fs::create_dir(&outside).unwrap();
+
+    for (query, id) in [
+        ("toml defaults", "config/toml-defaults"),
+        ("TASK/CONFIGURED-DELAY", "task/configured-delay"),
+        ("ripulisci riga log", "text/cleanup"),
+    ] {
+        let report = project.command_at(
+            &outside,
+            &["search", query, "--json", "--limit", "1"],
+            runtime_archive(),
+        );
+        assert!(report.status.success());
+        let report: Value = serde_json::from_slice(&report.stdout).unwrap();
+        validate_unified_search_schema(&report);
+        assert_eq!(report["revision"], Value::Null);
+
+        let ask = project.command_at(&outside, &["ask", query], runtime_archive());
+        assert!(ask.status.success());
+        let ask = String::from_utf8(ask.stdout).unwrap();
+        let result = &report["results"][0];
+        if VERIFIED_RECIPE_TARGET {
+            let shown = project.command_at(
+                &outside,
+                &["recipes", "show", id, "--json"],
+                runtime_archive(),
+            );
+            assert!(shown.status.success());
+            let shown: Value = serde_json::from_slice(&shown.stdout).unwrap();
+            let recipe = &shown["recipes"][0];
+            assert_eq!(report["status"], "ok");
+            assert_eq!(result["id"], format!("recipe:{id}"));
+            assert_eq!(result["kind"], "recipe");
+            assert_eq!(result["availability"], "available");
+            assert_eq!(result["version"], shown["compiler_version"]);
+            for field in ["title", "source_ref", "effects"] {
+                assert_eq!(result[field], recipe[field]);
+            }
+            assert_eq!(
+                result["verified_fixture"],
+                recipe["verification"]["fixture"]
+            );
+            assert!(ask.contains(&format!(
+                "1. [recipe] {}",
+                recipe["title"].as_str().unwrap()
+            )));
+            assert!(ask.contains(&format!("next: scatto recipes show {id}")));
+            assert!(ask.contains(result["verified_fixture"].as_str().unwrap()));
+        } else {
+            assert_ne!(result["kind"], "recipe");
+            assert!(!ask.contains("[recipe]"));
+        }
+    }
+
+    for query in ["toml quasar", ""] {
+        let report = project.command_at(
+            &outside,
+            &["search", query, "--json", "--limit", "50"],
+            runtime_archive(),
+        );
+        assert!(report.status.success());
+        let report: Value = serde_json::from_slice(&report.stdout).unwrap();
+        validate_unified_search_schema(&report);
+        assert!(
+            report["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|result| result["kind"] != "recipe")
+        );
+    }
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
 }
 
 #[test]
@@ -6370,14 +6478,6 @@ fn unified_search_exposes_registered_diagnostic_with_schema_contract() {
                     .contains("diagnostic")
             })
     );
-    assert!(
-        report["warnings"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|warning| { warning.as_str().unwrap().contains("recipes are omitted") })
-    );
-
     let mut invalid = report.clone();
     let invalid_diagnostic = invalid["results"]
         .as_array_mut()
@@ -6742,7 +6842,6 @@ fn ask_lists_verified_command_matches_with_a_schema_follow_up() {
     assert!(stdout.contains("[command] scatto run"));
     assert!(stdout.contains("source: cli:cli.run"));
     assert!(stdout.contains("next: scatto schema run"));
-    assert!(stdout.contains("recipes are omitted"));
 }
 
 #[test]

@@ -8,7 +8,7 @@ An unfamiliar agent should learn Scatto without reading its whole repository, gu
 
 | Command | Contract |
 |---|---|
-| `scatto search "make an HTTP request with timeout"` | Unified search over implemented local sources; the initial X2.1 slice covers live CLI commands and checked local public APIs/docs |
+| `scatto search "toml defaults"` | Unified search over live CLI commands, checked local public APIs/docs, diagnostics and bundled verified recipes |
 | `scatto cli search "run only affected tests"` | Actual commands and flags from the running executable |
 | `scatto docs search "close a file on error"` | Version-matched sections and examples |
 | `scatto api search "parse a JSON response"` | Actual public symbols, signatures, effects and package/version |
@@ -64,7 +64,9 @@ ADR 0183 adds `scatto_recipe` with the same installed catalog as
 `scatto recipes search QUERY` and `scatto recipes show ID`. Use a `query`
 to search or an exact `id` to retrieve the source, manifest, and native
 verification record. The first catalog covers log cleanup, TOML defaults,
-and configured waits. Send `{"query":"toml defaults"}` to find the
+and configured waits. ADR 0204 exposes recipe matches through
+`scatto_search` and `scatto_ask` on macOS arm64 and Linux x86_64 GNU.
+Send `{"query":"toml defaults"}` to `scatto_recipe` to find the
 configuration example and `{"id":"config/toml-defaults"}` to retrieve its
 project. See the [recipe response schema](../../schemas/extensions/recipe-result.schema.json).
 
@@ -82,32 +84,33 @@ exact checked revision. Search uses only `available` results.
 
 Search includes diagnostic codes, condition and repair terms from the shared
 `scatto_diagnostics::DIAGNOSTIC_REGISTRY`, with source references to the
-diagnostic registry section in `docs/02-types-and-checks.md`. The separate
-bundled recipe catalog from ADR 0183 uses verified example programs. Unified
-search directs clients to that catalog. Installed dependency indexes,
+diagnostic registry section in `docs/02-types-and-checks.md`. ADR 0204 ranks
+recipes from the bundled catalog using the same matcher as `scatto recipes
+search`. Recipe hits include their verified fixture and source reference on
+the targets recorded in the catalog. Installed dependency indexes,
 private workspace symbols, standalone Markdown, scope/availability flags and
 planned entries remain deferred. CLI JSON pagination uses a bounded cursor
 tied to the query, limit, compiler version, checked API revision and full
-ordered result projection; `ask` and MCP retain first-page behavior. The
-60-query held-out/development relevance gate has not been run, so this is an
-initial slice rather than full X2.1 completion.
+ordered result projection. The `ask` and MCP surfaces use the first page.
+The [60-query relevance gate](../../benches/x2.1-search-relevance.md)
+covers commands, public APIs and diagnostics.
 
 ## X2.2 retrieval-only ask status
 
 ADR 0073 implements `scatto ask QUERY` as deterministic retrieval and template
-assembly over the same live CLI, checked local public API/docs and shared
-diagnostic data as unified search. It does not spawn a subprocess or maintain a
-second source registry.
+assembly over the live CLI, checked local public API/docs, diagnostics and
+verified recipes used by unified search.
 
 With verified matches, human stdout lists at most five results by kind, with
 their summaries and real source references. Commands point to `scatto schema`,
-public APIs to `scatto inspect` and diagnostics to `scatto explain`. With no
+public APIs to `scatto inspect` and diagnostics to `scatto explain`. Recipe
+matches cite the native fixture and point to `scatto recipes show ID` for the
+project. With no
 matches, it reports `no_match` or `incomplete`, states that there are no related
 verified matches and preserves retrieval warnings rather than inventing an
 answer. The command has no JSON contract, model, network, shell, package,
 automatic edit or execution path. Query input remains bounded to 4096 UTF-8
 bytes.
 
-The recipe omission and project-coverage warnings still apply. X2.2 remains in
-progress and D110 is OPEN pending owner review. Opt-in model-assisted ask and
+X2.2 remains in progress and D110 is OPEN pending owner review. Opt-in model-assisted ask and
 its evaluation remain X2.4.

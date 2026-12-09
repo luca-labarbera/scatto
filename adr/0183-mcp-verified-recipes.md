@@ -28,9 +28,11 @@ Unknown IDs and unmatched queries return `no_match`. Output uses
 [recipe result schema v1](../schemas/extensions/recipe-result.schema.json)
 and a 64 KiB structured JSON cap.
 
-The verification record identifies the native test and macOS arm64 target.
-An executable on another target returns the catalog with that target
-marked as unverified. Querying the catalog is read-only and requires no
+The initial verification record identified the native test and macOS arm64.
+[ADR 0204](0204-verified-recipes-in-search-and-ask.md) adds Linux x86_64 GNU
+verification and recipe integration in unified search and ask. The
+dedicated lookup returns verification status for the current target.
+Querying the catalog is read-only and requires no
 runtime archive, project scan, external registry or tool execution.
 
 ## Alternatives and consequences
@@ -38,8 +40,8 @@ runtime archive, project scan, external registry or tool execution.
 Embedding the original example files makes the payload independent of the
 checkout layout and keeps lookup deterministic. A catalog of arbitrary
 workspace Markdown would not have equivalent build/run evidence. The
-dedicated surface leaves unified search ranking and CLI ask behavior as
-they were. A later change can incorporate recipe hits into those services.
+dedicated surface was the first entry point. ADR 0204 adds the shared
+retrieval integration.
 
 ## Verification and migration
 

@@ -4,18 +4,18 @@ use serde_json::{Value, json};
 
 use crate::{COMPILER_VERSION, EDITION, EXIT_INTERNAL, EXIT_USAGE, TARGET, discovery, semantic};
 
-const VERIFIED_TARGETS: &[&str] = &["aarch64-apple-darwin"];
-const VERIFICATION_FIXTURE: &str =
+const VERIFIED_TARGETS: &[&str] = &["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"];
+pub(crate) const VERIFICATION_FIXTURE: &str =
     "crates/scatto-cli/tests/cli.rs#bundled_recipe_programs_compile_and_run_offline";
 const MAX_ID_BYTES: usize = 128;
 
-struct Recipe {
-    id: &'static str,
-    title: &'static str,
-    summary: &'static str,
+pub(crate) struct Recipe {
+    pub(crate) id: &'static str,
+    pub(crate) title: &'static str,
+    pub(crate) summary: &'static str,
     keywords: &'static str,
-    effects: &'static [&'static str],
-    source_ref: &'static str,
+    pub(crate) effects: &'static [&'static str],
+    pub(crate) source_ref: &'static str,
     source: &'static str,
     manifest: &'static str,
     expected_stdout: &'static str,
@@ -110,7 +110,7 @@ pub(crate) fn report(request: Request<'_>) -> Result<Value, RecipeError> {
             let results = matches
                 .into_iter()
                 .take(usize::from(limit))
-                .map(|recipe| recipe.value(false))
+                .map(|(recipe, _)| recipe.value(false))
                 .collect::<Vec<_>>();
             (results, truncated)
         }
@@ -144,15 +144,22 @@ pub(crate) fn report(request: Request<'_>) -> Result<Value, RecipeError> {
     Ok(value)
 }
 
-fn ranked_matches(query: &str) -> Vec<&'static Recipe> {
+pub(crate) fn verified_matches(query: &str) -> Vec<(&'static Recipe, u32)> {
+    if !VERIFIED_TARGETS.contains(&TARGET) || query.trim().is_empty() {
+        return Vec::new();
+    }
+    ranked_matches(query)
+}
+
+fn ranked_matches(query: &str) -> Vec<(&'static Recipe, u32)> {
     let query = query.trim().to_ascii_lowercase();
     if query.is_empty() {
         let mut recipes = CATALOG.iter().collect::<Vec<_>>();
         recipes.sort_unstable_by_key(|recipe| recipe.id);
-        return recipes;
+        return recipes.into_iter().map(|recipe| (recipe, 0)).collect();
     }
     if let Some(exact) = CATALOG.iter().find(|recipe| recipe.id == query) {
-        return vec![exact];
+        return vec![(exact, 160)];
     }
     let terms = words(&query)
         .filter(|term| {
@@ -198,22 +205,22 @@ fn ranked_matches(query: &str) -> Vec<&'static Recipe> {
             let mut score = 0;
             for term in &terms {
                 score += if words_in_title.contains(term) || ids.contains(term) {
-                    2
+                    14
                 } else if keywords.contains(term) {
-                    1
+                    7
                 } else {
                     return None;
                 };
             }
-            Some((score, recipe))
+            Some((recipe, score))
         })
         .collect::<Vec<_>>();
-    ranked.sort_unstable_by(|(left_score, left), (right_score, right)| {
+    ranked.sort_unstable_by(|(left, left_score), (right, right_score)| {
         right_score
             .cmp(left_score)
             .then_with(|| left.id.cmp(right.id))
     });
-    ranked.into_iter().map(|(_, recipe)| recipe).collect()
+    ranked
 }
 
 fn words(text: &str) -> impl Iterator<Item = &str> {

@@ -792,14 +792,14 @@ pub fn command() -> Command {
         )
         .subcommand(
             Command::new(COMMAND_SEARCH)
-                .about("Search live CLI commands and local public APIs without executing a task")
+                .about("Search live CLI commands, local public APIs, diagnostics and verified recipes")
                 .arg(
                     Arg::new(ARG_QUERY)
                         .value_name("QUERY")
                         .required(true)
                         .allow_hyphen_values(true)
                         .value_parser(discovery::parse_query)
-                        .help("Task, command or API terms (at most 4096 UTF-8 bytes)"),
+                        .help("Search terms or a recipe ID (at most 4096 UTF-8 bytes)"),
                 )
                 .arg(
                     Arg::new(ARG_JSON)

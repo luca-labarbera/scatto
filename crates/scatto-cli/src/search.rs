@@ -6,7 +6,7 @@ use scatto_build::{MANIFEST_FILE_NAME, Project, PublicApi, PublicFunction, Publi
 use scatto_diagnostics::DIAGNOSTIC_REGISTRY;
 use serde_json::{Value, json};
 
-use crate::{EXIT_INTERNAL, EXIT_USAGE, VersionInfo, discovery};
+use crate::{EXIT_INTERNAL, EXIT_USAGE, VersionInfo, discovery, recipes};
 
 const SCHEMA_VERSION: u32 = 1;
 const ASK_RESULT_LIMIT: usize = 5;
@@ -15,7 +15,6 @@ const SEARCH_STOP_WORDS: &[&str] = &[
     "it", "of", "on", "or", "the", "this", "to", "with",
 ];
 
-const RECIPES_WARNING: &str = "recipes are omitted from this search surface; use scatto recipes search for bundled verified examples";
 const NO_PROJECT_WARNING: &str = "workspace public APIs and symbols are omitted because the current directory is not a Scatto project root";
 const PUBLIC_SCOPE_WARNING: &str = "workspace search covers local public API declarations and their attached docs; private symbols and standalone Markdown are omitted";
 
@@ -203,10 +202,11 @@ fn retrieve_page(
         })
         .collect::<Vec<_>>();
     results.extend(diagnostic_results(query));
+    results.extend(recipe_results(query));
 
     let workspace = current_workspace_api(root);
     let mut revision = None;
-    let mut warnings = vec![RECIPES_WARNING.to_owned()];
+    let mut warnings = Vec::new();
     let mut incomplete = false;
     match workspace {
         WorkspaceApi::NoProject => warnings.push(NO_PROJECT_WARNING.to_owned()),
@@ -563,6 +563,28 @@ fn diagnostic_results(query: &str) -> Vec<SearchItem> {
         .collect()
 }
 
+fn recipe_results(query: &str) -> impl Iterator<Item = SearchItem> {
+    recipes::verified_matches(query)
+        .into_iter()
+        .map(|(recipe, score)| SearchItem {
+            id: format!("recipe:{}", recipe.id),
+            kind: "recipe",
+            title: recipe.title.to_owned(),
+            summary: recipe.summary.to_owned(),
+            source_ref: recipe.source_ref.to_owned(),
+            version: VersionInfo::current().compiler.to_owned(),
+            availability: "available".to_owned(),
+            signature: None,
+            effects: recipe
+                .effects
+                .iter()
+                .map(|effect| (*effect).into())
+                .collect(),
+            verified_fixture: Some(recipes::VERIFICATION_FIXTURE.to_owned()),
+            score,
+        })
+}
+
 fn function_result(
     api: &PublicApi,
     module: &scatto_build::PublicModule,
@@ -758,6 +780,11 @@ fn write_human(
         writeln!(output, "{} [{}]", terminal_safe(&result.title), result.kind)?;
         writeln!(output, "  {}", terminal_safe(&result.summary))?;
         writeln!(output, "  {}", terminal_safe(&result.source_ref))?;
+        if result.kind == "recipe"
+            && let Some(next) = result.next_read_only_command()
+        {
+            writeln!(output, "  next: {}", terminal_safe(&next))?;
+        }
     }
     for warning in warnings {
         writeln!(output, "warning: {}", terminal_safe(warning))?;
@@ -772,7 +799,7 @@ fn write_ask_answer(report: &RetrievalReport, output: &mut impl Write) -> io::Re
         writeln!(output, "related matches: none")?;
         writeln!(
             output,
-            "No verified local command, public API or diagnostic matched."
+            "No verified local command, public API, diagnostic or recipe matched."
         )?;
     } else {
         writeln!(output, "ask: verified local evidence")?;
@@ -788,6 +815,9 @@ fn write_ask_answer(report: &RetrievalReport, output: &mut impl Write) -> io::Re
             )?;
             writeln!(output, "   summary: {}", terminal_safe(&result.summary))?;
             writeln!(output, "   source: {}", terminal_safe(&result.source_ref))?;
+            if let Some(fixture) = &result.verified_fixture {
+                writeln!(output, "   verified by: {}", terminal_safe(fixture))?;
+            }
             if let Some(next) = result.next_read_only_command() {
                 writeln!(output, "   next: {}", terminal_safe(&next))?;
             }
@@ -817,6 +847,10 @@ impl SearchItem {
             )),
             "api" => Some(format!("scatto inspect {}", self.id)),
             "diagnostic" => Some(format!("scatto explain {}", self.title)),
+            "recipe" => self
+                .id
+                .strip_prefix("recipe:")
+                .map(|id| format!("scatto recipes show {id}")),
             _ => None,
         }
     }
