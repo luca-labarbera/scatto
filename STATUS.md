@@ -8570,6 +8570,34 @@ links on macOS arm64.
 python3 scripts/check_markdown_links.py
 ```
 
+## Native adapter fetch and binding diagnostics (X3.10 / X3.11)
+
+`b0318d0` validates [pinned adapters during fetch](adr/0191-check-native-pins-during-fetch.md)
+before publishing a fresh package tree and when reusing an existing entry.
+`scatto bind doctor` reports pinned package hashes, target, bridge version
+and cache health. It and `scatto adapter validate` provide
+[versioned JSON and optional required ABI reports](adr/0192-native-bind-doctor.md).
+The following macOS arm64 checks used Rust 1.97.1.
+
+- CLI and package unit tests passed 55/55.
+- The two adapter CLI tests passed. They cover a rejected fresh install
+  with no committed tree, a rejected cache hit with unchanged files,
+  lock and target diagnostics, and absent, valid and stale ABI reports.
+- The 60-query CLI discovery fixture passed. Formatting, Markdown links
+  and scoped Clippy with warnings denied passed.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-package -p scatto-cli --lib
+./scripts/cargo test --locked --offline -p scatto-cli --test cli adapter_
+./scripts/cargo test --locked --offline -p scatto-cli --test cli unified_search_passes_the_60_query_relevance_gate -- --exact
+./scripts/cargo clippy --locked --offline -p scatto-package -p scatto-build -p scatto-cli --all-targets -- -D warnings
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+```
+
+Header inspection, binding generation and native execution verification
+remain open under X3.11. This slice used targeted checks on macOS.
+
 ## X3.13 JSON arrays and scalar decoding — IN PROGRESS
 
 Owner-approved ADR 0135/D173 and ADR 0137/D175 add pure access to arrays,
