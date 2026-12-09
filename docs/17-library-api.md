@@ -28,6 +28,7 @@ std.array.set<T>(xs: Array<T>, i: Int, x: T) -> Result<Array<T>, IndexError>
 std.array.slice<T>(xs: Array<T>, start: Int, end: Int) -> Result<Array<T>, IndexError>
 std.array.reverse<T>(xs: Array<T>) -> Array<T>
 std.array.concat<T>(left: Array<T>, right: Array<T>) -> Result<Array<T>, CollectionError>
+std.array.contains<T: Eq>(xs: Array<T>, needle: T) -> Bool
 std.map.empty<K: Hash,V>() -> Map<K,V>
 std.map.len<K: Hash,V>(m: Map<K,V>) -> Int
 std.map.is_empty<K: Hash,V>(m: Map<K,V>) -> Bool
@@ -59,6 +60,10 @@ the key’s original insertion position. The values form an immutable array.
 
 D220 adds pure `map.entries` for immutable `(K, V)` pairs in the same
 insertion order, with the retained key and current value.
+
+D232 adds pure `array.contains`. It returns true on the first element equal
+to the needle, using the same rules as `==`. The bound describes the built-in
+equality capability for concrete element types.
 
 D210 adds `decode_http`. Copy the values with
 `http.response_header_values(response, "content-type")` before awaiting

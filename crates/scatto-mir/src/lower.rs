@@ -756,6 +756,145 @@ impl<'a> FunctionLowerer<'a> {
         Ok(())
     }
 
+    fn lower_array_contains(
+        &mut self,
+        array: ValueId,
+        array_type: Type,
+        needle: ValueId,
+        element: Type,
+        span: &Span,
+    ) -> Result<ValueId, LowerError> {
+        let option_type = self.types.option_type(element).ok_or_else(|| {
+            self.invalid(
+                "array.contains option type is not registered",
+                Some(span.clone()),
+            )
+        })?;
+        let length = self.new_value();
+        self.emit_value(Inst::ArrayLen {
+            result: length,
+            array,
+        })?;
+        let array = self.store_temporary(array_type, array)?;
+        let needle = self.store_temporary(element, needle)?;
+        let length = self.store_temporary(Type::Int, length)?;
+        let zero = self.new_value();
+        self.emit_value(Inst::Const {
+            result: zero,
+            value: Constant::Integer {
+                value: 0,
+                ty: Type::Int,
+            },
+        })?;
+        let index = self.store_temporary(Type::Int, zero)?;
+        let matched = self.new_value();
+        self.emit_value(Inst::Const {
+            result: matched,
+            value: Constant::Bool(false),
+        })?;
+        let matched = self.store_temporary(Type::Bool, matched)?;
+
+        let header = self.new_block();
+        let body = self.new_block();
+        let found = self.new_block();
+        let advance = self.new_block();
+        let exit = self.new_block();
+        let start = self.current_or_error(span)?;
+        self.terminate_in(start, Terminator::Goto(header))?;
+
+        self.switch_to(header);
+        let current_index = self.load_temporary(index)?;
+        let length = self.load_temporary(length)?;
+        let has_item = self.new_value();
+        self.emit_value(Inst::Binary {
+            result: has_item,
+            operator: BinaryOp::Less,
+            left: current_index,
+            right: length,
+        })?;
+        self.terminate_in(
+            header,
+            Terminator::Branch {
+                condition: has_item,
+                then_block: body,
+                else_block: exit,
+            },
+        )?;
+
+        self.switch_to(body);
+        let array = self.load_temporary(array)?;
+        let current_index = self.load_temporary(index)?;
+        let option = self.new_value();
+        self.emit_value(Inst::ArrayGet {
+            result: option,
+            array,
+            index: current_index,
+        })?;
+        let option_slot = self.store_temporary(option_type, option)?;
+        let option = self.load_temporary(option_slot)?;
+        let value = self.new_value();
+        self.emit_value(Inst::ExtractVariant {
+            result: value,
+            base: option,
+            tag: 1,
+            index: 0,
+        })?;
+        let needle = self.load_temporary(needle)?;
+        let equal = self.new_value();
+        self.emit_value(Inst::Binary {
+            result: equal,
+            operator: BinaryOp::Equal,
+            left: value,
+            right: needle,
+        })?;
+        self.terminate_in(
+            body,
+            Terminator::Branch {
+                condition: equal,
+                then_block: found,
+                else_block: advance,
+            },
+        )?;
+
+        self.switch_to(found);
+        let yes = self.new_value();
+        self.emit_value(Inst::Const {
+            result: yes,
+            value: Constant::Bool(true),
+        })?;
+        self.emit(Inst::StoreLocal {
+            local: matched,
+            value: yes,
+        })?;
+        self.terminate_in(found, Terminator::Goto(exit))?;
+
+        self.switch_to(advance);
+        let current_index = self.load_temporary(index)?;
+        let one = self.new_value();
+        self.emit_value(Inst::Const {
+            result: one,
+            value: Constant::Integer {
+                value: 1,
+                ty: Type::Int,
+            },
+        })?;
+        let next = self.new_value();
+        self.emit_value(Inst::Binary {
+            result: next,
+            operator: BinaryOp::Add,
+            left: current_index,
+            right: one,
+        })?;
+        self.emit(Inst::StoreLocal {
+            local: index,
+            value: next,
+        })?;
+        self.terminate_in(advance, Terminator::Goto(header))?;
+
+        self.switch_to(exit);
+        self.load_temporary(matched)
+    }
+
     fn lower_task_intrinsic(
         &mut self,
         intrinsic: BuiltinFunction,
@@ -1331,6 +1470,23 @@ impl<'a> FunctionLowerer<'a> {
                             left: length,
                             right: zero,
                         })
+                    }
+                    CallTarget::Builtin(BuiltinFunction::ArrayContains) => {
+                        let ([array, needle], [input, item]) =
+                            (values.as_slice(), arguments.as_slice())
+                        else {
+                            return Err(self.invalid(
+                                "array.contains requires two checked arguments",
+                                Some(expression.span.clone()),
+                            ));
+                        };
+                        self.lower_array_contains(
+                            *array,
+                            input.ty,
+                            *needle,
+                            item.ty,
+                            &expression.span,
+                        )
                     }
                     CallTarget::Builtin(BuiltinFunction::ArrayGet) => {
                         let [array, index] = values.as_slice() else {
@@ -3849,6 +4005,10 @@ fn may_change_block(expression: &CheckedExpr) -> bool {
         CheckedExprKind::Field { base, .. }
         | CheckedExprKind::DistinctValue { base }
         | CheckedExprKind::TupleField { base, .. } => may_change_block(base),
+        CheckedExprKind::Call {
+            target: CallTarget::Builtin(BuiltinFunction::ArrayContains),
+            ..
+        } => true,
         CheckedExprKind::Constructor { arguments, .. }
         | CheckedExprKind::Call { arguments, .. } => arguments.iter().any(may_change_block),
         CheckedExprKind::TaskIntrinsic { .. }

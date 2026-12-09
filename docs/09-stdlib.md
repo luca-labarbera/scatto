@@ -52,6 +52,9 @@ for immutable snapshots of the current values in insertion order.
 [ADR 0184](../adr/0184-be03-map-entries.md) adds pure `std.map.entries`
 for immutable key/value pairs in insertion order.
 
+[ADR 0196](../adr/0196-be03-array-contains.md) adds pure `std.array.contains`
+for elements that support the existing `==` operation.
+
 ADR 0094 adds the pure `std.array.is_empty` predicate with the existing runtime
 ABI. Map and integer-range iteration remain staged. `std.num` uses fixed
 prelude types `Result<Int, NumericError>`

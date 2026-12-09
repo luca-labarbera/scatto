@@ -6541,6 +6541,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             }
             BuiltinFunction::ArrayLen
             | BuiltinFunction::ArrayIsEmpty
+            | BuiltinFunction::ArrayContains
             | BuiltinFunction::ArrayGet
             | BuiltinFunction::ArrayPush
             | BuiltinFunction::ArraySet
@@ -6553,6 +6554,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     | BuiltinFunction::ArrayReverse => 1,
                     BuiltinFunction::ArrayGet
                     | BuiltinFunction::ArrayPush
+                    | BuiltinFunction::ArrayContains
                     | BuiltinFunction::ArrayConcat => 2,
                     BuiltinFunction::ArraySet | BuiltinFunction::ArraySlice => 3,
                     _ => unreachable!("matched array builtin"),
@@ -6581,6 +6583,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     BuiltinFunction::ArraySlice
                         | BuiltinFunction::ArrayReverse
                         | BuiltinFunction::ArrayConcat
+                        | BuiltinFunction::ArrayContains
                 ) {
                     explicit_element.or(inferred_element)
                 } else {
@@ -6610,6 +6613,22 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     ));
                     return ExprKindDraft::Invalid;
                 }
+                if function == BuiltinFunction::ArrayContains
+                    && !self.is_equality_capable(element, 0)
+                {
+                    self.diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::E2001,
+                        format!(
+                            "array.contains requires equality-capable elements, found `{}`",
+                            self.types.name(element)
+                        ),
+                        Some(
+                            first
+                                .as_ref()
+                                .map_or_else(|| span.clone(), |value| value.span.clone()),
+                        ),
+                    ));
+                }
                 let mut checked = Vec::with_capacity(arguments.len());
                 let array_type = self.types.array(element);
                 if let Some(first) = first {
@@ -6624,7 +6643,11 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 for (index, argument) in arguments.iter().enumerate().skip(1) {
                     let expected = match function {
                         BuiltinFunction::ArrayGet if index == 1 => Some(Ty::Known(Type::Int)),
-                        BuiltinFunction::ArrayPush if index == 1 => Some(Ty::Known(element)),
+                        BuiltinFunction::ArrayPush | BuiltinFunction::ArrayContains
+                            if index == 1 =>
+                        {
+                            Some(Ty::Known(element))
+                        }
                         BuiltinFunction::ArraySet if index == 1 => Some(Ty::Known(Type::Int)),
                         BuiltinFunction::ArraySet if index == 2 => Some(Ty::Known(element)),
                         BuiltinFunction::ArraySlice => Some(Ty::Known(Type::Int)),
@@ -6645,6 +6668,10 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 }
                 let return_type = match function {
                     BuiltinFunction::ArrayLen => Type::Int,
+                    BuiltinFunction::ArrayContains => {
+                        self.types.option(element);
+                        Type::Bool
+                    }
                     BuiltinFunction::ArrayIsEmpty => Type::Bool,
                     BuiltinFunction::ArrayGet => self.types.option(element),
                     BuiltinFunction::ArrayPush | BuiltinFunction::ArrayReverse => array_type,

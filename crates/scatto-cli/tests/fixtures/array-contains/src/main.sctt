@@ -1,0 +1,46 @@
+import std.array
+import std.io
+import std.text
+
+struct Row {
+    name: String,
+    count: Int,
+}
+
+fn make_name() -> String effects [Console] {
+    io.print("needle")
+    return match text.slice_bytes("x caffè", 2, 8) {
+        Ok(name) => name,
+        Err(_) => "slice error",
+    }
+}
+
+fn rows() -> Array < Row > effects [Console] {
+    io.print("array")
+    let rows = array.empty < Row > ()
+    let first = array.push(rows, Row {name: "caffè", count: 1})
+    return array.push(first, Row {name: "caffè", count: 2})
+}
+
+fn report(code: Int, result: Bool) -> Unit effects [Console] {
+    io.print_int(code)
+    if result {
+        io.print_int(1)
+    } else {
+        io.print_int(0)
+    }
+}
+
+async fn main() -> Unit effects [Console, Task] {
+    let found = array.contains(rows(), Row {name: make_name(), count: 2})
+    report(10, found)
+    let original = array.push(array.empty < Row > (), Row {name: "caffè", count: 1})
+    report(11, array.contains(original, Row {name: "caffè", count: 3}))
+    report(12, array.contains < Int > (array.empty(), 7))
+    let nan = 0.0 / 0.0
+    let floats = array.push(array.push(array.empty < F64 > (), nan), 0.0)
+    report(13, array.contains(floats, nan))
+    report(14, array.contains(floats, -0.0))
+    let pair = (6, array.contains(array.push(array.empty < Int > (), 7), 7))
+    report(pair.0, pair.1)
+}

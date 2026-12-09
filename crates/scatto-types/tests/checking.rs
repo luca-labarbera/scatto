@@ -64,6 +64,42 @@ fn check_accepts_typed_arithmetic_and_infers_let_types() {
 }
 
 #[test]
+fn array_contains_rejects_bad_operands_and_non_eq_elements_at_exact_spans() {
+    for (argument, call, code, target) in [
+        (
+            "values: Array<Int>",
+            "array.contains(values, false)",
+            DiagnosticCode::E2001,
+            "false",
+        ),
+        (
+            "values: Array<Int>",
+            "array.contains(values)",
+            DiagnosticCode::E2006,
+            "array.contains(values)",
+        ),
+        (
+            "items: Array<Array<Int>>",
+            "array.contains(items, array.empty<Int>())",
+            DiagnosticCode::E2001,
+            "items",
+        ),
+        (
+            "values: Array<Int>",
+            "array.contains<Bool>(values, true)",
+            DiagnosticCode::E2001,
+            "values",
+        ),
+    ] {
+        let source = format!(
+            "import std.array\nfn probe({argument}) -> Unit {{\n    let _found = {call}\n}}\n"
+        );
+        let result = check(&analyze_one(&source));
+        assert_eq!(diagnostics(&source, &result), [(code, target)], "{call}");
+    }
+}
+
+#[test]
 fn array_concat_rejects_mismatched_operands_and_wrong_arity() {
     for (call, code, span) in [
         (

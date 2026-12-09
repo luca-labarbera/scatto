@@ -1118,6 +1118,7 @@ pub enum BuiltinFunction {
     ArrayEmpty,
     ArrayLen,
     ArrayIsEmpty,
+    ArrayContains,
     ArrayGet,
     ArrayPush,
     ArraySet,
@@ -1314,6 +1315,7 @@ impl BuiltinFunction {
         Self::ArrayEmpty,
         Self::ArrayLen,
         Self::ArrayIsEmpty,
+        Self::ArrayContains,
         Self::ArrayGet,
         Self::ArrayPush,
         Self::ArraySet,
@@ -1510,6 +1512,7 @@ impl BuiltinFunction {
             Self::MapValues => "values",
             Self::MapEntries => "entries",
             Self::ArrayIsEmpty => "is_empty",
+            Self::ArrayContains => "contains",
             Self::MapIsEmpty => "is_empty",
             Self::ArrayGet | Self::MapGet => "get",
             Self::MapContainsKey => "contains_key",
@@ -1693,6 +1696,7 @@ impl BuiltinFunction {
             Self::ArrayEmpty
             | Self::ArrayLen
             | Self::ArrayIsEmpty
+            | Self::ArrayContains
             | Self::ArrayGet
             | Self::ArrayPush
             | Self::ArraySet
@@ -1901,6 +1905,7 @@ impl BuiltinFunction {
             Self::ArrayEmpty
             | Self::ArrayLen
             | Self::ArrayIsEmpty
+            | Self::ArrayContains
             | Self::ArrayGet
             | Self::ArrayPush
             | Self::ArraySet
@@ -2100,6 +2105,7 @@ impl BuiltinFunction {
             Self::ArrayEmpty
             | Self::ArrayLen
             | Self::ArrayIsEmpty
+            | Self::ArrayContains
             | Self::ArrayGet
             | Self::ArrayPush
             | Self::ArraySet
@@ -2237,6 +2243,7 @@ impl BuiltinFunction {
             | Self::ArrayEmpty
             | Self::ArrayLen
             | Self::ArrayIsEmpty
+            | Self::ArrayContains
             | Self::ArrayGet
             | Self::ArrayPush
             | Self::ArraySet
@@ -2548,6 +2555,7 @@ impl BuiltinFunction {
             (BuiltinModule::StdArray, "empty") => Some(Self::ArrayEmpty),
             (BuiltinModule::StdArray, "len") => Some(Self::ArrayLen),
             (BuiltinModule::StdArray, "is_empty") => Some(Self::ArrayIsEmpty),
+            (BuiltinModule::StdArray, "contains") => Some(Self::ArrayContains),
             (BuiltinModule::StdArray, "get") => Some(Self::ArrayGet),
             (BuiltinModule::StdArray, "push") => Some(Self::ArrayPush),
             (BuiltinModule::StdArray, "set") => Some(Self::ArraySet),
@@ -2772,6 +2780,7 @@ impl BuiltinFunction {
             Self::ArrayEmpty
                 | Self::ArrayLen
                 | Self::ArrayIsEmpty
+                | Self::ArrayContains
                 | Self::ArrayGet
                 | Self::ArrayPush
                 | Self::ArraySet

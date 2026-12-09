@@ -227,6 +227,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D229 | IMPLEMENTED | [ADR 0193](../adr/0193-inspect-and-plan-scalar-c-bindings.md) adds C declaration inventory and draft C ABI metadata from a bounded header and an explicit symbol policy. The local Clang runner uses syntax-only mode and the reports carry exact source hashes. |
 | D230 | IMPLEMENTED | [ADR 0194](../adr/0194-generate-scalar-c-facades.md) rebuilds saved scalar C plans before generating reviewable forwarding facades, syntax-only signature checks and manifest drafts. A read-only command verifies generated files by regenerating and comparing their bytes. |
 | D231 | IMPLEMENTED | [ADR 0195](../adr/0195-run-approved-native-abi-probes.md) adds opt-in native probes to `bind verify`. The command checks the bundle and package, compiles the signature assertions and runs the approved host executable matched by SHA-256. |
+| D232 | IMPLEMENTED | [ADR 0196](../adr/0196-be03-array-contains.md) adds pure `std.array.contains` over equality-capable elements using existing MIR and runtime operations. |
 
 D064 implementation note: the first slice now also rejects live `using`
 resources across `await`, rejects resource-bearing async payloads, validates

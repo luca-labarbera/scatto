@@ -4620,6 +4620,22 @@ fn map_entries_preserves_pairs_order_and_managed_references() {
 }
 
 #[test]
+fn array_contains_reuses_equality_and_evaluates_operands_once() {
+    let project = TempProject::new("array-contains");
+    project.source(include_str!("fixtures/array-contains/src/main.sctt"));
+    let output = project.command_with_env(&["run", "--release"], &[("SCATTO_GC_STRESS", "1")]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "array\nneedle\n10\n1\n11\n0\n12\n0\n13\n0\n14\n1\n6\n1\n"
+    );
+}
+
+#[test]
 fn regex_builtins_execute_natively_under_gc_stress() {
     let project = TempProject::new("regex-native");
     project.source(include_str!("fixtures/regex/src/main.sctt"));
