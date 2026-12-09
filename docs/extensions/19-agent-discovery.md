@@ -70,6 +70,19 @@ Send `{"query":"toml defaults"}` to `scatto_recipe` to find the
 configuration example and `{"id":"config/toml-defaults"}` to retrieve its
 project. See the [recipe response schema](../../schemas/extensions/recipe-result.schema.json).
 
+### Runnable JSON, HTTPS and SQLite recipes
+
+| Recipe ID | Setup and invocation |
+|---|---|
+| `json/typed-round-trip` | `scatto run` decodes and encodes a typed record and checks a wrong-type error at `/id`. |
+| `http/get-timeout` | Install the Scatto network adapter, then run `scatto run --allow network --allow env -- https://example.com/`. Use a reachable HTTPS endpoint and update the manifest's network declaration for another origin. The local fixture tests HTTP 200 and a stalled response over TLS. |
+| `sqlite/parameterized-query` | Install the Scatto SQLite adapter and create `data/` in the project. Run `scatto run --allow filesystem_read --allow filesystem_write` to write and read a bound score in `data/scores.sqlite`. |
+
+Use `scatto recipes show ID --json` or MCP `scatto_recipe` with the exact ID
+to retrieve the project, adapter requirements and arguments. The
+[verification contract](../../adr/0208-bundled-json-http-sqlite-recipes.md)
+describes the local fixtures.
+
 ## Acceptance
 
 Golden queries in English and curated Italian aliases; at least 60 task queries split between development and held-out relevance set. Include exact command, error ID, synonym, unavailable feature, conflicting installed version, hostile prompt text, no match. Evaluate Recall@5, MRR, unsupported API rate (must be zero in available-only responses), valid source refs (100%), output byte cap, p50/p95 latency (stretch <100 ms local on W2; report startup separately), deterministic output. Tested recipe fixture must compile and run on declared version before availability. Incremental index must match clean regeneration. Offline network-denied integration test. Measure search-only vs ask template vs optional model in benchmark A2. A corpus with no relevant evidence must decline rather than fabricate. No automatic edits or execution in any search mode.

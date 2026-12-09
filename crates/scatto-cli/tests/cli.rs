@@ -3583,7 +3583,13 @@ fn bundled_recipe_programs_compile_and_run_offline() {
     );
     assert_eq!(report["truncated"], false);
     let entries = report["recipes"].as_array().unwrap();
-    assert!(entries.len() >= 3);
+    for id in [
+        "json/typed-round-trip",
+        "http/get-timeout",
+        "sqlite/parameterized-query",
+    ] {
+        assert!(entries.iter().any(|entry| entry["id"] == id), "{id}");
+    }
 
     for recipe in entries {
         let id = recipe["id"].as_str().unwrap();
@@ -3603,12 +3609,12 @@ fn bundled_recipe_programs_compile_and_run_offline() {
             row["verification"]["current_target_verified"],
             VERIFIED_RECIPE_TARGET
         );
-        assert_eq!(
-            row["verification"]["fixture"],
-            "crates/scatto-cli/tests/cli.rs#bundled_recipe_programs_compile_and_run_offline"
-        );
-        assert_eq!(row["dependencies"], serde_json::json!([]));
-        assert_eq!(files["run_arguments"], serde_json::json!(["run"]));
+        let arguments = files["run_arguments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|argument| argument.as_str().unwrap())
+            .collect::<Vec<_>>();
         let project = TempProject::new(id.rsplit('/').next().unwrap());
         project.write("scatto.toml", files["manifest"].as_str().unwrap());
         project.source(files["source"].as_str().unwrap());
@@ -3618,18 +3624,80 @@ fn bundled_recipe_programs_compile_and_run_offline() {
             "{id}: {}",
             String::from_utf8_lossy(&checked.stderr)
         );
-        let run = project.command(&["run"]);
-        assert!(
-            run.status.success(),
-            "{id}: {}",
-            String::from_utf8_lossy(&run.stderr)
-        );
-        assert!(run.stderr.is_empty(), "{id}");
+        if id == "http/get-timeout" {
+            assert_eq!(
+                row["dependencies"],
+                serde_json::json!(["scatto-net-adapter"])
+            );
+            assert_eq!(
+                row["verification"]["fixture"],
+                "crates/scatto-conformance/tests/native_http.rs#bundled_http_recipe_handles_success_and_timeout"
+            );
+            assert_eq!(
+                arguments,
+                [
+                    "run",
+                    "--allow",
+                    "network",
+                    "--allow",
+                    "env",
+                    "--",
+                    "https://example.com/"
+                ]
+            );
+            if let Some(adapter) = std::env::var_os("SCATTO_NET_ADAPTER_ARCHIVE") {
+                let run = project.command_with_os_env(
+                    &arguments[..5],
+                    &[("SCATTO_NET_ADAPTER_ARCHIVE", adapter)],
+                );
+                assert!(run.status.success(), "{run:?}");
+                assert!(run.stderr.is_empty(), "{run:?}");
+                assert_eq!(run.stdout, b"usage: pass an HTTPS URL\n");
+            }
+            continue;
+        }
         assert_eq!(
-            run.stdout,
-            files["expected_stdout"].as_str().unwrap().as_bytes(),
-            "{id}"
+            row["verification"]["fixture"],
+            "crates/scatto-cli/tests/cli.rs#bundled_recipe_programs_compile_and_run_offline"
         );
+        let sqlite = id == "sqlite/parameterized-query";
+        if sqlite {
+            assert_eq!(
+                row["dependencies"],
+                serde_json::json!(["scatto-sqlite-adapter"])
+            );
+            fs::create_dir(project.root.join("data")).unwrap();
+        } else {
+            assert_eq!(row["dependencies"], serde_json::json!([]));
+            assert_eq!(arguments, ["run"]);
+        }
+        for _ in 0..if sqlite { 2 } else { 1 } {
+            let run = if sqlite {
+                project.command_with_os_env(
+                    &arguments,
+                    &[(
+                        "SCATTO_SQLITE_ADAPTER_ARCHIVE",
+                        sqlite_adapter_archive().as_os_str().to_owned(),
+                    )],
+                )
+            } else {
+                project.command(&arguments)
+            };
+            assert!(
+                run.status.success(),
+                "{id}: {}",
+                String::from_utf8_lossy(&run.stderr)
+            );
+            assert!(run.stderr.is_empty(), "{id}");
+            assert_eq!(
+                run.stdout,
+                files["expected_stdout"].as_str().unwrap().as_bytes(),
+                "{id}"
+            );
+        }
+        if sqlite {
+            assert!(project.root.join("data/scores.sqlite").is_file());
+        }
     }
 }
 
@@ -6353,6 +6421,9 @@ fn unified_search_and_ask_cite_only_matching_verified_recipes() {
         ("toml defaults", "config/toml-defaults"),
         ("TASK/CONFIGURED-DELAY", "task/configured-delay"),
         ("ripulisci riga log", "text/cleanup"),
+        ("typed json", "json/typed-round-trip"),
+        ("http timeout", "http/get-timeout"),
+        ("parameterized sqlite query", "sqlite/parameterized-query"),
     ] {
         let report = project.command_at(
             &outside,

@@ -1,0 +1,26 @@
+import std.array
+import std.io
+import std.sql
+import std.sqlite
+
+fn store_score() -> Result < Int, DbError > effects [Database, FileRead, FileWrite] {
+    using database = (sqlite.open_readwrite("./data/scores.sqlite"))?
+    let empty: Array < SqlValue > = array.empty()
+    let _created = sqlite.execute(database, "CREATE TABLE IF NOT EXISTS scores (id INTEGER PRIMARY KEY, score INTEGER NOT NULL)", empty)?
+    let key = array.push(empty, sql.int_value(1))
+    let parameters = array.push(key, sql.int_value(42))
+    let _written = sqlite.execute(database, "INSERT OR REPLACE INTO scores (id, score) VALUES (?1, ?2)", parameters)?
+    return sqlite.query_int(database, "SELECT score FROM scores WHERE id = ?1", key)
+}
+
+fn main() -> Unit effects [Console, Database, FileRead, FileWrite] {
+    let valid = match store_score() {
+        Ok(value) => value == 42,
+        Err(_) => false,
+    }
+    if !valid {
+        io.print("sqlite: unable to read the stored score")
+        return
+    }
+    io.print_int(42)
+}

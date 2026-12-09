@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use crate::{COMPILER_VERSION, EDITION, EXIT_INTERNAL, EXIT_USAGE, TARGET, discovery, semantic};
 
 const VERIFIED_TARGETS: &[&str] = &["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"];
-pub(crate) const VERIFICATION_FIXTURE: &str =
+const LOCAL_FIXTURE: &str =
     "crates/scatto-cli/tests/cli.rs#bundled_recipe_programs_compile_and_run_offline";
 const MAX_ID_BYTES: usize = 128;
 
@@ -19,10 +19,34 @@ pub(crate) struct Recipe {
     source: &'static str,
     manifest: &'static str,
     expected_stdout: &'static str,
+    invocation: Invocation,
+}
+
+struct Invocation {
+    dependencies: &'static [&'static str],
+    arguments: &'static [&'static str],
+    fixture: &'static str,
+}
+
+const LOCAL_RUN: Invocation = Invocation {
+    dependencies: &[],
+    arguments: &["run"],
+    fixture: LOCAL_FIXTURE,
+};
+
+impl Recipe {
+    pub(crate) fn verification_fixture(&self) -> &'static str {
+        self.invocation.fixture
+    }
 }
 
 macro_rules! example {
     ($id:literal, $dir:literal, $title:literal, $summary:literal, $keywords:literal, $effects:expr, $stdout:literal) => {
+        example!(
+            $id, $dir, $title, $summary, $keywords, $effects, $stdout, LOCAL_RUN
+        )
+    };
+    ($id:literal, $dir:literal, $title:literal, $summary:literal, $keywords:literal, $effects:expr, $stdout:literal, $invocation:expr) => {
         Recipe {
             id: $id,
             title: $title,
@@ -41,6 +65,7 @@ macro_rules! example {
                 "/scatto.toml"
             )),
             expected_stdout: $stdout,
+            invocation: $invocation,
         }
     };
 }
@@ -54,6 +79,57 @@ const CATALOG: &[Recipe] = &[
         "parse read schema configuration settings validate apply default defaults missing config strict reject unknown toml configurazione schema valida validare imposta applica valori predefiniti mancanti",
         &["Console"],
         "normalized:\nfalse\n250\nsource:\nfalse\ntimeout absent\n"
+    ),
+    example!(
+        "http/get-timeout",
+        "http-get-timeout",
+        "Make an HTTPS GET request with a timeout",
+        "Bound the request to one second and the body to 8192 bytes. Handle HttpError.Timeout separately from HTTP 200 and other failures.",
+        "http https get fetch request requests timeout timeouts deadline handle bounded body tls network reply response richiesta richieste rete scarica gestione gestire",
+        &["Console", "Env", "Network", "Task"],
+        "http-ok\n",
+        Invocation {
+            dependencies: &["scatto-net-adapter"],
+            arguments: &[
+                "run",
+                "--allow",
+                "network",
+                "--allow",
+                "env",
+                "--",
+                "https://example.com/"
+            ],
+            fixture: "crates/scatto-conformance/tests/native_http.rs#bundled_http_recipe_handles_success_and_timeout",
+        }
+    ),
+    example!(
+        "json/typed-round-trip",
+        "typed-json",
+        "Decode and encode typed JSON records",
+        "Decode a JSON object into a record, round-trip it, and check the field path on an invalid value.",
+        "json typed type record records encode encoding decode decoding parse schema round trip roundtrip serialize deserialize field validate decode error tipizzato tipizzata codifica decodifica converti record",
+        &["Console"],
+        "typed-json-ok\n"
+    ),
+    example!(
+        "sqlite/parameterized-query",
+        "sqlite-parameterized",
+        "Write and query SQLite with bound parameters",
+        "Create the data directory first. Insert a score with bound SQL parameters, read it back as an Int, and close the connection with using.",
+        "sqlite sql database local create table insert read write parameter parameters parameterized bind bound query queries select prepared locale dati tabella inserisci leggi scrivi parametri interroga",
+        &["Console", "Database", "FileRead", "FileWrite"],
+        "42\n",
+        Invocation {
+            dependencies: &["scatto-sqlite-adapter"],
+            arguments: &[
+                "run",
+                "--allow",
+                "filesystem_read",
+                "--allow",
+                "filesystem_write"
+            ],
+            fixture: LOCAL_FIXTURE,
+        }
     ),
     example!(
         "task/configured-delay",
@@ -236,9 +312,9 @@ impl Recipe {
             "summary": self.summary,
             "source_ref": self.source_ref,
             "effects": self.effects,
-            "dependencies": [],
+            "dependencies": self.invocation.dependencies,
             "verification": {
-                "fixture": VERIFICATION_FIXTURE,
+                "fixture": self.verification_fixture(),
                 "targets": VERIFIED_TARGETS,
                 "current_target_verified": VERIFIED_TARGETS.contains(&TARGET),
             },
@@ -248,7 +324,7 @@ impl Recipe {
                 "manifest": self.manifest,
                 "source": self.source,
                 "expected_stdout": self.expected_stdout,
-                "run_arguments": ["run"],
+                "run_arguments": self.invocation.arguments,
             });
         }
         value
@@ -291,6 +367,22 @@ pub(crate) fn run(
             )?;
         }
         if let Some(project) = recipe.get("project") {
+            if let Some(dependencies) = recipe["dependencies"].as_array()
+                && !dependencies.is_empty()
+            {
+                let dependencies = dependencies
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>();
+                writeln!(stdout, "  Requires: {}", dependencies.join(", "))?;
+            }
+            if let Some(arguments) = project["run_arguments"].as_array() {
+                let arguments = arguments
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>();
+                writeln!(stdout, "  Run: scatto {}", arguments.join(" "))?;
+            }
             for (label, key) in [
                 ("scatto.toml", "manifest"),
                 ("src/main.sctt", "source"),

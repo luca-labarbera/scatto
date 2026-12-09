@@ -580,7 +580,7 @@ fn recipe_results(query: &str) -> impl Iterator<Item = SearchItem> {
                 .iter()
                 .map(|effect| (*effect).into())
                 .collect(),
-            verified_fixture: Some(recipes::VERIFICATION_FIXTURE.to_owned()),
+            verified_fixture: Some(recipe.verification_fixture().to_owned()),
             score,
         })
 }

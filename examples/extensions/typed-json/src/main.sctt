@@ -1,0 +1,35 @@
+import std.io
+import std.json
+
+pub struct Ticket {
+    pub id: Int,
+    pub title: String,
+    pub note: Option < String >,
+}
+
+fn round_trip(input: String) -> Result < Ticket, JsonError > {
+    let ticket = json.decode < Ticket > (input)?
+    let encoded = json.encode < Ticket > (ticket)?
+    return json.decode < Ticket > (encoded)
+}
+
+fn main() -> Unit effects [Console] {
+    let round_trip_ok = match round_trip("{\"id\":7,\"title\":\"Ship it\",\"note\":null}") {
+        Ok(ticket) => ticket.id == 7 && ticket.title == "Ship it" && ticket.note == None,
+        Err(_) => false,
+    }
+    if !round_trip_ok {
+        io.print("typed-json: round-trip failed")
+        return
+    }
+    let invalid = json.decode < Ticket > ("{\"id\":\"seven\",\"title\":\"Ship it\",\"note\":null}")
+    let wrong_type_at_id = match invalid {
+        Err(JsonError.WrongType(path)) => path == "/id",
+        _ => false,
+    }
+    if !wrong_type_at_id {
+        io.print("typed-json: wrong-type path missing")
+        return
+    }
+    io.print("typed-json-ok")
+}

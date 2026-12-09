@@ -230,6 +230,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D232 | IMPLEMENTED | [ADR 0196](../adr/0196-be03-array-contains.md) adds pure `std.array.contains` over equality-capable elements using existing MIR and runtime operations. |
 | D233 | IMPLEMENTED | [ADR 0197](../adr/0197-be03-map-and-integer-iteration.md) enables direct insertion-order Map iteration and contextual half-open Int ranges. The Map iterator uses ABI 0.62.0 and ranges use existing MIR. |
 | D240 | IMPLEMENTED | [ADR 0204](../adr/0204-verified-recipes-in-search-and-ask.md) adds target-verified bundled recipes to shared CLI and MCP search and ask. Search v1 exposes source, effects and fixture evidence. Ask directs users to the exact read-only recipe lookup. |
+| D244 | IMPLEMENTED | [ADR 0208](../adr/0208-bundled-json-http-sqlite-recipes.md) adds bundled typed JSON, HTTPS timeout and parameterized SQLite recipes with native fixture evidence and invocation arguments. |
 
 D064 implementation note: the first slice now also rejects live `using`
 resources across `await`, rejects resource-bearing async payloads, validates
