@@ -8972,6 +8972,44 @@ cargo test --locked --offline -p scatto-build --test native_adapter_abi -- --noc
 Scatto source wrappers and richer types in the binding plan remain
 separate X3.11 stages.
 
+## X3.12 bounded local process bridge (D241 / ADR 0205)
+
+`81704ed` adds [`std.process.call`](adr/0205-local-framed-process-bridge.md)
+on runtime ABI 0.63.0. The restricted launcher pins project-approved
+executables, and the runtime checks the staged bytes before launching a
+private worker. The v1 handshake verifies the interface and negotiates
+frame limits. Typed application payloads use the existing ServiceContract
+JSON codecs, and the task returns a closed process error with exit status
+and remote detail when available. Owned groups are terminated and reaped
+on timeout and task cancellation.
+
+On `6a67bdd`, 25 focused Rust tests and the five release asset script
+tests passed on macOS arm64 with Rust 1.97.1. The three end-to-end CLI
+tests covered the example's typed I64 round trip, manifest and operator
+grants, malformed frames, negotiated limits, stderr bounds, remote
+errors, exit status, and timeout and cancellation with PID and descendant
+cleanup. The runtime, MIR, checker, roots and ABI metadata checks,
+scoped Clippy, formatting and Markdown links passed. The same three CLI
+tests passed on OrbStack-emulated Linux x86_64 with Rust 1.97.1 and
+`--network none`.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-cli --test process_bridge
+./scripts/cargo test --locked --offline -p scatto-runtime --lib process_bridge::transport
+./scripts/cargo test --locked --offline -p scatto-runtime --test p_ticket_docs p7_classification_covers_the_complete_native_inventory -- --exact
+./scripts/cargo test --locked --offline -p scatto-types -p scatto-mir --test x3_12
+./scripts/cargo test --locked --offline -p scatto-cranelift --lib process_call_roots_both_result_variants_and_imports_the_runtime
+./scripts/cargo test --locked --offline -p scatto-conformance --lib
+./scripts/cargo clippy --locked --offline -p scatto-runtime -p scatto-build -p scatto-cli --all-targets -- -D warnings
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+python3 scripts/test_prepare_release_assets.py
+```
+
+See the [working example](examples/extensions/process-bridge/README.md)
+and [maturity plan](docs/implementation/10-maturity-plan.md) for the next
+catalog, project and operations acceptance gates.
+
 ## X3.13 JSON arrays and scalar decoding — IN PROGRESS
 
 Owner-approved ADR 0135/D173 and ADR 0137/D175 add pure access to arrays,
