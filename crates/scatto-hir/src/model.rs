@@ -216,6 +216,7 @@ pub enum Constructor {
     HtmlError(HtmlErrorVariant),
     RegexError(RegexErrorVariant),
     CompressError(CompressErrorVariant),
+    ProcessError(ProcessErrorVariant),
     HttpError(HttpErrorVariant),
     PathError(PathErrorVariant),
     TaskError(TaskErrorVariant),
@@ -621,6 +622,53 @@ impl CompressErrorVariant {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u32)]
+pub enum ProcessErrorVariant {
+    Denied = 0,
+    InvalidRequest = 1,
+    Limit = 2,
+    Timeout = 3,
+    Cancelled = 4,
+    Protocol = 5,
+    Spawn = 6,
+    Exit = 7,
+    Remote = 8,
+}
+
+impl ProcessErrorVariant {
+    pub const ALL: [Self; 9] = [
+        Self::Denied,
+        Self::InvalidRequest,
+        Self::Limit,
+        Self::Timeout,
+        Self::Cancelled,
+        Self::Protocol,
+        Self::Spawn,
+        Self::Exit,
+        Self::Remote,
+    ];
+
+    pub const fn index(self) -> u32 {
+        self as u32
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "Denied" => Some(Self::Denied),
+            "InvalidRequest" => Some(Self::InvalidRequest),
+            "Limit" => Some(Self::Limit),
+            "Timeout" => Some(Self::Timeout),
+            "Cancelled" => Some(Self::Cancelled),
+            "Protocol" => Some(Self::Protocol),
+            "Spawn" => Some(Self::Spawn),
+            "Exit" => Some(Self::Exit),
+            "Remote" => Some(Self::Remote),
+            _ => None,
+        }
+    }
+}
+
 impl RegexErrorVariant {
     pub const ALL: [Self; 6] = [
         Self::InvalidPattern,
@@ -992,6 +1040,7 @@ pub enum BuiltinModule {
     StdSql,
     StdSqlite,
     StdCompress,
+    StdProcess,
 }
 
 impl BuiltinModule {
@@ -1018,6 +1067,7 @@ impl BuiltinModule {
             Self::StdSql => "std.sql",
             Self::StdSqlite => "std.sqlite",
             Self::StdCompress => "std.compress",
+            Self::StdProcess => "std.process",
         }
     }
 
@@ -1044,6 +1094,7 @@ impl BuiltinModule {
             "std.sql" => Some(Self::StdSql),
             "std.sqlite" => Some(Self::StdSqlite),
             "std.compress" => Some(Self::StdCompress),
+            "std.process" => Some(Self::StdProcess),
             _ => None,
         }
     }
@@ -1067,6 +1118,7 @@ pub enum BuiltinFunction {
     TimeMonotonicMs,
     TimeUnixMs,
     TimeSleep,
+    ProcessCall,
     RandomSecureBytes,
     JsonParse,
     JsonDecode,
@@ -1264,6 +1316,7 @@ impl BuiltinFunction {
         Self::TimeMonotonicMs,
         Self::TimeUnixMs,
         Self::TimeSleep,
+        Self::ProcessCall,
         Self::RandomSecureBytes,
         Self::JsonParse,
         Self::JsonDecode,
@@ -1457,6 +1510,7 @@ impl BuiltinFunction {
             Self::TimeMonotonicMs => "monotonic_ms",
             Self::TimeUnixMs => "unix_ms",
             Self::TimeSleep => "sleep",
+            Self::ProcessCall => "call",
             Self::RandomSecureBytes => "secure_bytes",
             Self::JsonParse => "parse",
             Self::JsonDecode => "decode",
@@ -1647,6 +1701,7 @@ impl BuiltinFunction {
             | Self::NumericCheckedDiv
             | Self::NumericToI32 => BuiltinModule::StdNum,
             Self::TimeMonotonicMs | Self::TimeUnixMs | Self::TimeSleep => BuiltinModule::StdTime,
+            Self::ProcessCall => BuiltinModule::StdProcess,
             Self::RandomSecureBytes => BuiltinModule::StdRandom,
             Self::JsonParse
             | Self::JsonDecode
@@ -1857,6 +1912,13 @@ impl BuiltinFunction {
             Self::NumericToI32 => &[Type::Int],
             Self::TimeMonotonicMs | Self::TimeUnixMs => &[],
             Self::TimeSleep => &[Type::Int],
+            Self::ProcessCall => &[
+                Type::String,
+                Type::String,
+                Type::String,
+                Type::String,
+                Type::Int,
+            ],
             Self::RandomSecureBytes => &[Type::Int],
             Self::JsonParse
             | Self::JsonDecode
@@ -2062,6 +2124,7 @@ impl BuiltinFunction {
             | Self::NumericCheckedDiv => Type::IntNumericResult,
             Self::NumericToI32 => Type::I32NumericResult,
             Self::TimeMonotonicMs | Self::TimeUnixMs => Type::Int,
+            Self::ProcessCall => Type::ProcessCallTask,
             Self::RandomSecureBytes => Type::BytesRandomResult,
             Self::JsonParse | Self::JsonField | Self::JsonArrayGet => Type::JsonValueResult,
             Self::JsonNull
@@ -2285,6 +2348,7 @@ impl BuiltinFunction {
             | Self::TestAssertBool => &[],
             Self::TimeMonotonicMs | Self::TimeUnixMs => &[Effect::Clock],
             Self::TimeSleep => &[Effect::Clock, Effect::Task],
+            Self::ProcessCall => &[Effect::Process, Effect::Task],
             Self::RandomSecureBytes => &[Effect::Random],
             Self::JsonParse
             | Self::JsonDecode
@@ -2500,6 +2564,7 @@ impl BuiltinFunction {
             (BuiltinModule::StdTime, "monotonic_ms") => Some(Self::TimeMonotonicMs),
             (BuiltinModule::StdTime, "unix_ms") => Some(Self::TimeUnixMs),
             (BuiltinModule::StdTime, "sleep") => Some(Self::TimeSleep),
+            (BuiltinModule::StdProcess, "call") => Some(Self::ProcessCall),
             (BuiltinModule::StdRandom, "secure_bytes") => Some(Self::RandomSecureBytes),
             (BuiltinModule::StdJson, "parse") => Some(Self::JsonParse),
             (BuiltinModule::StdJson, "decode") => Some(Self::JsonDecode),

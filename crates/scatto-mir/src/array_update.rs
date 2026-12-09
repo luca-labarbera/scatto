@@ -304,6 +304,7 @@ fn unique_push_element_is_copyable(program: &Program, element: crate::Type) -> b
             | TypeKind::HtmlError
             | TypeKind::RegexError
             | TypeKind::CompressError
+            | TypeKind::ProcessError
             | TypeKind::PathError
             | TypeKind::TaskError
             | TypeKind::Opaque(_) => true,

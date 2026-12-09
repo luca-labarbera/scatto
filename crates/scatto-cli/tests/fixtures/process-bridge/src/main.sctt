@@ -1,0 +1,94 @@
+import std.io
+import std.json
+import std.process
+import std.task
+
+type ProcessOutcome = Result < String, (ProcessError, Int, String) >
+
+pub struct RemoteError {
+    pub code: String,
+    pub message: String,
+    pub retryable: Bool,
+}
+
+fn digest() -> String {
+    return "a0d23fb56ff078f8b5bef9bf52963e979660056e1e39160a0223526ffe853b05"
+}
+
+fn expect_error(outcome: ProcessOutcome, expected: ProcessError, exit_status: Int) -> Bool {
+    return match outcome {
+        Err((error, status, detail)) => error == expected && status == exit_status && detail == "",
+        Ok(_) => false,
+    }
+}
+
+fn inspect_remote(outcome: ProcessOutcome) -> Bool {
+    let detail = match outcome {
+        Err((ProcessError.Remote, 0, body)) => body,
+        _ => "",
+    }
+    let decoded = json.decode_service_request < RemoteError > (detail)
+    return match decoded {
+        Ok(error) => error.code == "bad-input" && error.message == "request rejected" && !error.retryable,
+        Err(_) => false,
+    }
+}
+
+fn reaped(outcome: ProcessOutcome) -> Bool {
+    return match outcome {
+        Ok(body) => body == "null",
+        Err(_) => false,
+    }
+}
+
+fn report(name: String, passed: Bool) -> Unit effects [Console] {
+    if passed {
+        io.print(name)
+    } else {
+        io.print("failure")
+        io.print(name)
+    }
+}
+
+async fn main() -> Unit effects [Console, Process, Task] {
+    let denied = await process.call("./unlisted-worker", digest(), "transform", "null", 2000)
+    report("denied", expect_error(denied, ProcessError.Denied, 0))
+
+    let invalid = await process.call("./worker", digest(), "transform", "{\"value\":1,\"value\":2}", 2000)
+    report("invalid-request", expect_error(invalid, ProcessError.InvalidRequest, 0))
+
+    let malformed = await process.call("./worker", digest(), "malformed", "null", 2000)
+    report("malformed", expect_error(malformed, ProcessError.Protocol, 0))
+
+    let oversized = await process.call("./worker", digest(), "oversized", "null", 2000)
+    report("oversized", expect_error(oversized, ProcessError.Limit, 0))
+
+    let polluted = await process.call("./worker", digest(), "polluted", "null", 2000)
+    report("polluted", expect_error(polluted, ProcessError.Protocol, 0))
+
+    let wrong_hash = await process.call("./worker", digest(), "wrong_hash", "null", 2000)
+    report("wrong-hash", expect_error(wrong_hash, ProcessError.Protocol, 0))
+
+    let stderr_limit = await process.call("./worker", digest(), "stderr_limit", "null", 2000)
+    report("stderr-limit", expect_error(stderr_limit, ProcessError.Limit, 0))
+
+    let remote = await process.call("./worker", digest(), "remote", "null", 2000)
+    report("remote", inspect_remote(remote))
+
+    let exited = await process.call("./worker", digest(), "exit", "null", 2000)
+    report("exit", expect_error(exited, ProcessError.Exit, 17))
+
+    let timed_out = await process.call("./worker", digest(), "timeout", "null", 1500)
+    report("timeout", expect_error(timed_out, ProcessError.Timeout, 0))
+    let timeout_cleanup = await process.call("./worker", digest(), "reap_timeout", "null", 2000)
+    report("timeout-reaped", reaped(timeout_cleanup))
+
+    let cancelled = await task.timeout(process.call("./worker", digest(), "cancel", "null", 10000), 1500)
+    let cancellation = match cancelled {
+        Err(TaskError.Timeout) => true,
+        _ => false,
+    }
+    report("cancelled", cancellation)
+    let cancellation_cleanup = await process.call("./worker", digest(), "reap_cancel", "null", 2000)
+    report("cancel-reaped", reaped(cancellation_cleanup))
+}

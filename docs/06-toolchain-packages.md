@@ -69,10 +69,17 @@ grant are both required.
 The test runner applies the same class policy without a grant flag. Child
 processes inherit no ambient environment except `SCATTO_GC_STRESS`. This is not
 an OS sandbox. M3.5 canonical root enforcement currently covers read and
-directory-rooted atomic-write adapters; environment, process and network
+directory-rooted atomic-write adapters; environment and network
 resource strings remain staged. `Clock` and `Random` also have no manifest
 capability token in the closed permission table; their source APIs require the
 declared effect but no operator grant.
+
+X3.12 enforces `process` for `std.process.call`. The restricted launcher
+requires an explicit grant and a project-relative executable in the
+manifest. After checking its native format and target, it passes its
+SHA-256 in the reserved runtime allowlist. The runtime verifies the exact
+bytes copied into a private directory before creating the child.
+See [the process bridge contract](../adr/0205-local-framed-process-bridge.md).
 
 M3.6 adds the first package-management path. `scatto add NAME@VERSION`,
 `remove`, `update`, `fetch` and `cache stats/limit/prune` are implemented.

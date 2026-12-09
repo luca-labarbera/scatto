@@ -10,7 +10,8 @@ Minimal prelude always available: primitive types, Option/Result constructors, t
 | `std.text`, `std.bytes` | M3 | UTF-8 validation, byte/scalar operations, search, encode/decode |
 | `std.array`, `std.map` | M3 | immutable API, checked index, deterministic iteration |
 | `std.fs`, `std.path` | M3 | typed path/handle; bounded read, atomic write, cleanup |
-| `std.env`, `std.process` | M3/4 | approved env/process, explicit args, no shell default |
+| `std.env` | M3.5 | approved environment values and program arguments |
+| `std.process` | X3.12 | explicitly granted project executables, lazy typed calls over bounded framed stdio |
 | `std.time`, `std.random` | M3 | monotonic vs wall clock, secure random, deterministic test adapters |
 | `std.time.sleep` | X3.18 | cancellable monotonic sleep in async functions via `await`, with Clock and Task effects |
 | `std.json` | M3 | bounded parser, encoder and typed construction over opaque `Value`, path-aware `JsonError`, typed access to object fields and arrays; generic codecs deferred |

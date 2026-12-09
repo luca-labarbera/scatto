@@ -337,6 +337,7 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
                 | Inst::HttpSessionOptions { result, .. }
                 | Inst::HttpWithRedirectOrigin { result, .. }
                 | Inst::HttpRequest { result, .. }
+                | Inst::ProcessCall { result, .. }
                 | Inst::HttpValue { result, .. }
                 | Inst::HttpBody { result, .. }
                 | Inst::HttpClose { result, .. }

@@ -472,6 +472,10 @@ pub enum Inst {
         stream: bool,
         payload: Type,
     },
+    ProcessCall {
+        result: ValueId,
+        arguments: [ValueId; 5],
+    },
     HttpValue {
         result: ValueId,
         builtin: scatto_hir::BuiltinFunction,

@@ -2547,6 +2547,16 @@ impl<'a> FunctionLowerer<'a> {
                             cookie_jar: *cookie_jar,
                         })
                     }
+                    CallTarget::Builtin(BuiltinFunction::ProcessCall) => {
+                        let arguments = values.try_into().map_err(|_| {
+                            self.invalid(
+                                "process.call requires five arguments",
+                                Some(expression.span.clone()),
+                            )
+                        })?;
+                        let result = self.new_value();
+                        self.emit_value(Inst::ProcessCall { result, arguments })
+                    }
                     CallTarget::Builtin(BuiltinFunction::HttpWithRedirectOrigin) => {
                         let [options, origin] = values.as_slice() else {
                             return Err(self.invalid(
@@ -3514,6 +3524,10 @@ impl<'a> FunctionLowerer<'a> {
                 0..=1 => Ok(Vec::new()),
                 _ => Err(self.invalid("invalid CompressError tag during MIR lowering", None)),
             },
+            scatto_hir::TypeKind::ProcessError => match tag {
+                0..=scatto_abi::process_bridge::PROCESS_REMOTE => Ok(Vec::new()),
+                _ => Err(self.invalid("invalid ProcessError tag during MIR lowering", None)),
+            },
             scatto_hir::TypeKind::HtmlError => match tag {
                 4 => Ok(vec![Type::Int]),
                 0..=3 | 5..=7 => Ok(Vec::new()),
@@ -3811,6 +3825,7 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::HttpSessionOptions { result, .. }
             | Inst::HttpWithRedirectOrigin { result, .. }
             | Inst::HttpRequest { result, .. }
+            | Inst::ProcessCall { result, .. }
             | Inst::HttpValue { result, .. }
             | Inst::HttpBody { result, .. }
             | Inst::HttpClose { result, .. }
@@ -4027,6 +4042,7 @@ fn constructor_tag(constructor: Constructor) -> u32 {
         Constructor::TomlSchemaError(variant) => variant.index(),
         Constructor::RegexError(variant) => variant.index(),
         Constructor::CompressError(variant) => variant.index(),
+        Constructor::ProcessError(variant) => variant.index(),
         Constructor::HtmlError(variant) => variant.index(),
         Constructor::HttpError(variant) => variant.index(),
         Constructor::DbError(variant) => variant.index(),

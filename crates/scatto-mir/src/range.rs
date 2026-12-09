@@ -1188,6 +1188,7 @@ fn instruction_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::TestAssertBool { result, .. }
         | Inst::TaskCreate { result, .. }
         | Inst::HttpRequest { result, .. }
+        | Inst::ProcessCall { result, .. }
         | Inst::HttpValue { result, .. }
         | Inst::HttpBody { result, .. }
         | Inst::HttpClose { result, .. }

@@ -1132,7 +1132,7 @@ fn stage_pinned_native_archives(
     Ok(staged)
 }
 
-fn open_pinned_source(path: &Path) -> io::Result<File> {
+pub(crate) fn open_pinned_source(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(unix)]

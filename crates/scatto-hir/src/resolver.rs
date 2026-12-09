@@ -13,10 +13,10 @@ use crate::{
     DbErrorVariant, ElseBranch, EnvErrorVariant, FsErrorVariant, HirBlock, HirExpr, HirExprKind,
     HirFieldInit, HirMatchArm, HirPattern, HirPatternKind, HirStmt, HoleId, HtmlErrorVariant,
     HttpErrorVariant, IndexErrorVariant, JsonErrorVariant, LocalBinding, LocalId, LocalKind,
-    ModuleId, ModuleTarget, NumericErrorVariant, Parameter, PathErrorVariant, RandomErrorVariant,
-    RegexErrorVariant, ServerActionVariant, ServerErrorVariant, ServerMethodVariant,
-    TaskErrorVariant, TextErrorVariant, TomlErrorVariant, TomlSchemaErrorVariant, Type, UnaryOp,
-    ValueRef, Visibility,
+    ModuleId, ModuleTarget, NumericErrorVariant, Parameter, PathErrorVariant, ProcessErrorVariant,
+    RandomErrorVariant, RegexErrorVariant, ServerActionVariant, ServerErrorVariant,
+    ServerMethodVariant, TaskErrorVariant, TextErrorVariant, TomlErrorVariant,
+    TomlSchemaErrorVariant, Type, UnaryOp, ValueRef, Visibility,
 };
 
 pub(crate) fn resolve_bodies(
@@ -1014,6 +1014,11 @@ impl<'a, 'd> Resolver<'a, 'd> {
                 && let Some(variant) = CompressErrorVariant::from_name(&parts.segments[1].text)
             {
                 return Some(Constructor::CompressError(variant));
+            }
+            if first == "ProcessError"
+                && let Some(variant) = ProcessErrorVariant::from_name(&parts.segments[1].text)
+            {
+                return Some(Constructor::ProcessError(variant));
             }
             if first == "HttpError"
                 && let Some(variant) = HttpErrorVariant::from_name(&parts.segments[1].text)

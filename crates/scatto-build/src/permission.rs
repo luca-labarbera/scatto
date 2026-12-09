@@ -651,7 +651,87 @@ pub(crate) fn restricted_execution_command(
             endpoints.len().to_string(),
         );
     }
+    if policy.grants(Capability::Process) && manifest.permissions().requested(Capability::Process) {
+        let allowlist =
+            process_allowlist(root, manifest.permissions().values(Capability::Process))?;
+        command.env(scatto_abi::process_bridge::PROCESS_ALLOWLIST_ENV, allowlist);
+    }
     Ok(command)
+}
+
+fn process_allowlist(root: &Path, paths: &[String]) -> Result<String, BuildError> {
+    use std::io::Read;
+
+    use scatto_abi::process_bridge::{MAX_PROCESS_EXECUTABLE_BYTES, MAX_PROCESS_POLICY_BYTES};
+
+    use crate::adapter_manifest::{NativeAdapterTarget, sha256_bytes, validate_native_executable};
+
+    let invalid = |path: &Path, reason: String| BuildError::Io {
+        operation: "authorize process bridge executable",
+        path: path.to_path_buf(),
+        source: io::Error::other(reason),
+    };
+    let target = crate::packages::native_adapter_host_target()
+        .and_then(NativeAdapterTarget::parse)
+        .ok_or_else(|| {
+            invalid(
+                root,
+                "this host has no process bridge executable profile".to_owned(),
+            )
+        })?;
+    let root = root
+        .canonicalize()
+        .map_err(|error| invalid(root, error.to_string()))?;
+    let mut allowlist = BTreeMap::new();
+    for relative in paths {
+        let path = root.join(relative);
+        let resolved = path
+            .canonicalize()
+            .map_err(|error| invalid(&path, error.to_string()))?;
+        if resolved != path || !resolved.starts_with(&root) {
+            return Err(invalid(
+                &path,
+                "use a regular project executable without symlinks".to_owned(),
+            ));
+        }
+        let file = crate::project::open_pinned_source(&path)
+            .map_err(|error| invalid(&path, error.to_string()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let metadata = file
+                .metadata()
+                .map_err(|error| invalid(&path, error.to_string()))?;
+            if metadata.permissions().mode() & 0o111 == 0 {
+                return Err(invalid(
+                    &path,
+                    "the project worker must be executable".to_owned(),
+                ));
+            }
+        }
+        let mut bytes = Vec::new();
+        file.take(MAX_PROCESS_EXECUTABLE_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|error| invalid(&path, error.to_string()))?;
+        if bytes.len() as u64 > MAX_PROCESS_EXECUTABLE_BYTES {
+            return Err(invalid(
+                &path,
+                "the process worker exceeds 256 MiB".to_owned(),
+            ));
+        }
+        validate_native_executable(&path, &bytes, target)
+            .map_err(|error| invalid(&path, error.to_string()))?;
+        allowlist.insert(relative, sha256_bytes(&bytes));
+    }
+    let encoded =
+        serde_json::to_string(&allowlist).map_err(|error| invalid(&root, error.to_string()))?;
+    if encoded.len() > MAX_PROCESS_POLICY_BYTES {
+        return Err(invalid(
+            &root,
+            "the process allowlist exceeds 32 KiB".to_owned(),
+        ));
+    }
+    Ok(encoded)
 }
 
 fn policy_error(

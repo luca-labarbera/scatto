@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "service": "example.Transform",
+  "methods": [
+    {
+      "name": "transform",
+      "params": {"record": {"name": "TransformRequest", "fields": [{"name": "value", "type": "I64"}]}},
+      "result": {"record": {"name": "TransformResponse", "fields": [{"name": "value", "type": "I64"}]}}
+    }
+  ]
+}

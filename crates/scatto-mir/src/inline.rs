@@ -725,6 +725,7 @@ fn infer_value_types(
                 Type::ResponseHttpResult
             }),
             Inst::HttpValue { builtin, .. } => Some(builtin.return_type()),
+            Inst::ProcessCall { .. } => Some(Type::ProcessCallTask),
             Inst::TimeSleep { payload, .. } => program.types.task_type(*payload),
             Inst::HttpStreamNext { .. } => program.types.task_type(Type::StreamChunkHttpResult),
             Inst::HttpStreamStatus { .. } => Some(Type::Int),
@@ -798,6 +799,7 @@ fn inst_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::HttpSessionOptions { result, .. }
         | Inst::HttpWithRedirectOrigin { result, .. }
         | Inst::HttpRequest { result, .. }
+        | Inst::ProcessCall { result, .. }
         | Inst::HttpValue { result, .. }
         | Inst::HttpBody { result, .. }
         | Inst::HttpClose { result, .. }
@@ -961,6 +963,7 @@ fn inst_uses(instruction: &Inst) -> Vec<ValueId> {
             args
         }
         Inst::HttpValue { arguments, .. } => arguments.clone(),
+        Inst::ProcessCall { arguments, .. } => arguments.to_vec(),
         Inst::HttpStreamNext {
             stream,
             max_chunk_bytes,
@@ -1190,6 +1193,7 @@ fn remap_instruction(mut instruction: Inst, remap: &BTreeMap<ValueId, ValueId>) 
             apply(options);
         }
         Inst::HttpValue { arguments, .. } => arguments.iter_mut().for_each(apply),
+        Inst::ProcessCall { arguments, .. } => arguments.iter_mut().for_each(apply),
         Inst::HttpStreamNext {
             stream,
             max_chunk_bytes,

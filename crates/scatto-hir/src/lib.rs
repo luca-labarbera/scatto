@@ -16,9 +16,9 @@ pub use model::{
     HirPatternKind, HirStmt, HirTypeDecl, HirVariant, HoleId, HtmlErrorVariant, HttpErrorVariant,
     IndexErrorVariant, JsonErrorVariant, LocalBinding, LocalId, LocalKind, ModuleId, ModuleSource,
     ModuleTarget, NumericErrorVariant, Parameter, ParameterMode, ParsedModuleSource,
-    PathErrorVariant, RandomErrorVariant, RefinementConstraint, RefinementOp, RefinementPredicate,
-    RefinementSubject, RegexErrorVariant, ServerActionVariant, ServerErrorVariant,
-    ServerMethodVariant, TaskErrorVariant, TextErrorVariant, TomlErrorVariant,
+    PathErrorVariant, ProcessErrorVariant, RandomErrorVariant, RefinementConstraint, RefinementOp,
+    RefinementPredicate, RefinementSubject, RegexErrorVariant, ServerActionVariant,
+    ServerErrorVariant, ServerMethodVariant, TaskErrorVariant, TextErrorVariant, TomlErrorVariant,
     TomlSchemaErrorVariant, TypeDeclKind, TypeParameter, UnaryOp, ValueRef, Visibility,
 };
 pub use path::{ModulePath, ModulePathError};

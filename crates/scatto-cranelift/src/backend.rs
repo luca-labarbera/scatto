@@ -357,6 +357,7 @@ struct RuntimeIds {
     http_response_header_values: FuncId,
     http_response_status: FuncId,
     http_request_task: FuncId,
+    process_call: FuncId,
     http_value: FuncId,
     http_body_task: FuncId,
     http_close: FuncId,
@@ -484,6 +485,7 @@ struct RuntimeRefs {
     http_response_header_values: FuncRef,
     http_response_status: FuncRef,
     http_request_task: FuncRef,
+    process_call: FuncRef,
     http_value: FuncRef,
     http_body_task: FuncRef,
     http_close: FuncRef,
@@ -975,6 +977,7 @@ fn define_async_poll(
                 .declare_func_in_func(runtime_ids.http_response_status, builder.func),
             http_request_task: module
                 .declare_func_in_func(runtime_ids.http_request_task, builder.func),
+            process_call: module.declare_func_in_func(runtime_ids.process_call, builder.func),
             http_value: module.declare_func_in_func(runtime_ids.http_value, builder.func),
             http_body_task: module.declare_func_in_func(runtime_ids.http_body_task, builder.func),
             http_close: module.declare_func_in_func(runtime_ids.http_close, builder.func),
@@ -1503,6 +1506,7 @@ fn collect_container_types(
         | TypeKind::HtmlError
         | TypeKind::RegexError
         | TypeKind::CompressError
+        | TypeKind::ProcessError
         | TypeKind::PathError
         | TypeKind::TaskError
         | TypeKind::Task(_)
@@ -1629,6 +1633,7 @@ fn prepare_function_roots(
     for block in &function.blocks {
         for instruction in &block.instructions {
             let payload = match instruction {
+                Inst::ProcessCall { .. } => Some(Type::ProcessTaskPayload),
                 Inst::HttpRequest { payload, .. }
                 | Inst::HttpStreamNext { payload, .. }
                 | Inst::HttpBody { payload, .. }
@@ -1644,7 +1649,7 @@ fn prepare_function_roots(
                 continue;
             }
             let data = root_descriptors.ids.get(&payload).ok_or_else(|| {
-                CodegenError::Internal("http task payload has no root descriptor".to_owned())
+                CodegenError::Internal("task payload has no root descriptor".to_owned())
             })?;
             descriptors
                 .entry(payload)
@@ -1824,6 +1829,9 @@ fn collect_function_root_types(
     }
     for block in &function.blocks {
         for instruction in &block.instructions {
+            if matches!(instruction, Inst::ProcessCall { .. }) {
+                types.insert(Type::ProcessTaskPayload, ());
+            }
             if let Inst::TaskCreate { payload, .. }
             | Inst::HttpRequest { payload, .. }
             | Inst::HttpStreamNext { payload, .. }
@@ -2281,6 +2289,7 @@ fn instruction_result_type(
             })?;
             (*result, ty)
         }
+        Inst::ProcessCall { result, .. } => (*result, Type::ProcessCallTask),
         Inst::HttpValue {
             result, builtin, ..
         } => (*result, builtin.return_type()),
@@ -2420,6 +2429,7 @@ fn contains_managed(program: &Program, layouts: &Layouts, ty: Type) -> Result<bo
         | TypeKind::HtmlError
         | TypeKind::RegexError
         | TypeKind::CompressError
+        | TypeKind::ProcessError
         | TypeKind::FsError
         | TypeKind::EnvError
         | TypeKind::RandomError
@@ -2600,6 +2610,7 @@ fn root_descriptor_node(
         | TypeKind::PathError
         | TypeKind::HtmlError
         | TypeKind::RegexError
+        | TypeKind::ProcessError
         | TypeKind::TaskError
         | TypeKind::Opaque(
             OpaqueKind::HttpError
@@ -2829,6 +2840,7 @@ fn layout_descriptor_node(
         | TypeKind::HtmlError
         | TypeKind::RegexError
         | TypeKind::CompressError
+        | TypeKind::ProcessError
         | TypeKind::PathError
         | TypeKind::TaskError
         | TypeKind::Opaque(
@@ -3183,6 +3195,7 @@ fn define_mir_function(
                 .declare_func_in_func(runtime_ids.http_response_status, builder.func),
             http_request_task: module
                 .declare_func_in_func(runtime_ids.http_request_task, builder.func),
+            process_call: module.declare_func_in_func(runtime_ids.process_call, builder.func),
             http_value: module.declare_func_in_func(runtime_ids.http_value, builder.func),
             http_body_task: module.declare_func_in_func(runtime_ids.http_body_task, builder.func),
             http_close: module.declare_func_in_func(runtime_ids.http_close, builder.func),
@@ -4365,7 +4378,7 @@ impl FunctionEmitter<'_, '_> {
                 } else {
                     zero
                 };
-                let descriptor = self.http_payload_descriptor(*payload)?;
+                let descriptor = self.task_payload_descriptor(*payload)?;
                 let call = self.builder.ins().call(
                     self.runtime_refs.http_request_task,
                     &[
@@ -4389,6 +4402,25 @@ impl FunctionEmitter<'_, '_> {
                     CodegenError::Internal("HTTP request Task type is missing".to_owned())
                 })?;
                 self.define(*result, MachineValue::Scalar(value), task_type)
+            }
+            Inst::ProcessCall {
+                result,
+                arguments: [executable, idl_sha256, method, request, timeout_ms],
+            } => {
+                let executable = self.scalar(*executable)?;
+                let idl_sha256 = self.scalar(*idl_sha256)?;
+                let method = self.scalar(*method)?;
+                let request = self.scalar(*request)?;
+                let timeout_ms = self.scalar(*timeout_ms)?;
+                let descriptor = self.task_payload_descriptor(Type::ProcessTaskPayload)?;
+                let call = self.builder.ins().call(
+                    self.runtime_refs.process_call,
+                    &[
+                        executable, idl_sha256, method, request, timeout_ms, descriptor,
+                    ],
+                );
+                let value = self.call_result(call)?;
+                self.define(*result, MachineValue::Scalar(value), Type::ProcessCallTask)
             }
             Inst::HttpValue {
                 result,
@@ -4460,7 +4492,7 @@ impl FunctionEmitter<'_, '_> {
                         scatto_mir::HttpBodyMode::Text => scatto_abi::HTTP_BODY_MODE_TEXT,
                     }),
                 );
-                let descriptor = self.http_payload_descriptor(*payload)?;
+                let descriptor = self.task_payload_descriptor(*payload)?;
                 let call = self.builder.ins().call(
                     self.runtime_refs.http_body_task,
                     &[response, max_bytes, mode_value, descriptor],
@@ -4527,7 +4559,7 @@ impl FunctionEmitter<'_, '_> {
                     .builder
                     .ins()
                     .func_addr(types::I64, self.runtime_refs.http_adapter_stream_next);
-                let descriptor = self.http_payload_descriptor(*payload)?;
+                let descriptor = self.task_payload_descriptor(*payload)?;
                 let call = self.builder.ins().call(
                     self.runtime_refs.http_stream_next_task,
                     &[stream, max_chunk_bytes, adapter_next, descriptor],
@@ -4870,7 +4902,7 @@ impl FunctionEmitter<'_, '_> {
             } => {
                 let options = self.scalar(*options)?;
                 let routes = self.scalar(*routes)?;
-                let descriptor = self.http_payload_descriptor(*payload)?;
+                let descriptor = self.task_payload_descriptor(*payload)?;
                 let submit = self
                     .builder
                     .ins()
@@ -4895,7 +4927,7 @@ impl FunctionEmitter<'_, '_> {
                 payload,
             } => {
                 let server = self.scalar(*server)?;
-                let descriptor = self.http_payload_descriptor(*payload)?;
+                let descriptor = self.task_payload_descriptor(*payload)?;
                 let submit = self
                     .builder
                     .ins()
@@ -4974,8 +5006,8 @@ impl FunctionEmitter<'_, '_> {
                     )
                 })?;
                 let descriptor = self.builder.ins().symbol_value(types::I64, descriptor);
-                let next_descriptor = self.http_payload_descriptor(*next_payload)?;
-                let reply_descriptor = self.http_payload_descriptor(*reply_payload)?;
+                let next_descriptor = self.task_payload_descriptor(*next_payload)?;
+                let reply_descriptor = self.task_payload_descriptor(*reply_payload)?;
                 let result_layout =
                     self.layouts
                         .layout(Type::ServerActionResult)
@@ -8117,7 +8149,7 @@ impl FunctionEmitter<'_, '_> {
         )))
     }
 
-    fn http_payload_descriptor(
+    fn task_payload_descriptor(
         &mut self,
         ty: Type,
     ) -> Result<cranelift_codegen::ir::Value, CodegenError> {
@@ -8128,7 +8160,7 @@ impl FunctionEmitter<'_, '_> {
             return Ok(self.builder.ins().iconst(types::I64, 0));
         }
         Err(CodegenError::Internal(format!(
-            "http task payload `{}` has no root descriptor",
+            "task payload `{}` has no root descriptor",
             self.program.types.name(ty)
         )))
     }
@@ -9347,6 +9379,20 @@ fn declare_runtime_imports(
             ],
             Some(types::I64),
         )?,
+        process_call: import(
+            module,
+            scatto_abi::RUNTIME_PROCESS_CALL_SYMBOL,
+            call_conv,
+            &[
+                types::I64,
+                types::I64,
+                types::I64,
+                types::I64,
+                types::I64,
+                types::I64,
+            ],
+            Some(types::I64),
+        )?,
         http_value: import(
             module,
             scatto_abi::RUNTIME_HTTP_VALUE_SYMBOL,
@@ -9610,6 +9656,7 @@ fn machine_type(program: &Program, ty: Type) -> Option<cranelift_codegen::ir::Ty
         | TypeKind::HtmlError
         | TypeKind::RegexError
         | TypeKind::CompressError
+        | TypeKind::ProcessError
         | TypeKind::PathError
         | TypeKind::TaskError
         | TypeKind::Nominal { .. } => None,
@@ -9638,6 +9685,7 @@ fn is_aggregate_type(program: &Program, ty: Type) -> bool {
         | TypeKind::HtmlError
         | TypeKind::RegexError
         | TypeKind::CompressError
+        | TypeKind::ProcessError
         | TypeKind::PathError
         | TypeKind::TaskError => true,
         _ => false,
@@ -10077,6 +10125,98 @@ mod tests {
             &object,
             scatto_abi::RUNTIME_TIME_SLEEP_SYMBOL
         ));
+    }
+
+    #[test]
+    fn process_call_roots_both_result_variants_and_imports_the_runtime() {
+        use scatto_abi::process_bridge::{
+            PROCESS_ERROR_DETAIL_OFFSET, PROCESS_RESULT_PAYLOAD_OFFSET, PROCESS_RESULT_SIZE,
+            PROCESS_TASK_PAYLOAD_SIZE,
+        };
+
+        let mut program = unit_program();
+        let instructions = &mut program.functions[0].blocks[0].instructions;
+        let arguments = [
+            ValueId::new(0),
+            ValueId::new(1),
+            ValueId::new(2),
+            ValueId::new(3),
+            ValueId::new(4),
+        ];
+        for (result, value) in arguments.into_iter().zip(["worker", "hash", "echo", "{}"]) {
+            instructions.push(Inst::StringLiteral {
+                result,
+                value: value.to_owned(),
+            });
+        }
+        instructions.push(Inst::Const {
+            result: arguments[4],
+            value: Constant::Integer {
+                value: 200,
+                ty: Type::Int,
+            },
+        });
+        instructions.push(Inst::ProcessCall {
+            result: ValueId::new(5),
+            arguments,
+        });
+
+        let layouts = Layouts::new(&program).expect("layouts");
+        let required = collect_function_root_types(&program, &layouts, &program.functions[0])
+            .expect("required roots");
+        assert!(required.contains_key(&Type::ProcessTaskPayload));
+        let descriptor = root_descriptor_node(&program, &layouts, Type::ProcessTaskPayload, 0)
+            .expect("process task root descriptor");
+        let RootDescriptorNode::Struct {
+            size,
+            align,
+            fields,
+        } = descriptor
+        else {
+            panic!("process task payload must have a struct descriptor");
+        };
+        assert_eq!((size, align), (PROCESS_TASK_PAYLOAD_SIZE, 8));
+        let [(0, result)] = fields.as_slice() else {
+            panic!("process task payload must root its result field");
+        };
+        let RootDescriptorNode::Enum {
+            size,
+            align,
+            variants,
+        } = result
+        else {
+            panic!("process result must have a tagged root descriptor");
+        };
+        assert_eq!((*size, *align), (PROCESS_RESULT_SIZE, 8));
+        let [err, ok] = variants.as_slice() else {
+            panic!("process result must have two tags");
+        };
+        assert!(matches!(
+            ok.as_slice(),
+            [(
+                PROCESS_RESULT_PAYLOAD_OFFSET,
+                RootDescriptorNode::Pointer { size: 8, align: 8 }
+            )]
+        ));
+        let [(PROCESS_RESULT_PAYLOAD_OFFSET, RootDescriptorNode::Struct { fields, .. })] =
+            err.as_slice()
+        else {
+            panic!("process error must have a descriptor for its tuple");
+        };
+        let detail_offset = PROCESS_ERROR_DETAIL_OFFSET - PROCESS_RESULT_PAYLOAD_OFFSET;
+        assert!(matches!(
+            fields.as_slice(),
+            [(offset, RootDescriptorNode::Pointer { size: 8, align: 8 })] if *offset == detail_offset
+        ));
+
+        for profile in [CodegenProfile::Debug, CodegenProfile::Release] {
+            let object = emit_program_object_with_profile(&program, None, profile)
+                .expect("std.process.call object");
+            assert!(object_has_symbol(
+                &object,
+                scatto_abi::RUNTIME_PROCESS_CALL_SYMBOL
+            ));
+        }
     }
 
     #[test]

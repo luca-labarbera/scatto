@@ -326,6 +326,32 @@ and response decoding ignores additions while checking the known fields.
 Both enforce the same 4 MiB wire limit and require `null` for optional fields
 without values. [Wire profile and limits](../adr/0173-service-contract-json-codecs.md)
 
+## std.process (X3.12)
+
+```text
+std.process.call(executable: String, idl_sha256: String, method: String,
+                 request: String, timeout_ms: Int)
+    -> Task<Result<String, (ProcessError, Int, String)>> effects [Process, Task]
+```
+
+Import `std.process`, declare `Process` and `Task` on the async caller and
+await the result. The executable identifier matches the project-relative
+path listed in `[permissions] process` such as `./worker`. Grant the
+capability at invocation with `scatto run --allow process`. Pass a
+64-character lowercase hex IDL digest, one JSON request value and a
+deadline of 1–60,000 ms. Use `json.encode_service<T>` and
+`json.decode_service_response<T>` for a typed application exchange.
+
+The failure tuple carries `Denied`, `InvalidRequest`, `Limit`, `Timeout`,
+`Cancelled`, `Protocol`, `Spawn`, `Exit` or `Remote` from the closed
+`ProcessError` enum. `Exit` carries a signed exit or signal status.
+`Remote` carries the JSON error object `{code,message,retryable}` in its
+detail. The default status is zero and the default detail is empty.
+
+The worker receives one call per launch with bounded framing, stderr and
+live-call count. See the [complete protocol](../adr/0205-local-framed-process-bridge.md)
+and [runnable example](../examples/extensions/process-bridge/README.md).
+
 ## Crawler packages (X3.19)
 
 `scatto_crawler` provides sequential bounded HTTPS GET retry and per-host

@@ -53,7 +53,7 @@ mod tests {
             ["abi", "compiler", "edition", "schema", "std", "target"]
         );
         assert_eq!(object["compiler"], "0.3.0");
-        assert_eq!(object["abi"], "0.62.0");
+        assert_eq!(object["abi"], "0.63.0");
         assert_eq!(object["std"], "0.3.0");
         assert_eq!(object["schema"], 1);
         assert_eq!(object["edition"], "2026");

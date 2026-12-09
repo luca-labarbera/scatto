@@ -1,7 +1,7 @@
 # P7 adapter classification
 
-Status: proposed P7 classification for runtime ABI `0.62.0`. It classifies all
-134 `scatto_rt_*` entry points currently listed in
+Status: proposed P7 classification for runtime ABI `0.63.0`. It classifies all
+135 `scatto_rt_*` entry points currently listed in
 [`docs/22-native-adapter-inventory.md`](../../22-native-adapter-inventory.md).
 It does not enable any adapter under N > 1.
 
@@ -38,6 +38,7 @@ P7 decision packet:
 | bounded-managed | `scatto_rt_toml_parse`, `scatto_rt_toml_get` | X3.17 parses bounded text and reads rooted immutable TOML snapshots. String results are copied while the source root is live. |
 | bounded-managed | `scatto_rt_toml_apply_schema` | Validates rooted immutable input and writes a managed configuration snapshot or managed error path. |
 | bounded-managed | `scatto_rt_time_sleep` | X3.18 creates a bounded task and arms the monotonic timer on first poll. Cancellation removes the timer with the task. Production remains N=1. |
+| bounded-managed | `scatto_rt_process_call` | X3.12 copies bounded JSON and identity values before native work begins. The process worker holds Rust-owned buffers only. Completion returns through the existing reactor, and cancellation joins process cleanup outside the task-table lock. |
 | bounded-managed | `scatto_rt_html_parse`, `scatto_rt_html_select`, `scatto_rt_html_text`, `scatto_rt_html_attribute` | X3.15 uses immutable bounded managed HTML snapshots. Selected nodes trace their document. P2 gates worker-safe allocation. |
 | bounded-managed | `scatto_rt_regex_compile`, `scatto_rt_regex_is_match`, `scatto_rt_regex_find`, `scatto_rt_regex_replace_all` | X3.16 uses a bounded cache of compiled patterns per worker and a budget for replacement. P2 gates worker-safe allocation. |
 | bounded-managed | `scatto_rt_http_options`, `scatto_rt_http_header`, `scatto_rt_http_with_header`, `scatto_rt_http_session_options`, `scatto_rt_http_with_redirect_origin` | M4.3b/c immutable request/session option builders. Validate field bounds, origins and reserved payload words before publication; roots managed operands across allocation and no pointer crosses to the adapter. |

@@ -3,9 +3,10 @@ pub mod http_server;
 pub mod json;
 pub mod json_decode;
 pub mod json_service;
+pub mod process_bridge;
 pub mod sqlite;
 
-pub const ABI_VERSION: &str = "0.62.0";
+pub const ABI_VERSION: &str = "0.63.0";
 
 /// Opt-in network adapter archive resolved beside the compiler when a checked
 /// program uses the `Network` effect (ADR 0067, packaging option 2). The base
@@ -175,6 +176,7 @@ pub const RUNTIME_HTML_ATTRIBUTE_SYMBOL: &str = "scatto_rt_html_attribute";
 pub const RUNTIME_TIME_MONOTONIC_MS_SYMBOL: &str = "scatto_rt_time_monotonic_ms";
 pub const RUNTIME_TIME_UNIX_MS_SYMBOL: &str = "scatto_rt_time_unix_ms";
 pub const RUNTIME_TIME_SLEEP_SYMBOL: &str = "scatto_rt_time_sleep";
+pub const RUNTIME_PROCESS_CALL_SYMBOL: &str = "scatto_rt_process_call";
 pub const FS_READ_ROOT_COUNT_ENV: &str = "SCATTO_FS_READ_ROOT_COUNT";
 pub const FS_READ_ROOT_ENV_PREFIX: &str = "SCATTO_FS_READ_ROOT_";
 pub const MAX_FS_READ_ROOTS: usize = 64;
@@ -462,7 +464,7 @@ pub struct TaskJoinSpec {
     pub error_output_size: u64,
 }
 
-/// Complete native runtime entry-point inventory for ABI `0.62.0`.
+/// Complete native runtime entry-point inventory for ABI `0.63.0`.
 ///
 /// This list is checked against `docs/22-native-adapter-inventory.md`. It
 /// intentionally covers internal and test-only symbols too; generated code may
@@ -601,6 +603,7 @@ pub const ALL_RUNTIME_SYMBOLS: &[&str] = &[
     RUNTIME_TIME_MONOTONIC_MS_SYMBOL,
     RUNTIME_TIME_UNIX_MS_SYMBOL,
     RUNTIME_TIME_SLEEP_SYMBOL,
+    RUNTIME_PROCESS_CALL_SYMBOL,
     RUNTIME_TRAP_SYMBOL,
 ];
 
@@ -792,6 +795,7 @@ pub const M3_RUNTIME_SYMBOLS: &[&str] = &[
 ];
 
 pub const M4_RUNTIME_SYMBOLS: &[&str] = &[
+    RUNTIME_PROCESS_CALL_SYMBOL,
     RUNTIME_TASK_NEW_SYMBOL,
     RUNTIME_TASK_AWAIT_SYMBOL,
     RUNTIME_TASK_AWAIT_INTO_SYMBOL,

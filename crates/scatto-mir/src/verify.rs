@@ -1416,6 +1416,26 @@ fn verify_instruction(
                 seen_values,
             )
         }
+        Inst::ProcessCall { result, arguments } => {
+            let builtin = scatto_hir::BuiltinFunction::ProcessCall;
+            for (argument, expected) in arguments.iter().zip(builtin.parameter_types()) {
+                if value_type(function, block, *argument, values)? != *expected {
+                    return Err(function_error(
+                        function,
+                        Some(block),
+                        "process.call operand has the wrong type",
+                    ));
+                }
+            }
+            define_value(
+                function,
+                block,
+                *result,
+                builtin.return_type(),
+                values,
+                seen_values,
+            )
+        }
         Inst::HttpBody {
             result,
             mode,
@@ -3843,6 +3863,14 @@ fn aggregate_field_types(
                 "CompressError construction requires tag 0..=1",
             )),
         },
+        TypeKind::ProcessError => match variant {
+            Some(0..=scatto_abi::process_bridge::PROCESS_REMOTE) => Ok(Vec::new()),
+            _ => Err(function_error(
+                function,
+                Some(block),
+                "ProcessError construction requires tag 0..=8",
+            )),
+        },
         TypeKind::HtmlError => match variant {
             Some(4) => Ok(vec![Type::Int]),
             Some(0..=3 | 5..=7) => Ok(Vec::new()),
@@ -4083,6 +4111,14 @@ fn tag_payload_types(
                 format!("CompressError tag {tag} is outside the closed tag set"),
             )),
         },
+        TypeKind::ProcessError => match tag {
+            0..=scatto_abi::process_bridge::PROCESS_REMOTE => Ok(Vec::new()),
+            _ => Err(function_error(
+                function,
+                Some(block),
+                format!("ProcessError tag {tag} is outside the closed tag set"),
+            )),
+        },
         TypeKind::HtmlError => match tag {
             4 => Ok(vec![Type::Int]),
             0..=3 | 5..=7 => Ok(Vec::new()),
@@ -4247,6 +4283,7 @@ fn is_equality_capable(program: &Program, layouts: &Layouts, ty: Type, depth: us
         | TypeKind::RandomError
         | TypeKind::JsonError
         | TypeKind::CompressError
+        | TypeKind::ProcessError
         | TypeKind::TomlError
         | TypeKind::TomlSchemaError
         | TypeKind::HtmlError

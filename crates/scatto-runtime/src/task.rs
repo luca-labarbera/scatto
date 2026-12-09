@@ -151,6 +151,12 @@ impl Drop for AlignedPayload {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum NativeTaskContext {
+    Http(u64),
+    Process(u64),
+}
+
 struct TaskRecord {
     generation: u32,
     state: TaskState,
@@ -177,7 +183,7 @@ struct TaskRecord {
     reactor_status: Option<u32>,
     // Native adapter state released when the task record is removed, even if a
     // cancellation or timeout means the generated poll never runs again.
-    native_context: Option<u64>,
+    native_context: Option<NativeTaskContext>,
     // Adapter-owned work may complete without a timer. The synchronous await
     // driver must wait on the reactor inbox instead of treating it as lost wake.
     awaiting_external: bool,
@@ -340,6 +346,7 @@ struct TaskTable {
     pending_http_session_cleanups: Vec<i64>,
     pending_http_stream_cleanups: Vec<i64>,
     pending_sqlite_connection_cleanups: Vec<(u64, SqliteConnectionCleanup)>,
+    pending_process_cleanups: Vec<u64>,
 }
 
 impl TaskTable {
@@ -363,6 +370,7 @@ impl TaskTable {
             pending_http_session_cleanups: Vec::new(),
             pending_http_stream_cleanups: Vec::new(),
             pending_sqlite_connection_cleanups: Vec::new(),
+            pending_process_cleanups: Vec::new(),
         }
     }
 
@@ -1472,10 +1480,16 @@ impl TaskTable {
             self.slots[index] = Some(record);
             return None;
         }
-        if let Some(context) = record.native_context
-            && let Some(stream) = crate::http::release_request_for_task(context)
-        {
-            self.pending_http_stream_cleanups.push(stream);
+        match record.native_context {
+            Some(NativeTaskContext::Http(context)) => {
+                if let Some(stream) = crate::http::release_request_for_task(context) {
+                    self.pending_http_stream_cleanups.push(stream);
+                }
+            }
+            Some(NativeTaskContext::Process(context)) => {
+                self.pending_process_cleanups.push(context)
+            }
+            None => {}
         }
         if let Some(context) = record.http_server_context.take() {
             self.pending_server_cleanups.push(context);
@@ -1562,6 +1576,7 @@ fn with_tasks<T>(operation: impl FnOnce(&mut TaskTable) -> T) -> T {
     let session_cleanups = std::mem::take(&mut guard.pending_http_session_cleanups);
     let stream_cleanups = std::mem::take(&mut guard.pending_http_stream_cleanups);
     let sqlite_connection_cleanups = std::mem::take(&mut guard.pending_sqlite_connection_cleanups);
+    let process_cleanups = std::mem::take(&mut guard.pending_process_cleanups);
     let changed = guard.activity_generation != before;
     drop(guard);
     if changed {
@@ -1578,6 +1593,9 @@ fn with_tasks<T>(operation: impl FnOnce(&mut TaskTable) -> T) -> T {
     }
     for (handle, cleanup) in sqlite_connection_cleanups {
         cleanup(handle);
+    }
+    for context in process_cleanups {
+        crate::process_bridge::release(context);
     }
     result
 }
@@ -1757,6 +1775,10 @@ pub extern "C" fn scatto_rt_reactor_post(handle: i64, generation: u32, status: u
         Err(PostError::Full) => 1,
         Err(PostError::InvalidTarget) => 2,
     }
+}
+
+pub(crate) fn reactor_generation(handle: i64) -> Option<u32> {
+    TaskTable::slot(handle).map(|(_, generation)| generation)
 }
 
 #[unsafe(no_mangle)]
@@ -1974,7 +1996,7 @@ pub(crate) unsafe fn task_new_with_context(
     payload_size: usize,
     payload_align: usize,
     root_descriptor: usize,
-    native_context: Option<u64>,
+    native_context: Option<NativeTaskContext>,
     awaiting_external: bool,
 ) -> i64 {
     crate::worker::claim_managed_thread();

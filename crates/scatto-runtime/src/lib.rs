@@ -28,6 +28,7 @@ mod charset;
 mod compress;
 mod json;
 mod path;
+mod process_bridge;
 pub mod reactor;
 mod regex_ascii_words;
 mod regex_runtime;

@@ -149,6 +149,12 @@ impl Type {
     pub const CompressError: Self = Self(135);
     pub const BytesCompressResult: Self = Self(136);
     pub const CollectionError: Self = Self(137);
+    pub const ProcessError: Self = Self(138);
+    pub const ProcessErrorDetail: Self = Self(139);
+    pub const ProcessCallResult: Self = Self(140);
+    pub const ProcessCallTask: Self = Self(141);
+    /// Native task storage with a runtime context id after the source result.
+    pub const ProcessTaskPayload: Self = Self(142);
 
     pub const Int: Self = Self::I64;
     pub const Float: Self = Self::F64;
@@ -267,6 +273,7 @@ pub enum TypeKind {
     RegexPattern,
     RegexError,
     CompressError,
+    ProcessError,
     PathError,
     TaskError,
     Opaque(OpaqueKind),
@@ -781,6 +788,23 @@ impl Default for TypeTable {
                 TypeKind::Result(Type::Bytes, Type::CompressError),
             ),
             (Type::CollectionError, TypeKind::CollectionError),
+            (Type::ProcessError, TypeKind::ProcessError),
+            (
+                Type::ProcessErrorDetail,
+                TypeKind::Tuple(vec![Type::ProcessError, Type::Int, Type::String]),
+            ),
+            (
+                Type::ProcessCallResult,
+                TypeKind::Result(Type::String, Type::ProcessErrorDetail),
+            ),
+            (
+                Type::ProcessCallTask,
+                TypeKind::Task(Type::ProcessCallResult),
+            ),
+            (
+                Type::ProcessTaskPayload,
+                TypeKind::Tuple(vec![Type::ProcessCallResult, Type::U64]),
+            ),
         ] {
             table.insert_fixed(id, kind);
         }
@@ -880,6 +904,7 @@ impl TypeTable {
             | TypeKind::RegexPattern
             | TypeKind::RegexError
             | TypeKind::CompressError
+            | TypeKind::ProcessError
             | TypeKind::PathError
             | TypeKind::TaskError
             | TypeKind::Opaque(_)
@@ -970,6 +995,7 @@ impl TypeTable {
             | TypeKind::RegexPattern
             | TypeKind::RegexError
             | TypeKind::CompressError
+            | TypeKind::ProcessError
             | TypeKind::PathError
             | TypeKind::TaskError
             | TypeKind::Opaque(_)
@@ -1040,6 +1066,7 @@ impl TypeTable {
             | TypeKind::RegexPattern
             | TypeKind::RegexError
             | TypeKind::CompressError
+            | TypeKind::ProcessError
             | TypeKind::PathError
             | TypeKind::TaskError
             | TypeKind::Opaque(_)
@@ -1114,6 +1141,7 @@ impl TypeTable {
             | TypeKind::RegexPattern
             | TypeKind::RegexError
             | TypeKind::CompressError
+            | TypeKind::ProcessError
             | TypeKind::PathError
             | TypeKind::TaskError
             | TypeKind::Opaque(_)
@@ -1197,6 +1225,7 @@ impl TypeTable {
             TypeKind::RegexPattern => "RegexPattern".to_owned(),
             TypeKind::RegexError => "RegexError".to_owned(),
             TypeKind::CompressError => "CompressError".to_owned(),
+            TypeKind::ProcessError => "ProcessError".to_owned(),
             TypeKind::PathError => "PathError".to_owned(),
             TypeKind::TaskError => "TaskError".to_owned(),
             TypeKind::Opaque(OpaqueKind::HttpError) => "HttpError".to_owned(),

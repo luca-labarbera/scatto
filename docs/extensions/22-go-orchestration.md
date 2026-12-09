@@ -1,27 +1,55 @@
 # 22 — Go interoperability, workers and orchestration
 
-## Product direction
+## Local stdio bridge
 
-Go remains an excellent orchestration host. Scatto should be callable from existing Go services and orchestrators without forcing migration of infrastructure, and should invoke Go workers without importing the Go runtime into every Scatto binary. Prioritize a process/RPC boundary with versioned typed messages. No raw Go ABI or GC pointer crossing. Native cgo `c-shared`/`c-archive` only optional later after explicit ABI/thread/lifecycle review and measured benefit. Distinguish a process bridge from native binding and from `rewrite` source migration. No claim that Temporal supports a native Scatto SDK.
+X3.12 lets a Scatto program invoke a trusted local native worker that
+implements [framed stdio v1](../../adr/0205-local-framed-process-bridge.md).
+The protocol works with a compiled Go worker that implements the same
+handshake and payload contract. The [C example](../../examples/extensions/process-bridge/README.md)
+is the repository's runnable reference for this direction. The transport
+uses the `Process` and `Task` effects, explicit executable permission, a
+single deadline and one call per process.
 
-## Scatto Bridge (proposed)
+## Planned interoperability
 
-Three profiles: (1) local child process with framed stdio, default and first target; (2) authenticated local Unix socket or TCP/TLS for long-lived service, later; (3) generated gRPC/Protobuf bindings, after protocol ADR and compatibility tests. Avoid external brokers in first release. Existing Go orchestration (Temporal, Kubernetes jobs, custom worker pools, NATS/Redis queues) can use the generated Go SDK or process bridge. Prefer Go host using its existing SDK to own orchestration and call Scatto for business logic. Scatto worker stays native and independently deployable. For Scatto-to-Go, same protocol inverted: Go worker implements generated interface and Scatto client calls it. Both directions use explicit effects and limits; process effect for local spawn, network for remote. No automatic spawn from search or bind.
+X3.3 covers generated Go bindings and the reverse direction, Go host to
+Scatto worker. Have the Go host own orchestration and the worker own its
+typed application logic. Use the same IDL and wire semantics on both
+sides. A remote extension using authenticated Unix sockets or TCP/TLS
+needs its own protocol and lifecycle decision. gRPC/Protobuf bindings
+also require a compatibility gate. Any native cgo integration requires
+separate ABI, thread and lifecycle review.
 
-## Protocol v1 candidate
-
-Byte stream frame: 4-byte unsigned big-endian byte length followed by UTF-8 JSON object; max frame 8 MiB configurable lower; reject zero, oversized before allocating, invalid UTF-8/JSON, duplicate keys, unknown required fields, unsupported versions. stdout exclusively protocol, stderr logs capped and redacted. Initial handshake `hello` from client with protocol major/minor, IDL hash, supported methods, max frame, then server `hello_ack` with negotiated version/limits or fatal mismatch. Major mismatch rejects; exact IDL hash default, version-compatible evolution only after ADR. One request in flight in v1, no multiplexing until tested. Request: `kind:call`, `id` opaque bounded ASCII token, `method`, `params`, `timeout_ms` bounded positive, optional trace ID. Reply: `kind:result`, same ID, `ok:true`, `value` OR `ok:false`, `error:{code,message,retryable}`; invalid application payload rejected before call. Cancel optional later; initial deadline terminates child and reaps it if owned, reports timeout with unknown external effects; no implicit retry. Handshake, response and process exit separate timeout; close stdin on shutdown, grace then terminate owned process group; never kill unrelated processes. Crash/stderr overflow is transport failure, not fabricated app result. Explicit reset/restart only with policy, no replay of non-idempotent work. No shell command string: argv vector + executable allowlist and hash. Child env allowlist and working dir fixed; no inherited secret credentials/descriptors by default. Bounded queue, request size, output, concurrency and process count. Use deterministic IDL representation and SHA-256 hash of canonical schema. Example `bridge.idl.json` illustrative; schema freeze gate required before generation.
-
-Wire types: bool, null only as Option encoding, strings UTF-8, bytes base64 with length cap, signed/unsigned fixed integers encoded as canonical decimal strings (avoid JSON double precision loss), finite binary64 JSON number (reject NaN/Inf), arrays with bounds, nominal records and tagged enums (`tag`, `value`), typed Result with explicit error shape. Distinct/refinements validated on both sides when supported. No handles, tasks, GC references, arbitrary maps with non-string keys, raw pointers or recursive unbounded types. Unit encoded as null distinct by schema context. Unknown field policy reject v1 unless explicitly marked extensible in later ADR. Both sides validate exact types, missing fields, bounds and method allowlist. No arbitrary method dispatch via reflection or shell. Schema compatibility diff explicit. Cross-language golden vectors cover min/max 64-bit, Unicode, nested enums, missing/unknown fields, malformed length and large payload.
-
-## SDK and generation
-
-`scatto bind bridge plan --idl bridge.idl.json` validates methods/schema and reports unsupported types. `scatto bind bridge generate --lang go|scatto --idl ... --output DIR` generates Go structs/codecs/client/server dispatcher and Scatto wrappers from same canonical IDL; no arbitrary runtime reflection, no generated business logic. `scatto bind bridge check` compares IDL hash and generated files; explicit output directory, no overwrite modified files without approval. `scatto bridge doctor` reports executable path/hash, protocol and target without running user code by default; `--probe` explicit execution permission. Go SDK module initially local versioned module (path TBD, no fictional published registry), context.Context deadlines, typed error wrappers, Close, owned child lifecycle, bounded log handling. Scatto side returns Result and effect declaration matching transport. Package `scatto-labs/bridge` proposed optional, not part of core std; add via ADR. No Go toolchain required for Scatto users consuming prebuilt Go worker or standalone Scatto binary. Go developers need Go to compile their host, clearly report.
+Proposed tooling includes `scatto bind bridge plan` to validate the IDL,
+`generate` to create typed client and dispatch code, and `check` to
+verify that generated files match the IDL. The Go SDK will use
+`context.Context` for deadlines, expose typed failures, and bound
+log handling. The conformance corpus includes min/max 64-bit values,
+Unicode, optional and required fields, nested enums and invalid
+frames. Shared values use the
+[ServiceContract JSON profile](../../adr/0173-service-contract-json-codecs.md).
 
 ## Orchestrator recipes
 
-Temporal: Go Workflow stays deterministic and uses Temporal SDK. Go Activity calls Scatto child or long-lived service, sends idempotency key and deadline as explicit application fields, handles retries according to activity policy, reports result. Never spawn process/network inside Workflow code; do not promise exactly-once external side effects. Go host maps application error to retryable/nonretryable according to explicit policy, transport timeout unknown outcome; make idempotent when retrying, use durable deduplication at business boundary. Activity cancellation stops waiting and requests termination only if owns process; heartbeat as documented by SDK in Go, not Scatto protocol guarantee. Integration test with Temporal local test environment/ephemeral dev server only after bridge. Kubernetes/custom scheduler: Scatto executable/container is job workload, structured input/output, explicit resource limits, cancellation signals, idempotency and separate secrets. Queue workers: at-least-once delivery assumed, ack after verified result, dead-letter policy, bounded concurrency. No need for Docker for local development; orchestration deployment packaging optional. Go host can also run Scatto CLI for simple one-shot tasks using typed JSON input/output contract and exit status; not a bridge handshake until protocol implemented.
+- **Temporal.** Keep Workflow code deterministic. A Go Activity owns the
+  child or calls a long-lived service, passes an explicit deadline and
+  idempotency key, and maps application errors to its retry policy.
+  Treat a transport timeout as an unknown application outcome. Use durable
+  deduplication at the business boundary for retries with external effects.
+  Go Activity cancellation owns termination when it owns the process.
+- **Kubernetes and custom schedulers.** Run the Scatto executable as a job
+  with structured input and output, explicit resource limits, cancellation
+  signals, idempotency and separate secrets.
+- **Queue workers.** Assume at-least-once delivery. Acknowledge after
+  verifying the result and set a dead-letter policy and concurrency bound.
 
-## Acceptance
+## Acceptance for X3.3 and X3.4
 
-Real Go host → Scatto worker and Scatto host → Go worker, exact typed output, malformed frame rejection, mismatch hash/version, child crash, timeout, cancellation cleanup, stdout pollution, stderr cap, unauthorized executable, no descriptor/env leaks, concurrent request rejected in v1, large/invalid numeric data rejected. Go test + Scatto conformance fixture in CI, Go SDK unit/race tests when supported. No external network required. Temporal recipe tests use actual documented Go SDK pinned version, verify retries and deduplication with fake external effect counter. Measure process startup/roundtrip/serialization/copy overhead and long-lived vs one-shot. Native Go linking experiment is explicitly deferred; no direct raw pointer or cross-GC ownership. If unsupported platform, fail with explicit feature code rather than fallback unsafely.
+Run both Go host to Scatto worker and Scatto host to Go worker on the
+supported release targets with a common typed fixture. Cover handshake
+mismatches, bad lengths, malformed payloads, worker crash, timeouts,
+cancellation and cleanup, stdout pollution, stderr limits, unauthorized
+executables and descriptor/environment isolation. Record startup,
+round-trip and serialization costs from offline conformance runs. Test
+the Temporal recipe with the pinned Go SDK and demonstrate retries and
+deduplication with an observed external-effect counter.

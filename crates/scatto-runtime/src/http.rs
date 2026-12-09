@@ -1210,7 +1210,7 @@ fn immediate_http_stream_failure_task(error: u32, root_descriptor: usize) -> i64
             payload.len(),
             8,
             root_descriptor,
-            Some(id),
+            Some(crate::task::NativeTaskContext::Http(id)),
             true,
         )
     };
@@ -1840,7 +1840,7 @@ pub unsafe extern "C" fn scatto_rt_http_stream_next_task(
             payload.len(),
             8,
             root_descriptor,
-            Some(id),
+            Some(crate::task::NativeTaskContext::Http(id)),
             true,
         )
     };
@@ -1992,7 +1992,7 @@ pub unsafe extern "C" fn scatto_rt_http_request_task(
             payload.len(),
             8,
             root_descriptor,
-            Some(id),
+            Some(crate::task::NativeTaskContext::Http(id)),
             true,
         )
     };
@@ -2107,7 +2107,7 @@ pub extern "C" fn scatto_rt_http_body_task(
             payload.len(),
             8,
             root_descriptor,
-            Some(id),
+            Some(crate::task::NativeTaskContext::Http(id)),
             true,
         )
     };
@@ -3044,7 +3044,7 @@ mod tests {
                 payload.len(),
                 8,
                 0,
-                Some(request_id),
+                Some(crate::task::NativeTaskContext::Http(request_id)),
                 true,
             )
         };

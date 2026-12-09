@@ -509,6 +509,7 @@ fn type_weight(types: &TypeTable, ty: Type, depth: usize) -> usize {
         | TypeKind::JsonValue
         | TypeKind::JsonError
         | TypeKind::CompressError
+        | TypeKind::ProcessError
         | TypeKind::TomlError
         | TypeKind::TomlSchemaError
         | TypeKind::HtmlDocument
@@ -649,6 +650,7 @@ impl CallInference {
             | TypeKind::JsonValue
             | TypeKind::JsonError
             | TypeKind::CompressError
+            | TypeKind::ProcessError
             | TypeKind::TomlError
             | TypeKind::TomlSchemaError
             | TypeKind::HtmlDocument
@@ -699,6 +701,7 @@ fn type_is_concrete(types: &TypeTable, ty: Type) -> bool {
         | TypeKind::JsonValue
         | TypeKind::JsonError
         | TypeKind::CompressError
+        | TypeKind::ProcessError
         | TypeKind::TomlError
         | TypeKind::TomlSchemaError
         | TypeKind::HtmlDocument
@@ -834,6 +837,7 @@ fn preflight_json_codec_type(
         | TypeKind::JsonValue
         | TypeKind::JsonError
         | TypeKind::CompressError
+        | TypeKind::ProcessError
         | TypeKind::TomlError
         | TypeKind::TomlSchemaError
         | TypeKind::HtmlDocument
@@ -1175,6 +1179,7 @@ fn validate_json_codec_type(
         | TypeKind::RandomError
         | TypeKind::JsonError
         | TypeKind::CompressError
+        | TypeKind::ProcessError
         | TypeKind::TomlError
         | TypeKind::TomlSchemaError
         | TypeKind::HtmlDocument
@@ -2997,9 +3002,12 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 }
                 self.finish_constructor(constructor, Vec::new(), Ty::Known(Type::CharsetError))
             }
-            Constructor::IndexError(_) | Constructor::CollectionError => {
+            Constructor::IndexError(_)
+            | Constructor::CollectionError
+            | Constructor::ProcessError(_) => {
                 let error_type = match constructor {
                     Constructor::CollectionError => Type::CollectionError,
+                    Constructor::ProcessError(_) => Type::ProcessError,
                     _ => Type::IndexError,
                 };
                 if !arguments.is_empty() {
@@ -5043,6 +5051,14 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     None
                 }
             }
+            Constructor::ProcessError(_) => {
+                if expected_type == Type::ProcessError {
+                    Some(Vec::new())
+                } else {
+                    self.invalid_pattern(expected, span);
+                    None
+                }
+            }
             Constructor::RegexError(_) => {
                 if matches!(self.types.kind(expected_type), TypeKind::RegexError) {
                     Some(Vec::new())
@@ -5446,6 +5462,13 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                 rows,
                 &scatto_hir::CompressErrorVariant::ALL
                     .map(|variant| (Constructor::CompressError(variant), Vec::new())),
+                rest,
+                budget,
+            ),
+            TypeKind::ProcessError => self.constructor_rows_exhaustive(
+                rows,
+                &scatto_hir::ProcessErrorVariant::ALL
+                    .map(|variant| (Constructor::ProcessError(variant), Vec::new())),
                 rest,
                 budget,
             ),
@@ -7422,6 +7445,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             | TypeKind::RandomError
             | TypeKind::JsonError
             | TypeKind::CompressError
+            | TypeKind::ProcessError
             | TypeKind::TomlError
             | TypeKind::TomlSchemaError
             | TypeKind::HtmlError

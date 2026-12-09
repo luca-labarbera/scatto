@@ -10,7 +10,7 @@ future gates unless STATUS.md records implementation evidence.
 | Existing ticket | Addition |
 |---|---|
 | X3.1 — SQLite adapter and release packaging | Generalize target/ABI/hash/license validation and archive packaging so additional reviewed adapters do not need a bespoke release path. Preserve the existing SQLite v6 contract while migrating it. |
-| X3.3 — framed process bridge and Go SDK | Define the framing and lifecycle independently of Go; keep Go as the first SDK and add other language clients without shell interpolation or unbounded output. |
+| X3.3 — Go SDK for the framed process bridge | Reuse the X3.12 stdio protocol for Go bindings and add the reverse direction, Go host to Scatto worker. |
 | M6.1 — config/CLI/testkit packages | Add strict TOML config decoding and typed field extraction; no implicit environment merge. |
 | M6.2 — SQL/SQLite | Keep prepared queries and database resource rules; expose it as the first-party adapter pattern, not as the only supported native library. |
 | M6.4 — crawl/jobs/AI/MCP | Add real application APIs and end-to-end crawler work. X3.7/X3.8 remain benchmark results only. |
@@ -22,7 +22,7 @@ future gates unless STATUS.md records implementation evidence.
 | X3.9 — adapter manifest v1 | ADR 0134, X3.1 | IN PROGRESS | `scatto-build` validates manifest fields, target, bridge ABI, dependencies, effects/permissions, artifact paths and hashes. Static archives are target-checked and each declared C symbol must be a global definition. Process artifacts must be executable target binaries. `scatto adapter validate` is offline. `scatto adapter pin/unpin` manages a pin for an installed direct dependency. [Native C ABI probes and reports](#x39-native-c-abi-probes) cover C, Rust and C++ fixtures and bind optional reports to the manifest and archive. Resolver/catalog metadata and broader schema conformance remain open. |
 | X3.10 — generic native adapter linker | X3.9, M4.5 | IN PROGRESS | `scatto.lock` schema 2 pins adapter metadata and artifact hashes. Offline builds verify pins, order the C ABI archives by dependency and link private copies checked against those hashes. Registry export and `fetch` verify pins and declared ABI probe reports before publishing the registry index or package tree. The [extracted-toolchain release smoke](../../adr/0189-extracted-toolchain-native-adapter-smoke.md) exercises the offline replay. The [local audit](../../adr/0190-audit-pinned-native-adapter-integrity.md) checks pins and reports in verified cache entries. General catalog integration and application policy enforcement remain open. |
 | X3.11 — scatto bind workflow | X3.9, X3.10 | IN PROGRESS | [`scatto bind doctor`](../../adr/0192-native-bind-doctor.md) checks pins and probe reports. [`bind inspect` and `bind plan`](../../adr/0193-inspect-and-plan-scalar-c-bindings.md) inventory scalar prototypes and draft metadata for symbols selected in TOML. [`bind generate`](../../adr/0194-generate-scalar-c-facades.md) produces a reviewable C facade and signature assertions. [`bind verify --probe`](../../adr/0195-run-approved-native-abi-probes.md) checks the bundle, compiles the signature assertions and runs an explicitly approved host probe. Scatto wrappers and richer C types remain open. |
-| X3.12 — language-neutral process adapters | X3.3, M4.2, M4.5 | PLANNED | A declared executable uses a versioned framed protocol with bounded stdin/stdout/stderr, deadlines, cancellation/termination, exit status, explicit executable allowlist and no shell. JSON control messages and byte/file streaming have separate limits; process adapters require the explicit process.exec permission. |
+| X3.12 — language-neutral process adapters | ADR 0134, M4.2, M4.5 | IMPLEMENTED (local profile) | [ADR 0205](../../adr/0205-local-framed-process-bridge.md) adds `await process.call` with typed transport errors, manifest executable allowlisting, `--allow process`, checked worker bytes, bounded framed JSON and cancellation cleanup. The CLI fixture runs a compiled C worker. SDK generation, packaged worker resolution and streaming are follow-up work. |
 | X3.13 — complete practical JSON API | M5.3, M6.4 | VERIFIED | D173, D175 and D178–D180 add bounded array, scalar and object access. D202/ADR 0166 adds typed construction. D203/ADR 0167 and D206/ADR 0170 add `decode<T>` and `encode<T>` for finite concrete types. The verified HTTPS loopback fixture checks the encoded request, decodes a distinct reply and asserts the exact path of an invalid field. BE-08/D209 adds the ServiceContract wire profile. |
 | X3.14 — text decoding and charset support | X3.9, M3.5 | VERIFIED (bounded profile) | ADR 0143/D181 adds bounded UTF-8, Windows-1252 and UTF-16 decoding. ADR 0174/D210 adds HTTP Content-Type discovery and ADR 0177/D213 adds bounded HTML head discovery. Both pass native HTTPS tests under GC stress on macOS arm64 and emulated Linux x86_64. |
 | X3.15 — HTML parser and selectors | X3.9, X3.14 | IMPLEMENTED | ADR 0144/D182 provides bounded HTML5 recovery and CSS selection. ADR 0145/D183 exposes the managed `std.html` API. The native fixture and saved ANSA page pass on macOS arm64 and on local emulated Linux x86_64. |
@@ -82,6 +82,21 @@ that the failed destination is removed and the lock remains byte-identical.
 - `./scripts/cargo test --locked --offline -p scatto-cli --test cli package_add_fetch_check_and_native_run_are_offline_and_reproducible -- --exact` passed with a Cargo-built runtime archive in the fixture cache.
 - Targeted Clippy over `scatto-package`, `scatto-build` and `scatto-cli` passed with `-D warnings`.
 
+### X3.12 local framed worker
+
+The [source example](../../examples/extensions/process-bridge/README.md)
+builds the worker with a local C compiler. Its typed application reply
+preserves I64 values above the exact integer range of binary64. The CLI
+suite exercises missing requests and grants, an executable outside the
+allowlist, malformed and oversized frames, a mismatched IDL digest, stdout
+pollution, the stderr cap, typed remote errors, worker exit, deadlines and
+structured cancellation. It checks that the direct child has been reaped
+and its descendant's lock released while the Scatto host remains running.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-cli --test process_bridge
+```
+
 ### X3.15 verification on macOS arm64
 
 - `./scripts/cargo test --locked --offline -p scatto-html --test extraction` passed all five cases, including the managed snapshot's selector, attribute and text behavior.
@@ -122,6 +137,9 @@ as the Rust client. This example provides evidence for the HTTPS API.
    verify them through package and integration fixtures.
 4. Build the native catalog and polyglot examples through reviewed
    library-family tickets.
+
+The [maturity plan](10-maturity-plan.md) connects these library tickets to
+project distribution, registry work and the operational multicore gates.
 
 The in-process adapter path is for narrow, high-performance native APIs. The
 process path is the default for complex tools such as FFmpeg or libraries with

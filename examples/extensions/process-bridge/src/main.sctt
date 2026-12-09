@@ -1,0 +1,41 @@
+import std.io
+import std.json
+import std.process
+
+pub struct TransformRequest {
+    pub value: I64,
+}
+
+pub struct TransformResponse {
+    pub value: I64,
+}
+
+fn print_reply(response: String) -> Unit effects [Console] {
+    let decoded = json.decode_service_response < TransformResponse > (response)
+    let _printed = match decoded {
+        Ok(reply) => io.print_int(reply.value),
+        Err(_) => io.print("invalid-reply"),
+    }
+}
+
+async fn call_worker(request: String) -> Unit effects [Console, Process, Task] {
+    let digest = "a0d23fb56ff078f8b5bef9bf52963e979660056e1e39160a0223526ffe853b05"
+    let response = await process.call("./worker", digest, "transform", request, 2000)
+    let _printed = match response {
+        Ok(reply) => print_reply(reply),
+        Err(_) => io.print("process-call-failed"),
+    }
+}
+
+async fn main() -> Unit effects [Console, Process, Task] {
+    let encoded = json.encode_service(TransformRequest {value: 9007199254740993})
+    let request = match encoded {
+        Ok(body) => body,
+        Err(_) => "",
+    }
+    if request == "" {
+        io.print("invalid-request")
+    } else {
+        let _done = await call_worker(request)
+    }
+}

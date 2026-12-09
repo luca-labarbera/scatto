@@ -12,8 +12,12 @@ crate-type = ["rlib", "staticlib"]
 [dependencies]
 base64 = "=0.23.1"
 getrandom.workspace = true
+libc.workspace = true
 scatto-abi.workspace = true
 scatto-html = { path = "../scatto-html" }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
 simdutf8 = "=0.1.5"
 regex-automata = { version = "=0.4.19", default-features = false, features = ["std", "meta", "hybrid", "dfa-onepass", "nfa-backtrack", "perf", "unicode"] }
 regex-syntax = "=0.8.12"
@@ -21,6 +25,5 @@ toml.workspace = true
 url = "=2.5.9"
 
 [dev-dependencies]
-libc.workspace = true
 regex = "=1.13.2"
 scatto-compress-adapter = { path = "../scatto-compress-adapter" }

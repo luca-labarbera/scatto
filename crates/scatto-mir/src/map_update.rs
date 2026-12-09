@@ -275,6 +275,7 @@ pub(crate) fn instruction_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::HttpSessionOptions { result, .. }
         | Inst::HttpWithRedirectOrigin { result, .. }
         | Inst::HttpRequest { result, .. }
+        | Inst::ProcessCall { result, .. }
         | Inst::HttpValue { result, .. }
         | Inst::HttpBody { result, .. }
         | Inst::HttpClose { result, .. }
@@ -439,6 +440,7 @@ pub(crate) fn instruction_uses(instruction: &Inst) -> Vec<ValueId> {
             args
         }
         Inst::HttpValue { arguments, .. } => arguments.clone(),
+        Inst::ProcessCall { arguments, .. } => arguments.to_vec(),
         Inst::HttpStreamNext {
             stream,
             max_chunk_bytes,

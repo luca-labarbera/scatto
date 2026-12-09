@@ -208,7 +208,8 @@ fn type_layout(
         TypeKind::TextError
         | TypeKind::CharsetError
         | TypeKind::RegexError
-        | TypeKind::CompressError => tagged_layout(0, 1)?,
+        | TypeKind::CompressError
+        | TypeKind::ProcessError => tagged_layout(0, 1)?,
         TypeKind::IndexError | TypeKind::CollectionError => tagged_layout(0, 1)?,
         TypeKind::FsError => tagged_layout(0, 1)?,
         TypeKind::EnvError => tagged_layout(0, 1)?,

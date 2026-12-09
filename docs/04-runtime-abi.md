@@ -1215,3 +1215,23 @@ Map and its insertion index, then writes the exact `(K, V)` layout into
 caller-owned storage. Generated code roots the result before its next
 safepoint. The helper allocates no managed storage. Integer range loops
 use existing MIR and introduce no runtime symbols.
+
+## Local framed process calls (ABI 0.63.0, D241)
+
+`scatto_rt_process_call(String*, String*, String*, String*, i64, RootDescriptor*) -> i64`
+creates a lazy task from the executable name, interface digest, method,
+JSON payload and timeout in milliseconds. The caller roots the strings
+through the call. The runtime takes bounded copies before the first
+native poll and returns the task handle.
+
+The 40-byte task storage starts with `Result<String,(ProcessError,Int,String)>`
+at offset 0. It has a four-byte tag (Err 0, Ok 1), with payload at offset 8.
+Ok roots the reply String at offset 8. Err stores the `ProcessError` tag
+at 8, signed status at 16 and detail String pointer at 24. The 64-bit
+native call identity at offset 32 is unmanaged. The compiler supplies
+the exact 40-byte descriptor with both result root alternatives.
+
+The worker owns only copied data. It posts completion through the
+generation-checked reactor, and result publication occurs on the managed
+worker. Task removal queues cancellation and reaping outside the task
+table lock. See [the process bridge contract](../adr/0205-local-framed-process-bridge.md).
