@@ -1,13 +1,61 @@
 use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 
-use scatto_build::{Project, validate_locked_adapter};
+use clap::{Arg, ArgMatches, Command};
+use scatto_build::{Project, analyze_c_binding, validate_locked_adapter};
 use scatto_package::{
     LockedNativeAdapter, LockedNativeAdapterBridge, Lockfile, PackageCache, PackageError,
     default_package_cache_root,
 };
 use serde::Serialize;
 
-use crate::{EXIT_DIAGNOSTIC, metadata};
+use crate::{ARG_FROM, ARG_HEADER, ARG_TARGET, EXIT_DIAGNOSTIC, EXIT_USAGE, metadata};
+
+pub(crate) fn c_header_command(name: &'static str, about: &'static str) -> Command {
+    Command::new(name)
+        .about(about)
+        .arg(
+            Arg::new(ARG_FROM)
+                .long(ARG_FROM)
+                .required(true)
+                .value_parser(["c"]),
+        )
+        .arg(
+            Arg::new(ARG_HEADER)
+                .long(ARG_HEADER)
+                .required(true)
+                .value_name("FILE")
+                .value_parser(clap::value_parser!(PathBuf)),
+        )
+        .arg(
+            Arg::new(ARG_TARGET)
+                .long(ARG_TARGET)
+                .value_name("TRIPLE")
+                .help("Target triple (defaults to the compiler target)"),
+        )
+}
+
+pub(crate) fn analyze_header(
+    matches: &ArgMatches,
+    policy: Option<&Path>,
+    json: bool,
+    output: &mut impl Write,
+) -> io::Result<u8> {
+    let Some(header) = matches.get_one::<PathBuf>(ARG_HEADER) else {
+        return Ok(EXIT_USAGE);
+    };
+    let target = matches
+        .get_one::<String>(ARG_TARGET)
+        .map_or(metadata::TARGET, String::as_str);
+    let report = analyze_c_binding(header, target, policy);
+    if json {
+        serde_json::to_writer(&mut *output, &report)?;
+        writeln!(output)?;
+    } else {
+        report.write_human(output)?;
+    }
+    Ok(if report.success() { 0 } else { EXIT_DIAGNOSTIC })
+}
 
 #[derive(Serialize)]
 struct Diagnostic {

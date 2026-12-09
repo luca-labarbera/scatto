@@ -463,6 +463,209 @@ fn adapter_validate_checks_offline_manifest_and_artifact_integrity() {
 }
 
 #[test]
+fn bind_c_inspects_header_with_spans_and_rejects_external_preprocessing() {
+    let project = TempProject::new("bind-c-inspect");
+    let header = concat!(
+        "#pragma once\r\n",
+        "#include <stdint.h>\r\n",
+        "/* A comment may mention #include and %:. */\r\n",
+        "extern uint64_t mix(int32_t value, uint64_t width, double factor);\r\n",
+        "void reset(void);\r\n",
+        "int32_t legacy();\r\n",
+        "int32_t variadic(int32_t value, ...);\r\n",
+        "int32_t callback(int32_t (*fn)(void));\r\n",
+        "int32_t (*factory(void))(float);\r\n",
+        "static int32_t local(void);\r\n",
+        "int32_t alias(void) __asm__(\"other_symbol\");\r\n",
+        "int32_t body(void) { return 7; }\r\n",
+        "struct pair { int32_t lhs; int32_t rhs; };\r\n",
+    );
+    project.write("open.h", header);
+    let args = [
+        "bind", "inspect", "--from", "c", "--header", "open.h", "--json",
+    ];
+    let check = |args: &[&str]| project.command_with_runtime(args, Path::new("unused"));
+    let result = check(&args);
+    if !Path::new("/usr/bin/clang").is_file() {
+        let report = c_binding_report(&result, 1);
+        assert_eq!(report["diagnostics"][0]["code"], "bind.clang_unavailable");
+        return;
+    }
+    let inventory = c_binding_report(&result, 0);
+    assert_eq!(inventory["mode"], "inspect");
+    assert_eq!(
+        inventory["header_sha256"],
+        format!("{:x}", Sha256::digest(header.as_bytes())),
+    );
+    assert!(inventory["manifest_draft"].is_null());
+    let declarations = inventory["declarations"].as_array().unwrap();
+    let declaration = |name| declarations.iter().find(|row| row["name"] == name).unwrap();
+    assert_eq!(declarations.len(), 10);
+    assert_eq!(
+        declaration("mix")["signature"]["parameters"],
+        serde_json::json!(["i32", "u64", "f64"])
+    );
+    assert_eq!(declaration("mix")["signature"]["result"], "u64");
+    assert_eq!(declaration("reset")["signature"]["result"], "void");
+    for (name, code) in [
+        ("legacy", "bind.prototype"),
+        ("variadic", "bind.variadic"),
+        ("callback", "bind.unsupported_type"),
+        ("factory", "bind.unsupported_type"),
+        ("local", "bind.linkage"),
+        ("alias", "bind.attribute"),
+        ("body", "bind.definition"),
+        ("pair", "bind.declaration_kind"),
+    ] {
+        let row = declaration(name);
+        assert!(row["signature"].is_null());
+        assert_eq!(row["diagnostic"]["code"], code, "{row}");
+        let source_at = |span: &Value| {
+            let start = span["start"].as_u64().unwrap() as usize;
+            let end = span["end"].as_u64().unwrap() as usize;
+            &header[start..end]
+        };
+        assert!(source_at(&row["span"]).contains(name), "{row}");
+        assert!(!source_at(&row["diagnostic"]["span"]).is_empty(), "{row}");
+    }
+
+    let (_, other_target) = host_native_adapter_target();
+    let cross_target = c_binding_report(
+        &check(&[args.as_slice(), &["--target", other_target]].concat()),
+        0,
+    );
+    assert_eq!(cross_target["target"], other_target);
+    assert_eq!(cross_target["declarations"], inventory["declarations"]);
+    assert_eq!(check(&args).stdout, result.stdout);
+
+    for input in [
+        "  #include \"other.h\"\n",
+        " %:include \"other.h\"\n",
+        "// comment \\\nint32_t hidden(void);\n",
+        " _Pragma(\"once\")\n",
+    ] {
+        project.write("open.h", input);
+        let rejected = c_binding_report(&check(&args), 1);
+        let diagnostic = &rejected["diagnostics"][0];
+        assert_eq!(diagnostic["code"], "bind.preprocessor", "{rejected}");
+        let start = diagnostic["span"]["start"].as_u64().unwrap() as usize;
+        assert!(matches!(
+            input.as_bytes()[start],
+            b'#' | b'%' | b'\\' | b'_'
+        ));
+    }
+    let malformed = "int32_t broken(;\n";
+    project.write("open.h", malformed);
+    let rejected = c_binding_report(&check(&args), 1);
+    let diagnostic = &rejected["diagnostics"][0];
+    assert_eq!(diagnostic["code"], "bind.c_syntax", "{rejected}");
+    assert_eq!(diagnostic["span"]["start"], malformed.find(';').unwrap());
+
+    fs::write(project.root.join("open.h"), vec![b' '; 64 * 1024 + 1]).unwrap();
+    let oversized = c_binding_report(&check(&args), 1);
+    assert_eq!(oversized["diagnostics"][0]["code"], "bind.input_limit");
+}
+
+#[test]
+fn bind_c_plan_selects_reviewed_symbols_and_pins_input_hashes() {
+    let project = TempProject::new("bind-c-plan");
+    let header = "#include <stdint.h>\nvoid reset(void);\nint32_t transform(int32_t value);\nint32_t transform(int32_t value);\nint32_t unsupported(int32_t *value);\n";
+    let policy = r#"schema = 1
+id = "reviewed-library"
+version = "1.2.3"
+license = "MIT"
+bridge_abi = 7
+effects = ["Native"]
+permissions = ["native.library"]
+
+[symbols.transform]
+threading = "caller-thread"
+may_block = false
+
+[symbols.reset]
+threading = "serialized-worker"
+may_block = true
+"#;
+    project.write("adapter.h", header);
+    project.write("bridge.toml", policy);
+    let args = [
+        "bind",
+        "plan",
+        "--from",
+        "c",
+        "--header",
+        "adapter.h",
+        "--policy",
+        "bridge.toml",
+    ];
+    let run = || project.command_with_runtime(&args, Path::new("unused"));
+    let before = tree_fingerprint(&project.root);
+    let output = run();
+    if !Path::new("/usr/bin/clang").is_file() {
+        let report = c_binding_report(&output, 1);
+        assert_eq!(report["diagnostics"][0]["code"], "bind.clang_unavailable");
+        return;
+    }
+    let report = c_binding_report(&output, 0);
+    assert_eq!(report["mode"], "plan");
+    assert_eq!(
+        report["policy_sha256"],
+        format!("{:x}", Sha256::digest(policy.as_bytes()))
+    );
+    assert_eq!(
+        report["header_sha256"],
+        format!("{:x}", Sha256::digest(header.as_bytes()))
+    );
+    let draft = &report["manifest_draft"];
+    assert_eq!(draft["bridge_abi"], 7);
+    assert_eq!(draft["symbols"].as_array().unwrap().len(), 2);
+    assert_eq!(draft["symbols"][0]["name"], "reset");
+    assert_eq!(draft["symbols"][0]["ownership"]["result"], "unit");
+    assert_eq!(draft["symbols"][0]["threading"], "serialized-worker");
+    assert_eq!(draft["symbols"][1]["signature"], "(i32) -> i32");
+    assert_eq!(
+        draft["symbols"][1]["ownership"]["parameters"],
+        serde_json::json!(["value"])
+    );
+    assert!(draft.get("artifact").is_none());
+    assert_eq!(run().stdout, output.stdout);
+    assert_eq!(tree_fingerprint(&project.root), before);
+
+    for (replacement, expected_code) in [
+        ("symbols.unsupported", "bind.symbol_unsupported"),
+        ("symbols.missing", "bind.symbol_missing"),
+    ] {
+        let rejected_policy = policy.replace("symbols.transform", replacement);
+        project.write("bridge.toml", &rejected_policy);
+        let rejected = c_binding_report(&run(), 1);
+        let diagnostic = &rejected["diagnostics"][0];
+        assert_eq!(diagnostic["code"], expected_code);
+        assert_eq!(diagnostic["source"], "policy");
+        let start = diagnostic["span"]["start"].as_u64().unwrap() as usize;
+        let end = diagnostic["span"]["end"].as_u64().unwrap() as usize;
+        assert_eq!(&rejected_policy[start..end], format!("[{replacement}]"));
+        assert!(rejected["manifest_draft"].is_null());
+    }
+    project.write("bridge.toml", &policy.replace("Native", "Unknown"));
+    let rejected = c_binding_report(&run(), 1);
+    assert_eq!(rejected["diagnostics"][0]["code"], "bind.policy_invalid");
+    assert_eq!(rejected["diagnostics"][0]["span"]["start"], 0);
+}
+
+fn c_binding_report(output: &Output, code: i32) -> Value {
+    assert_eq!(output.status.code(), Some(code), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    validate_schema(
+        "../../schemas/extensions/c-binding-report.schema.json",
+        &report,
+        "C binding",
+    );
+    assert_eq!(report["ok"], code == 0);
+    report
+}
+
+#[test]
 fn sqlite_explicit_row_decoder_checks_projection_and_tags() {
     let project = TempProject::new("sqlite-row-decoder");
     let fixture_source =

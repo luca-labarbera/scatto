@@ -91,6 +91,8 @@ const ARG_PACKAGE_ROOT: &str = "package-root";
 const ARG_TARGET: &str = "target";
 const ARG_BRIDGE_ABI: &str = "bridge-abi";
 const ARG_REQUIRE_PROBE: &str = "require-probe";
+const ARG_HEADER: &str = "header";
+const ARG_POLICY: &str = "policy";
 const COMMAND_RECIPES: &str = "recipes";
 const COMMAND_ASK: &str = "ask";
 const COMMAND_CHECK: &str = "check";
@@ -690,6 +692,25 @@ pub fn command() -> Command {
                 .subcommand_required(true)
                 .arg_required_else_help(true)
                 .subcommand(
+                    bind::c_header_command(COMMAND_INSPECT, "Inventory C header declarations")
+                        .arg(
+                            Arg::new(ARG_JSON)
+                                .long(ARG_JSON)
+                                .action(ArgAction::SetTrue)
+                                .help("Write the versioned declaration report"),
+                        ),
+                )
+                .subcommand(
+                    bind::c_header_command(COMMAND_PLAN, "Draft C ABI metadata from a header and policy")
+                        .arg(
+                            Arg::new(ARG_POLICY)
+                                .long(ARG_POLICY)
+                                .required(true)
+                                .value_name("TOML")
+                                .value_parser(clap::value_parser!(PathBuf)),
+                        ),
+                )
+                .subcommand(
                     Command::new(COMMAND_DOCTOR)
                         .about("Check pinned adapter hashes, target, bridge ABI and local cache")
                         .arg(
@@ -1213,6 +1234,15 @@ where
             }
         },
         Some((COMMAND_BIND, matches)) => match matches.subcommand() {
+            Some((COMMAND_INSPECT, matches)) => {
+                bind::analyze_header(matches, None, matches.get_flag(ARG_JSON), stdout)
+            }
+            Some((COMMAND_PLAN, matches)) => {
+                let Some(policy) = matches.get_one::<PathBuf>(ARG_POLICY) else {
+                    return Ok(EXIT_USAGE);
+                };
+                bind::analyze_header(matches, Some(policy), true, stdout)
+            }
             Some((COMMAND_DOCTOR, matches)) => {
                 let Some(project) = open_project(stderr)? else {
                     return Ok(EXIT_USAGE);

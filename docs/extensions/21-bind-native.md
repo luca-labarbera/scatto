@@ -15,9 +15,18 @@ check as structured data. Adding `--require-probe` makes the report mandatory
 for a C ABI adapter. Both commands read local files and leave the lock and
 cache intact. See [ADR 0192](../../adr/0192-native-bind-doctor.md).
 
+`scatto bind inspect --from c --header FILE [--target TRIPLE] [--json]`
+inventories scalar C prototypes. Unsupported declarations carry a reason and
+byte span. `scatto bind plan --from c --header FILE --policy FILE
+[--target TRIPLE]` emits a versioned JSON draft for explicitly selected
+symbols. The policy supplies effects, permissions and threading metadata.
+These developer commands use the local Clang syntax frontend.
+See [ADR 0193](../../adr/0193-inspect-and-plan-scalar-c-bindings.md) for the
+accepted header and policy shape.
+
 ### Planned commands
 
-`scatto bind inspect --from c --header path.h` inventories supported declarations from explicitly trusted local header. `scatto bind plan --from c --header path.h --policy bridge.toml` produces draft descriptor and unsupported list. `scatto bind generate --plan plan.json --output DIR` emits wrapper + C/Rust adapter skeleton only for supported declarations, explicit gap report; no empty fake successful implementations. `scatto bind verify --plan plan.json` checks signatures, layout probes and link/runtime tests for approved artifacts (separate explicit execution permission). `scatto bind --from go` is not generic cgo translation; use RPC in 22 or explicit reviewed C ABI ADR. `scatto bind --from openapi|proto` future typed service binding generator, separate protocol schema ADR; no arbitrary URL fetch. CLI names and manifest schema are proposed until gate.
+`scatto bind generate --plan plan.json --output DIR` emits wrapper + C/Rust adapter skeleton only for supported declarations, explicit gap report; no empty fake successful implementations. `scatto bind verify --plan plan.json` checks signatures, layout probes and link/runtime tests for approved artifacts (separate explicit execution permission). `scatto bind --from go` is not generic cgo translation; use RPC in 22 or explicit reviewed C ABI ADR. `scatto bind --from openapi|proto` future typed service binding generator, separate protocol schema ADR; no arbitrary URL fetch. CLI names and manifest schema are proposed until gate.
 
 ## C/Rust boundary
 

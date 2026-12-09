@@ -2,6 +2,7 @@
 
 mod adapter_manifest;
 mod agent_actions;
+mod c_binding;
 mod documentation;
 mod error;
 mod format;
@@ -28,6 +29,7 @@ pub use agent_actions::{
     MAX_ACTION_ITEMS, PlannedTest, ProposedDiagnostic, ProposedEdit, ProposedFixReport,
     TestPlanReason, TestPlanReport, propose_fix, test_plan,
 };
+pub use c_binding::{CBindingReport, analyze_c_binding};
 pub use documentation::{
     DocumentationOutput, PublicApi, PublicField, PublicFunction, PublicModule, PublicParameter,
     PublicType, PublicVariant,

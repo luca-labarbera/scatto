@@ -131,6 +131,11 @@ locked adapter and archive hashes, C ABI version or process protocol, and
 any missing package or invalid pin. `--require-probe` requires reports on
 every pinned C ABI adapter. A failed check exits 1. See the [JSON schema](../schemas/extensions/bind-doctor-report.schema.json).
 
+The [C binding tools](../adr/0193-inspect-and-plan-scalar-c-bindings.md) use
+`/usr/bin/clang` to inventory scalar prototypes and plan draft metadata from
+an explicit TOML policy. The report records header and policy hashes and
+uses byte spans to locate unsupported declarations and input errors.
+
 Toolchain archives with the outbox package include an offline `registry/`.
 Set `SCATTO_REGISTRY` to that directory's absolute path, then run
 `scatto add scatto-labs/scatto-outbox@0.1.0` and `scatto fetch`. The package

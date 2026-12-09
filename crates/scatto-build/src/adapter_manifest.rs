@@ -31,7 +31,7 @@ pub enum NativeAdapterTarget {
 }
 
 impl NativeAdapterTarget {
-    fn parse(value: &str) -> Option<Self> {
+    pub(crate) fn parse(value: &str) -> Option<Self> {
         match value {
             "aarch64-apple-darwin" => Some(Self::Aarch64AppleDarwin),
             "x86_64-unknown-linux-gnu" => Some(Self::X86_64UnknownLinuxGnu),
@@ -622,20 +622,7 @@ fn validate_metadata(
             NativeAdapterManifestValidationError::UnsupportedSchema(raw.schema),
         ));
     }
-    if !valid_identifier(&raw.id) {
-        return Err(invalid("id", "must be a lowercase hyphenated identifier"));
-    }
-    if raw.version.len() > 80 {
-        return Err(invalid("version", "exceeds 80 bytes"));
-    }
-    let version =
-        Version::parse(&raw.version).map_err(|error| invalid("version", &error.to_string()))?;
-    if raw.license.is_empty() || raw.license.len() > 512 {
-        return Err(invalid(
-            "license",
-            "must be a non-empty expression of at most 512 bytes",
-        ));
-    }
+    let version = validate_adapter_identity(&raw.id, &raw.version, &raw.license)?;
     let target = NativeAdapterTarget::parse(&raw.target).ok_or_else(|| {
         NativeAdapterManifestError::Validation(
             NativeAdapterManifestValidationError::UnsupportedTarget(raw.target.clone()),
@@ -748,6 +735,28 @@ fn validate_metadata(
     })
 }
 
+pub(crate) fn validate_adapter_identity(
+    id: &str,
+    version: &str,
+    license: &str,
+) -> Result<Version, NativeAdapterManifestError> {
+    if !valid_identifier(id) {
+        return Err(invalid("id", "must be a lowercase hyphenated identifier"));
+    }
+    if version.len() > 80 {
+        return Err(invalid("version", "exceeds 80 bytes"));
+    }
+    let version =
+        Version::parse(version).map_err(|error| invalid("version", &error.to_string()))?;
+    if license.is_empty() || license.len() > 512 {
+        return Err(invalid(
+            "license",
+            "must be a non-empty expression of at most 512 bytes",
+        ));
+    }
+    Ok(version)
+}
+
 fn validate_dependencies(
     dependencies: Vec<RawDependency>,
     adapter_id: &str,
@@ -785,7 +794,9 @@ fn validate_dependencies(
         .collect()
 }
 
-fn validate_effects(effects: Vec<String>) -> Result<Vec<Effect>, NativeAdapterManifestError> {
+pub(crate) fn validate_effects(
+    effects: Vec<String>,
+) -> Result<Vec<Effect>, NativeAdapterManifestError> {
     if effects.len() > Effect::ALL.len() {
         return Err(invalid("effects", "contains too many entries"));
     }
@@ -803,7 +814,7 @@ fn validate_effects(effects: Vec<String>) -> Result<Vec<Effect>, NativeAdapterMa
         .collect()
 }
 
-fn validate_permissions(
+pub(crate) fn validate_permissions(
     permissions: Vec<String>,
 ) -> Result<Vec<String>, NativeAdapterManifestError> {
     if permissions.len() > MAX_NATIVE_ADAPTER_PERMISSIONS {
@@ -1085,7 +1096,7 @@ fn valid_identifier(value: &str) -> bool {
         })
 }
 
-fn valid_symbol_name(value: &str) -> bool {
+pub(crate) fn valid_symbol_name(value: &str) -> bool {
     let mut bytes = value.bytes();
     matches!(bytes.next(), Some(b'a'..=b'z'))
         && value.len() <= 96

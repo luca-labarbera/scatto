@@ -150,6 +150,36 @@ const CATALOG: &[CatalogEntry] = &[
         side_effects: &["read_only"],
     },
     CatalogEntry {
+        path: &["bind", "inspect"],
+        keywords: &[
+            "C header",
+            "native binding",
+            "function prototype",
+            "fixed-width scalar",
+            "declaration",
+        ],
+        aliases: &[
+            "inspect C declarations for supported bindings",
+            "inventaria le dichiarazioni di un header C",
+        ],
+        side_effects: &["read_only", "executes"],
+    },
+    CatalogEntry {
+        path: &["bind", "plan"],
+        keywords: &[
+            "C header",
+            "native binding",
+            "draft adapter manifest",
+            "bridge policy",
+            "function prototype",
+        ],
+        aliases: &[
+            "draft adapter metadata from explicitly selected C functions",
+            "prepara un piano per dichiarazioni C selezionate",
+        ],
+        side_effects: &["read_only", "executes"],
+    },
+    CatalogEntry {
         path: &["bind", "doctor"],
         keywords: &[
             "native binding",

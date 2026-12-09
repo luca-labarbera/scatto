@@ -68,3 +68,8 @@ covers `scatto adapter validate --json`. A successful report identifies the
 checked artifact and any bound ABI report. A failure carries a diagnostic code
 and message. [`bind-doctor-report.schema.json`](bind-doctor-report.schema.json)
 covers `scatto bind doctor --json` with project-level and per-pin diagnostics.
+
+[`c-binding-report.schema.json`](c-binding-report.schema.json) covers
+`scatto bind inspect --json` and `scatto bind plan`. Reports contain source
+hashes, declaration spans and syntax or policy diagnostics. A successful
+plan carries draft C ABI metadata for the chosen symbols.

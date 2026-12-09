@@ -1,6 +1,6 @@
 use std::error::Error;
 use std::fmt;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -28,6 +28,8 @@ pub enum ProcessError {
     Kill(io::Error),
     Reader(io::Error),
     ReaderPanicked,
+    Writer(io::Error),
+    WriterPanicked,
     MissingPipe(&'static str),
 }
 
@@ -39,6 +41,8 @@ impl fmt::Display for ProcessError {
             Self::Kill(error) => write!(formatter, "cannot kill timed-out test process: {error}"),
             Self::Reader(error) => write!(formatter, "cannot read test process output: {error}"),
             Self::ReaderPanicked => formatter.write_str("test output reader panicked"),
+            Self::Writer(error) => write!(formatter, "cannot write process input: {error}"),
+            Self::WriterPanicked => formatter.write_str("process input writer panicked"),
             Self::MissingPipe(pipe) => write!(formatter, "test process {pipe} pipe is unavailable"),
         }
     }
@@ -47,20 +51,45 @@ impl fmt::Display for ProcessError {
 impl Error for ProcessError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
-            Self::Spawn(error) | Self::Wait(error) | Self::Kill(error) | Self::Reader(error) => {
-                Some(error)
-            }
-            Self::ReaderPanicked | Self::MissingPipe(_) => None,
+            Self::Spawn(error)
+            | Self::Wait(error)
+            | Self::Kill(error)
+            | Self::Reader(error)
+            | Self::Writer(error) => Some(error),
+            Self::ReaderPanicked | Self::WriterPanicked | Self::MissingPipe(_) => None,
         }
     }
 }
 
 pub fn run_with_timeout(
-    mut command: Command,
+    command: Command,
     timeout: Duration,
 ) -> Result<ProcessOutcome, ProcessError> {
+    capture_process(command, timeout, None, PROCESS_OUTPUT_LIMIT)
+}
+
+pub(crate) fn run_with_input(
+    command: Command,
+    timeout: Duration,
+    input: Vec<u8>,
+    stdout_limit: usize,
+) -> Result<ProcessOutcome, ProcessError> {
+    capture_process(command, timeout, Some(input), stdout_limit)
+}
+
+fn capture_process(
+    mut command: Command,
+    timeout: Duration,
+    input: Option<Vec<u8>>,
+    stdout_limit: usize,
+) -> Result<ProcessOutcome, ProcessError> {
+    let stdin = if input.is_some() {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    };
     command
-        .stdin(Stdio::null())
+        .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     #[cfg(unix)]
@@ -76,8 +105,17 @@ pub fn run_with_timeout(
         .stderr
         .take()
         .ok_or(ProcessError::MissingPipe("stderr"))?;
-    let stdout_reader = thread::spawn(move || read_bounded(stdout));
-    let stderr_reader = thread::spawn(move || read_bounded(stderr));
+    let stdin_writer = if let Some(input) = input {
+        let mut stdin = child
+            .stdin
+            .take()
+            .ok_or(ProcessError::MissingPipe("stdin"))?;
+        Some(thread::spawn(move || stdin.write_all(&input)))
+    } else {
+        None
+    };
+    let stdout_reader = thread::spawn(move || read_bounded(stdout, stdout_limit));
+    let stderr_reader = thread::spawn(move || read_bounded(stderr, PROCESS_OUTPUT_LIMIT));
 
     let mut timed_out = false;
     let status = loop {
@@ -92,6 +130,13 @@ pub fn run_with_timeout(
         thread::sleep(Duration::from_millis(5));
     };
     let elapsed = started.elapsed();
+
+    if let Some(writer) = stdin_writer
+        && let Err(error) = writer.join().map_err(|_| ProcessError::WriterPanicked)?
+        && (status.success() || error.kind() != io::ErrorKind::BrokenPipe)
+    {
+        return Err(ProcessError::Writer(error));
+    }
 
     let (stdout, stdout_truncated) = stdout_reader
         .join()
@@ -113,7 +158,7 @@ pub fn run_with_timeout(
     })
 }
 
-fn read_bounded(mut pipe: impl Read) -> io::Result<(Vec<u8>, bool)> {
+fn read_bounded(mut pipe: impl Read, limit: usize) -> io::Result<(Vec<u8>, bool)> {
     let mut retained = Vec::new();
     let mut truncated = false;
     let mut buffer = [0_u8; 8 * 1024];
@@ -122,7 +167,7 @@ fn read_bounded(mut pipe: impl Read) -> io::Result<(Vec<u8>, bool)> {
         if read == 0 {
             break;
         }
-        let remaining = PROCESS_OUTPUT_LIMIT.saturating_sub(retained.len());
+        let remaining = limit.saturating_sub(retained.len());
         let take = remaining.min(read);
         retained.extend_from_slice(&buffer[..take]);
         if take < read {
@@ -179,6 +224,16 @@ mod tests {
         let outcome = run_with_timeout(command, Duration::from_secs(5)).unwrap();
 
         assert_eq!(outcome.stdout.len(), PROCESS_OUTPUT_LIMIT);
+        assert!(outcome.stdout_truncated);
+    }
+
+    #[test]
+    fn input_is_delivered_and_output_is_bounded() {
+        let input = vec![b'x'; 64 * 1024];
+        let outcome =
+            run_with_input(Command::new("cat"), Duration::from_secs(5), input, 10).unwrap();
+        assert!(outcome.status.success());
+        assert_eq!(outcome.stdout, b"xxxxxxxxxx");
         assert!(outcome.stdout_truncated);
     }
 
