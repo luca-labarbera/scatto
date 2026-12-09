@@ -8713,6 +8713,46 @@ python3 scripts/check_markdown_links.py
 Scatto source wrappers, aggregate types and native probe execution from
 the CLI remain separate X3.11 stages.
 
+## X3.11 explicit native ABI probe execution (D231 / ADR 0195)
+
+`17778d9` adds [opt-in native probes](adr/0195-run-approved-native-abi-probes.md)
+to `bind verify`. The command rebuilds the plan, verifies the bundle and
+adapter archive, pins the executable by SHA-256, compiles the signature
+assertions and runs the approved host probe. A successful JSON report
+includes the manifest, archive and executable digests.
+
+On macOS arm64 with Rust 1.97.1 and Apple Clang 21.0.0, the focused
+suite passed fifteen tests. The CLI fixture covered explicit approval,
+publisher report replay, first-run digest approval, wrong executable
+format, changed manifest signature, digest mismatch and a native layout
+with changed offsets but equal size and alignment. The timeout fixture
+and native C, C++ and Rust signature/layout fixture passed. The five
+binding and adapter CLI regressions and scoped Clippy passed again after
+the PIE change. Formatting and Markdown links passed.
+
+On OrbStack-emulated Linux x86_64 with Rust 1.97.1 and `--network none`,
+both native ABI tests passed. The ELF fixture ran the compiler-linked PIE
+and rejected the shared library with an explicit entry point. The native
+C, C++ and Rust probes passed signature, layout and call checks. The full
+`bind verify --probe` CLI path was exercised on macOS.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-cli --test cli bind_c_
+./scripts/cargo test --locked --offline -p scatto-build --test native_adapter_abi c_abi_probes_match_signatures_and_layouts -- --exact --nocapture
+./scripts/cargo test --locked --offline -p scatto-build --lib process::tests
+./scripts/cargo test --locked --offline -p scatto-cli --lib discovery::tests
+./scripts/cargo test --locked --offline -p scatto-cli --test cli adapter_
+./scripts/cargo test --locked --offline -p scatto-cli --test cli unified_search_passes_the_60_query_relevance_gate -- --exact
+./scripts/cargo clippy --locked --offline -p scatto-build -p scatto-cli --all-targets -- -D warnings
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+# In the Linux x86_64 container
+cargo test --locked --offline -p scatto-build --test native_adapter_abi -- --nocapture
+```
+
+Scatto source wrappers and richer types in the binding plan remain
+separate X3.11 stages.
+
 ## X3.13 JSON arrays and scalar decoding — IN PROGRESS
 
 Owner-approved ADR 0135/D173 and ADR 0137/D175 add pure access to arrays,
