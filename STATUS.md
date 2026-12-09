@@ -1,12 +1,37 @@
 # Implementation status
 
+## Bounded memory staging for formatter output
+
+The [experimental pipe driver](tools/scatto-formatter/README.md) stages
+output in chunks for sources up to 2 MiB. It spills to disk above 4 MiB of
+output and uses file-backed staging for larger sources. It publishes only
+after all three workers succeed.
+
+Six warm interleaved release runs on Apple M4 Pro used the same prebuilt
+renderer and helper on both paths. The Rust reference was `scatto fmt` from
+packaged Scatto 0.3.0. All measured outputs matched byte for byte.
+[Raw samples](benches/raw/formatter-buffered-output-2026-12-09.json)
+
+| Source | Rust elapsed | Previous elapsed | Buffered elapsed |
+|---|---:|---:|---:|
+| 322,890 bytes, dense | 45.73 ms | 35.95 ms | 25.90 ms |
+| 1,956,890 bytes, dense | 172.17 ms | 203.59 ms | 145.38 ms |
+| 1,588,890 bytes, canonical | 77.00 ms | 134.16 ms | 96.06 ms |
+
+On the larger dense case, median pipeline CPU was 78.74 ms with buffering
+and 79.94 ms with file-backed staging, compared with 56.36 ms for Rust.
+Median launcher peak RSS rose from 19.11 to 21.58 MiB in four warm runs.
+The eight prototype tests cover buffering, spillover, file-backed staging,
+and discarding already buffered output when a worker fails.
+
 ## Bounded integer decoding for formatter frames
 
 The typed JSON decoder now reads small flat signed 64-bit arrays directly into
 native array storage. It uses the existing descriptor and allocation checks.
 The fast path accepts complete ASCII arrays. Other inputs use the general
-decoder with the same UTF-8 validation, errors and paths. The formatter processes up to 1,024 tokens per frame within the existing
-64 KiB frame limit. Its tests and driver honor `CARGO_TARGET_DIR`.
+decoder with the same UTF-8 validation, errors and paths. The formatter
+processes up to 1,024 tokens per frame within the existing 64 KiB frame
+limit. Its tests and driver honor `CARGO_TARGET_DIR`.
 
 Six warm interleaved release runs on Apple M4 Pro, comparing the renderer
 built with ABI 0.61.0 against the previous runtime and 512-token frames.

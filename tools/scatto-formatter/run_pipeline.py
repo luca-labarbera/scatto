@@ -13,6 +13,8 @@ ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parent.parent
 TARGET_DIR = REPO / os.environ.get("CARGO_TARGET_DIR", "target")
 MAX_SOURCE_BYTES = 16 * 1024 * 1024
+MAX_BUFFERED_SOURCE_BYTES = 2 * 1024 * 1024
+MAX_BUFFERED_OUTPUT_BYTES = 4 * 1024 * 1024
 
 
 def connect_writer(fifo, reader):
@@ -33,6 +35,21 @@ def connect_writer(fifo, reader):
             except BaseException:
                 os.close(fd)
                 raise
+
+
+def buffer_output(stream, staged):
+    chunks = []
+    remaining = MAX_BUFFERED_OUTPUT_BYTES
+    while chunk := stream.read(64 * 1024):
+        remaining -= len(chunk)
+        if remaining < 0:
+            staged.writelines(chunks)
+            chunks.clear()
+            staged.write(chunk)
+            shutil.copyfileobj(stream, staged)
+            return None
+        chunks.append(chunk)
+    return chunks
 
 
 def format_source(source, exporter, renderer, output):
@@ -57,6 +74,8 @@ def format_source(source, exporter, renderer, output):
         }
         exporter, renderer = (Path(path).resolve() for path in (exporter, renderer))
         children = []
+        source_bytes = MAX_SOURCE_BYTES + 1 - remaining
+        pipe_output = source_bytes <= MAX_BUFFERED_SOURCE_BYTES
         with (
             tempfile.TemporaryFile(dir=directory) as staged,
             tempfile.TemporaryFile(dir=directory) as diagnostics,
@@ -70,20 +89,28 @@ def format_source(source, exporter, renderer, output):
                 with layout.stdout:
                     apply = subprocess.Popen(
                         [exporter, "--apply", snapshot], stdin=layout.stdout,
-                        stdout=staged, stderr=diagnostics,
+                        stdout=subprocess.PIPE if pipe_output else staged, stderr=diagnostics,
                     )
                     children.append(apply)
                 with connect_writer(fifo, layout) as writer:
                     tokens = subprocess.Popen([exporter, snapshot], stdout=writer, stderr=diagnostics)
                     children.append(tokens)
 
+                chunks = None
+                if pipe_output:
+                    with apply.stdout:
+                        chunks = buffer_output(apply.stdout, staged)
                 statuses = [process.wait() for process in children]
                 if any(statuses):
                     diagnostics.seek(0)
                     message = diagnostics.read(8192).decode("utf-8", errors="replace").strip()
                     raise RuntimeError(message or f"formatter stages exited with {statuses}")
-                staged.seek(0)
-                shutil.copyfileobj(staged, output)
+                if chunks is None:
+                    staged.seek(0)
+                    shutil.copyfileobj(staged, output)
+                else:
+                    for chunk in chunks:
+                        output.write(chunk)
             finally:
                 for process in children:
                     if process.poll() is None:

@@ -33,6 +33,8 @@ python3 -B tools/scatto-formatter/run_pipeline.py /path/to/source.sctt
 The driver gives export and apply the same private source snapshot. It overlaps
 the stages with a private FIFO and a pipe, and copies the staged result to
 stdout only after all three processes succeed.
+For sources up to 2 MiB, the driver buffers staged output in memory and spills
+to disk above 4 MiB. Larger sources stage directly on disk.
 
 Set `SCATTO_BIN` to an absolute compiler path to override `scatto` on your PATH.
 The helper location follows Cargo's `CARGO_TARGET_DIR` when set.

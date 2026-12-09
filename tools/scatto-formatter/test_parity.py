@@ -201,6 +201,34 @@ class FormatterParityTests(unittest.TestCase):
             format_source(self.source, TOKEN_EXPORTER, renderer, failed_output)
         self.assertEqual(failed_output.getvalue(), b"")
 
+        for limit, value in (
+            ("MAX_BUFFERED_OUTPUT_BYTES", 64),
+            ("MAX_BUFFERED_SOURCE_BYTES", 0),
+        ):
+            with self.subTest(limit=limit), patch(f"run_pipeline.{limit}", value):
+                self.source.write_bytes(source)
+                staged_output = io.BytesIO()
+                format_source(self.source, TOKEN_EXPORTER, renderer, staged_output)
+                self.assertEqual(staged_output.getvalue(), expected)
+
+    def test_pipeline_discards_buffered_output_on_failure(self):
+        prefix = b"//" + b"x" * 9000 + b"\n"
+        self.source.write_bytes(prefix + b"fn main() -> Unit {}\n")
+        # A valid edit writes the prefix before apply sees the missing terminator.
+        edit = -1 - (len(prefix) * (1 << 25))
+        renderer = self.workspace / "incomplete-renderer"
+        renderer.write_text(
+            "#!/bin/sh\n"
+            '/bin/cat "$1" > /dev/null\n'
+            f"printf '%s\\n' '[[{edit},4]]'\n"
+        )
+        renderer.chmod(0o700)
+
+        output = io.BytesIO()
+        with self.assertRaisesRegex(RuntimeError, "missing or oversized edit frame"):
+            format_source(self.source, TOKEN_EXPORTER, renderer, output)
+        self.assertEqual(output.getvalue(), b"")
+
 
 if __name__ == "__main__":
     unittest.main()

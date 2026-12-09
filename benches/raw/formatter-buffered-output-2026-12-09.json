@@ -1,0 +1,109 @@
+{
+  "date": "2026-12-09",
+  "hardware": "Apple M4 Pro, macOS arm64",
+  "baseline_commit": "c28861830f0fe06c31afb1111728d670b5d32fbe",
+  "build": "Identical prebuilt release helpers and Scatto renderer with runtime ABI 0.61.0. Rust reference is the packaged Scatto 0.3.0 scatto fmt command.",
+  "timing": "Six warm interleaved runs. Elapsed and CPU measured in microseconds. Pipeline CPU sums the launcher and its children. The launcher was already loaded. Every timed result matched scatto fmt byte for byte.",
+  "sample_columns": [
+    "elapsed_us",
+    "cpu_us"
+  ],
+  "workloads": {
+    "dense": "Generate functions named rule_0 onward with the template fn rule_{i}(x:Int)->Int{\\n\\t// applies an adjustment\\nlet y=x+ -1\\nreturn ( y*2 )\\n}\\n",
+    "canonical": "Same functions with canonical spacing and indentation",
+    "rss": "Four warm runs of the launcher alone on the 1,956,890-byte dense file. Each pair of outputs matched."
+  },
+  "cases": {
+    "dense-4000": {
+      "source_bytes": 322890,
+      "pipeline_samples": {
+        "rust": [
+          [47547, 14387],
+          [42011, 14710],
+          [46129, 14637],
+          [52629, 15983],
+          [44243, 16212],
+          [45339, 14776]
+        ],
+        "previous": [
+          [36104, 20340],
+          [36133, 21005],
+          [35839, 20341],
+          [35550, 20277],
+          [36067, 21094],
+          [35842, 20654]
+        ],
+        "buffered": [
+          [25888, 19510],
+          [25557, 20464],
+          [25903, 20519],
+          [28121, 23139],
+          [25019, 20583],
+          [26444, 20969]
+        ]
+      }
+    },
+    "dense-24000": {
+      "source_bytes": 1956890,
+      "pipeline_samples": {
+        "rust": [
+          [175132, 58786],
+          [174762, 56463],
+          [174410, 55464],
+          [169928, 56265],
+          [168839, 56746],
+          [169224, 56133]
+        ],
+        "previous": [
+          [203689, 80509],
+          [203541, 79300],
+          [203633, 79880],
+          [202427, 79272],
+          [203236, 81416],
+          [206410, 80002]
+        ],
+        "buffered": [
+          [145436, 80517],
+          [144137, 78280],
+          [148363, 79197],
+          [142999, 77102],
+          [145796, 79225],
+          [145314, 77403]
+        ]
+      }
+    },
+    "canonical-16000": {
+      "source_bytes": 1588890,
+      "pipeline_samples": {
+        "rust": [
+          [78106, 44275],
+          [76949, 44091],
+          [77055, 44857],
+          [76245, 43979],
+          [76519, 44294],
+          [77198, 45087]
+        ],
+        "previous": [
+          [134192, 33457],
+          [133748, 33626],
+          [134136, 34376],
+          [134084, 33657],
+          [135682, 34664],
+          [134933, 33624]
+        ],
+        "buffered": [
+          [96112, 33570],
+          [95196, 33058],
+          [96953, 34743],
+          [96030, 34244],
+          [95586, 33944],
+          [96095, 34370]
+        ]
+      }
+    }
+  },
+  "launcher_peak_rss_bytes": {
+    "previous": [20037632, 20037632, 20037632, 19922944],
+    "buffered": [22609920, 22626304, 22872064, 22626304]
+  }
+}
