@@ -99,9 +99,8 @@ of distinct keys, is pure and non-allocating, and does not expose hash-table
 capacity. Runtime ABI advances to `0.34.0` for its checked native entry point.
 Owner-approved D174/ADR 0136 adds pure `std.map.remove`: it preserves the
 source and insertion order, and a missing key returns an observationally
-equal Map without allocating. Its checked runtime entry is ABI `0.37.0`;
-The JSON
-array and scalar accessor signatures above are owner-approved under D173/D175.
+equal Map without allocating. Its checked runtime entry is ABI `0.37.0`. The JSON array and scalar accessor
+signatures are owner-approved under D173/D175.
 Owner-authorized D176/ADR 0138 adds pure `std.map.is_empty`, derived from the
 logical Map length and without an ABI change.
 Owner-authorized D177/ADR 0139 adds pure `std.map.keys`: it returns a new

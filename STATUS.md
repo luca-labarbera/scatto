@@ -1,5 +1,41 @@
 # Implementation status
 
+## BE-03 direct Map and integer range iteration (D233 / ADR 0197)
+
+`9a4e0d5` extends the existing `for` syntax to Maps and half-open Int
+ranges. The Map is evaluated once and retained as an immutable snapshot.
+An insertion-order index reads one `(K, V)` tuple at a time through
+`scatto_rt_map_entry_at` (ABI 0.62.0), without materializing an Array.
+The contextual `range(start, end)` evaluates both bounds once, stores only
+the current Int and endpoint and visits `[start, end)`. Empty and reversed
+ranges skip their bodies. Both forms use the existing async checkpoints
+and loop cleanup.
+
+The [source fixture](crates/scatto-cli/tests/fixtures/be03-iteration/src/main.sctt)
+covers Map replacement and rebinding, empty inputs, managed values across
+await, continue and break, signed endpoints and range bound evaluation
+order. The checker fixture covers diagnostic spans and ordinary resolution
+of a user-defined function called `range`.
+
+The CLI Release test with GC stress and the checker test passed on macOS
+arm64 and emulated Linux x86_64 via OrbStack, with Rust 1.97.1 and SSD-backed
+builds. macOS also passed the existing Array iteration checker test, the
+ABI inventory, both P7 inventory checks and targeted Clippy. Rust and
+fixture formatting and Markdown links passed.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-types -p scatto-cli --test checking --test cli be03_iteration -- --test-threads=1
+./scripts/cargo test --locked --offline -p scatto-types --test checking for_each_checks_array_element_type_and_immutable_binding -- --exact
+./scripts/cargo test --locked --offline -p scatto-abi --lib tests::runtime_symbol_inventory_matches_docs_22 -- --exact
+./scripts/cargo test --locked --offline -p scatto-runtime --test p_ticket_docs p7_
+./scripts/cargo clippy --locked --offline -p scatto-hir -p scatto-types -p scatto-mir -p scatto-cranelift -p scatto-runtime --lib -- -D warnings
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+```
+
+OrbStack ran the first Cargo test command offline from the committed
+source with an isolated target and no external network.
+
 ## BE-03 Array membership (D232 / ADR 0196)
 
 `c46c77d` adds [`std.array.contains<T>`](adr/0196-be03-array-contains.md).
