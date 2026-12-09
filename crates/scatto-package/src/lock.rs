@@ -1,5 +1,4 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use semver::Version;
@@ -506,10 +505,13 @@ impl Lockfile {
 
     pub fn load(root: &Path) -> Result<Self, PackageError> {
         let path = root.join(LOCK_FILE_NAME);
-        if fs::symlink_metadata(&path).is_err() {
-            return Err(PackageError::LockMissing(path));
-        }
-        let text = read_bounded(&path, MAX_LOCK_BYTES, "lock file")?;
+        let text = read_bounded(&path, MAX_LOCK_BYTES, "lock file").map_err(|error| {
+            if matches!(&error, PackageError::Io { source, .. } if source.kind() == std::io::ErrorKind::NotFound) {
+                PackageError::LockMissing(path)
+            } else {
+                error
+            }
+        })?;
         Self::parse(&text)
     }
 

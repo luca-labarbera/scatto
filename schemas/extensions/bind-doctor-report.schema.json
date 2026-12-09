@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://scatto.dev/schemas/extensions/bind-doctor-report-v1.json",
+  "title": "Scatto binding doctor report v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "compiler_target", "ok", "diagnostic", "adapters"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "compiler_target": {"type": "string", "minLength": 1},
+    "ok": {"type": "boolean"},
+    "diagnostic": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/diagnostic"}]},
+    "adapters": {"type": "array", "items": {"$ref": "#/$defs/adapter"}}
+  },
+  "if": {"properties": {"ok": {"const": true}}},
+  "then": {
+    "properties": {
+      "diagnostic": {"type": "null"},
+      "adapters": {"items": {"properties": {"diagnostic": {"type": "null"}}}}
+    }
+  },
+  "else": {
+    "anyOf": [
+      {"properties": {"diagnostic": {"type": "object"}, "adapters": {"maxItems": 0}}},
+      {"properties": {"adapters": {"contains": {"properties": {"diagnostic": {"type": "object"}}}}}}
+    ]
+  },
+  "$defs": {
+    "adapter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id", "package", "version", "target", "bridge", "bridge_abi", "protocol",
+        "manifest", "artifact_sha256", "archive_sha256", "abi_probe", "diagnostic"
+      ],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "package": {"type": "string", "minLength": 1},
+        "version": {"type": "string", "minLength": 1},
+        "target": {"enum": ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"]},
+        "bridge": {"enum": ["c-abi", "process"]},
+        "bridge_abi": {"type": ["integer", "null"], "minimum": 1},
+        "protocol": {"enum": ["length-prefixed-json-v1", "json-lines-v1", "bytes-v1", null]},
+        "manifest": {"type": "string", "minLength": 1},
+        "artifact_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "archive_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "abi_probe": {"type": ["string", "null"], "minLength": 1},
+        "diagnostic": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/diagnostic"}]}
+      },
+      "if": {"properties": {"bridge": {"const": "c-abi"}}},
+      "then": {"properties": {"bridge_abi": {"type": "integer"}, "protocol": {"type": "null"}}},
+      "else": {
+        "properties": {
+          "bridge_abi": {"type": "null"},
+          "protocol": {"type": "string"},
+          "abi_probe": {"type": "null"}
+        }
+      }
+    },
+    "diagnostic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message"],
+      "properties": {
+        "code": {
+          "enum": [
+            "bind.lock_missing", "bind.lock_invalid", "bind.lock_stale", "bind.target_mismatch",
+            "bind.cache_unavailable", "bind.package_missing", "bind.cache_invalid",
+            "bind.adapter_invalid", "bind.probe_required"
+          ]
+        },
+        "message": {"type": "string", "minLength": 1}
+      }
+    }
+  }
+}

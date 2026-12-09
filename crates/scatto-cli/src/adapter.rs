@@ -5,6 +5,7 @@ use scatto_build::{
     NativeAdapterBridge, Project, export_locked_registry, validate_native_adapter_manifest,
 };
 use scatto_package::PackageId;
+use serde_json::json;
 
 use crate::{EXIT_DIAGNOSTIC, EXIT_USAGE};
 
@@ -27,16 +28,22 @@ pub fn export_registry(
     }
 }
 
-pub fn validate(
-    manifest_path: Option<&str>,
-    package_root: Option<&str>,
-    target: Option<&str>,
-    bridge_abi: Option<u32>,
+pub(crate) struct ValidationOptions<'a> {
+    pub manifest: Option<&'a Path>,
+    pub package_root: Option<&'a Path>,
+    pub target: Option<&'a str>,
+    pub bridge_abi: Option<u32>,
+    pub require_probe: bool,
+    pub json: bool,
+}
+
+pub(crate) fn validate(
+    options: ValidationOptions<'_>,
     stdout: &mut impl Write,
     stderr: &mut impl Write,
 ) -> io::Result<u8> {
     let (Some(manifest_path), Some(package_root), Some(target)) =
-        (manifest_path, package_root, target)
+        (options.manifest, options.package_root, options.target)
     else {
         writeln!(
             stderr,
@@ -46,17 +53,69 @@ pub fn validate(
     };
 
     let manifest = match validate_native_adapter_manifest(
-        Path::new(manifest_path),
-        Path::new(package_root),
+        manifest_path,
+        package_root,
         target,
-        bridge_abi,
+        options.bridge_abi,
     ) {
         Ok(manifest) => manifest,
         Err(error) => {
-            writeln!(stderr, "scatto: {error}")?;
-            return Ok(EXIT_DIAGNOSTIC);
+            return validation_error(
+                options.json,
+                "adapter.invalid",
+                &error.to_string(),
+                stdout,
+                stderr,
+            );
         }
     };
+
+    let c_abi = matches!(manifest.bridge, NativeAdapterBridge::CAbi { .. });
+    if options.require_probe && (!c_abi || manifest.abi_probe.is_none()) {
+        let (code, message) = if c_abi {
+            (
+                "adapter.probe_required",
+                "the C-ABI adapter must declare a matching ABI probe report",
+            )
+        } else {
+            (
+                "adapter.probe_inapplicable",
+                "ABI probe reports apply to C-ABI adapters",
+            )
+        };
+        return validation_error(options.json, code, message, stdout, stderr);
+    }
+
+    if options.json {
+        let (kind, abi, protocol) = match &manifest.bridge {
+            NativeAdapterBridge::CAbi { abi, .. } => ("c-abi", Some(*abi), None),
+            NativeAdapterBridge::Process { process } => {
+                ("process", None, Some(process.protocol.to_string()))
+            }
+        };
+        writeln!(
+            stdout,
+            "{}",
+            json!({
+                "schema_version": 1,
+                "ok": true,
+                "adapter": {
+                    "id": manifest.id,
+                    "version": manifest.version.to_string(),
+                    "manifest_schema": manifest.schema,
+                    "target": manifest.target.to_string(),
+                    "bridge": kind,
+                    "bridge_abi": abi,
+                    "protocol": protocol,
+                    "artifact": manifest.artifact,
+                    "artifact_sha256": manifest.sha256,
+                    "abi_probe": manifest.abi_probe,
+                },
+                "diagnostic": null,
+            })
+        )?;
+        return Ok(0);
+    }
 
     let bridge = match &manifest.bridge {
         NativeAdapterBridge::CAbi { abi, .. } => format!("C ABI {abi}"),
@@ -73,6 +132,30 @@ pub fn validate(
         manifest.id, manifest.version, manifest.target, manifest.sha256
     )?;
     Ok(0)
+}
+
+fn validation_error(
+    json_output: bool,
+    code: &str,
+    message: &str,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> io::Result<u8> {
+    if json_output {
+        writeln!(
+            stdout,
+            "{}",
+            json!({
+                "schema_version": 1,
+                "ok": false,
+                "adapter": null,
+                "diagnostic": {"code": code, "message": message},
+            })
+        )?;
+    } else {
+        writeln!(stderr, "scatto: {message}")?;
+    }
+    Ok(EXIT_DIAGNOSTIC)
 }
 
 pub fn pin(

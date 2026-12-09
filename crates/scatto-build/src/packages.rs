@@ -412,7 +412,16 @@ pub fn fetch_dependencies(root: &Path) -> Result<usize, PackageError> {
                 actual: candidate.sha256().to_owned(),
             });
         }
-        cache.install(&registry, candidate)?;
+        let adapter = lock
+            .adapters()
+            .iter()
+            .find(|adapter| &adapter.package == package.package());
+        cache.install_with_check(&registry, candidate, |root| {
+            if let Some(adapter) = adapter {
+                validate_locked_adapter(adapter, root, adapter.target.as_str())?;
+            }
+            Ok(())
+        })?;
     }
     Ok(lock.packages().len())
 }

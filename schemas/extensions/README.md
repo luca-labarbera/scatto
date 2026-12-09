@@ -62,3 +62,9 @@ the parser does not prove declared C signatures match machine layouts. A
 focused CLI fixture validates one manifest for each bridge and checks that
 wrong target/ABI/architecture, missing symbols, bad hashes and unknown fields
 are rejected.
+
+[`adapter-validation-report.schema.json`](adapter-validation-report.schema.json)
+covers `scatto adapter validate --json`. A successful report identifies the
+checked artifact and any bound ABI report. A failure carries a diagnostic code
+and message. [`bind-doctor-report.schema.json`](bind-doctor-report.schema.json)
+covers `scatto bind doctor --json` with project-level and per-pin diagnostics.

@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://scatto.dev/schemas/extensions/adapter-validation-report-v1.json",
+  "title": "Scatto native adapter validation report v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "ok", "adapter", "diagnostic"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "ok": {"type": "boolean"},
+    "adapter": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/adapter"}]},
+    "diagnostic": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/diagnostic"}]}
+  },
+  "if": {"properties": {"ok": {"const": true}}},
+  "then": {"properties": {"adapter": {"type": "object"}, "diagnostic": {"type": "null"}}},
+  "else": {"properties": {"adapter": {"type": "null"}, "diagnostic": {"type": "object"}}},
+  "$defs": {
+    "adapter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id", "version", "manifest_schema", "target", "bridge", "bridge_abi",
+        "protocol", "artifact", "artifact_sha256", "abi_probe"
+      ],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "version": {"type": "string", "minLength": 1},
+        "manifest_schema": {"const": 1},
+        "target": {"enum": ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"]},
+        "bridge": {"enum": ["c-abi", "process"]},
+        "bridge_abi": {"type": ["integer", "null"], "minimum": 1},
+        "protocol": {"enum": ["length-prefixed-json-v1", "json-lines-v1", "bytes-v1", null]},
+        "artifact": {"type": "string", "minLength": 1},
+        "artifact_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "abi_probe": {"type": ["string", "null"], "minLength": 1}
+      },
+      "if": {"properties": {"bridge": {"const": "c-abi"}}},
+      "then": {"properties": {"bridge_abi": {"type": "integer"}, "protocol": {"type": "null"}}},
+      "else": {
+        "properties": {
+          "bridge_abi": {"type": "null"},
+          "protocol": {"type": "string"},
+          "abi_probe": {"type": "null"}
+        }
+      }
+    },
+    "diagnostic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message"],
+      "properties": {
+        "code": {"enum": ["adapter.invalid", "adapter.probe_required", "adapter.probe_inapplicable"]},
+        "message": {"type": "string", "minLength": 1}
+      }
+    }
+  }
+}

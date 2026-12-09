@@ -4,9 +4,20 @@
 
 Goal: reuse mature C/Rust/Go and database libraries without making Scatto consumers compile foreign projects or weakening the type system. D022/D025 remain locked: no public raw pointers, no direct Rust or Go ABI, no arbitrary native loading by untrusted projects. Use audited native adapters with explicit C-compatible ABI where appropriate, typed Scatto wrapper modules, ABI descriptor and build/link manifest. Generated wrappers are reviewable source proposals, not automatic trust. Use approved prebuilt adapter artifacts from trusted release channel; developers building adapters may need Cargo/C compiler/Go, ordinary consumers do not. Distinguish internal runtime ABI (versioned, unstable pre-1.0) from external bridge protocol. Do not promise stable foreign binary ABI until D024 approved. Never link an unknown binary discovered from source tree automatically.
 
-## CLI (planned)
+## CLI
 
-`scatto bind inspect --from c --header path.h` inventories supported declarations from explicitly trusted local header. `scatto bind plan --from c --header path.h --policy bridge.toml` produces draft descriptor and unsupported list. `scatto bind generate --plan plan.json --output DIR` emits wrapper + C/Rust adapter skeleton only for supported declarations, explicit gap report; no empty fake successful implementations. `scatto bind verify --plan plan.json` checks signatures, layout probes and link/runtime tests for approved artifacts (separate explicit execution permission). `scatto bind doctor` reports adapter hashes, target, ABI and missing libraries. `scatto bind --from go` is not generic cgo translation; use RPC in 22 or explicit reviewed C ABI ADR. `scatto bind --from openapi|proto` future typed service binding generator, separate protocol schema ADR; no arbitrary URL fetch. CLI names and manifest schema are proposed until gate.
+`scatto bind doctor [--require-probe] [--json]` checks the project's pins
+against the compiler target and verified local cache. The report includes
+archive and artifact hashes, bridge ABI or process protocol, the checked ABI
+report path when declared, and diagnostics for missing or invalid pins.
+`scatto adapter validate --json` reports the standalone manifest and artifact
+check as structured data. Adding `--require-probe` makes the report mandatory
+for a C ABI adapter. Both commands read local files and leave the lock and
+cache intact. See [ADR 0192](../../adr/0192-native-bind-doctor.md).
+
+### Planned commands
+
+`scatto bind inspect --from c --header path.h` inventories supported declarations from explicitly trusted local header. `scatto bind plan --from c --header path.h --policy bridge.toml` produces draft descriptor and unsupported list. `scatto bind generate --plan plan.json --output DIR` emits wrapper + C/Rust adapter skeleton only for supported declarations, explicit gap report; no empty fake successful implementations. `scatto bind verify --plan plan.json` checks signatures, layout probes and link/runtime tests for approved artifacts (separate explicit execution permission). `scatto bind --from go` is not generic cgo translation; use RPC in 22 or explicit reviewed C ABI ADR. `scatto bind --from openapi|proto` future typed service binding generator, separate protocol schema ADR; no arbitrary URL fetch. CLI names and manifest schema are proposed until gate.
 
 ## C/Rust boundary
 

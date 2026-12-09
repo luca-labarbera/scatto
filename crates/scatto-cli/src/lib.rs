@@ -1,5 +1,6 @@
 mod adapter;
 mod audit;
+mod bind;
 mod discovery;
 mod doc;
 mod doctor;
@@ -16,7 +17,7 @@ use std::env;
 use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use clap::{Arg, ArgAction, Command, error::ErrorKind};
@@ -89,6 +90,7 @@ const ARG_MANIFEST: &str = "manifest";
 const ARG_PACKAGE_ROOT: &str = "package-root";
 const ARG_TARGET: &str = "target";
 const ARG_BRIDGE_ABI: &str = "bridge-abi";
+const ARG_REQUIRE_PROBE: &str = "require-probe";
 const COMMAND_RECIPES: &str = "recipes";
 const COMMAND_ASK: &str = "ask";
 const COMMAND_CHECK: &str = "check";
@@ -132,6 +134,7 @@ const COMMAND_CONVERT: &str = "convert";
 const COMMAND_VERIFY: &str = "verify";
 const COMMAND_CONTRACT: &str = "contract";
 const COMMAND_ADAPTER: &str = "adapter";
+const COMMAND_BIND: &str = "bind";
 const COMMAND_VALIDATE: &str = "validate";
 const COMMAND_PIN: &str = "pin";
 const COMMAND_EXPORT_REGISTRY: &str = "export-registry";
@@ -612,6 +615,18 @@ pub fn command() -> Command {
                                 .long(ARG_BRIDGE_ABI)
                                 .value_parser(clap::value_parser!(u32))
                                 .value_name("VERSION"),
+                        )
+                        .arg(
+                            Arg::new(ARG_REQUIRE_PROBE)
+                                .long(ARG_REQUIRE_PROBE)
+                                .action(ArgAction::SetTrue)
+                                .help("Require a matching publisher ABI report for a C-ABI adapter"),
+                        )
+                        .arg(
+                            Arg::new(ARG_JSON)
+                                .long(ARG_JSON)
+                                .action(ArgAction::SetTrue)
+                                .help("Write the versioned adapter validation report"),
                         ),
                 )
                 .subcommand(
@@ -666,6 +681,28 @@ pub fn command() -> Command {
                                 .required(true)
                                 .value_name("NEW_DIR")
                                 .value_parser(clap::value_parser!(PathBuf)),
+                        ),
+                ),
+        )
+        .subcommand(
+            Command::new(COMMAND_BIND)
+                .about("Inspect project native library bindings")
+                .subcommand_required(true)
+                .arg_required_else_help(true)
+                .subcommand(
+                    Command::new(COMMAND_DOCTOR)
+                        .about("Check pinned adapter hashes, target, bridge ABI and local cache")
+                        .arg(
+                            Arg::new(ARG_REQUIRE_PROBE)
+                                .long(ARG_REQUIRE_PROBE)
+                                .action(ArgAction::SetTrue)
+                                .help("Require a matching publisher ABI report for each pinned C-ABI adapter"),
+                        )
+                        .arg(
+                            Arg::new(ARG_JSON)
+                                .long(ARG_JSON)
+                                .action(ArgAction::SetTrue)
+                                .help("Write the versioned binding health report"),
                         ),
                 ),
         )
@@ -1125,12 +1162,14 @@ where
         Some((COMMAND_CONTRACT, matches)) => run_contract(matches, stdout, stderr),
         Some((COMMAND_ADAPTER, matches)) => match matches.subcommand() {
             Some((COMMAND_VALIDATE, matches)) => adapter::validate(
-                matches.get_one::<String>(ARG_MANIFEST).map(String::as_str),
-                matches
-                    .get_one::<String>(ARG_PACKAGE_ROOT)
-                    .map(String::as_str),
-                matches.get_one::<String>(ARG_TARGET).map(String::as_str),
-                matches.get_one::<u32>(ARG_BRIDGE_ABI).copied(),
+                adapter::ValidationOptions {
+                    manifest: matches.get_one::<String>(ARG_MANIFEST).map(Path::new),
+                    package_root: matches.get_one::<String>(ARG_PACKAGE_ROOT).map(Path::new),
+                    target: matches.get_one::<String>(ARG_TARGET).map(String::as_str),
+                    bridge_abi: matches.get_one::<u32>(ARG_BRIDGE_ABI).copied(),
+                    require_probe: matches.get_flag(ARG_REQUIRE_PROBE),
+                    json: matches.get_flag(ARG_JSON),
+                },
                 stdout,
                 stderr,
             ),
@@ -1172,6 +1211,20 @@ where
                 command().write_help(stderr)?;
                 Ok(EXIT_USAGE)
             }
+        },
+        Some((COMMAND_BIND, matches)) => match matches.subcommand() {
+            Some((COMMAND_DOCTOR, matches)) => {
+                let Some(project) = open_project(stderr)? else {
+                    return Ok(EXIT_USAGE);
+                };
+                bind::doctor(
+                    &project,
+                    matches.get_flag(ARG_JSON),
+                    matches.get_flag(ARG_REQUIRE_PROBE),
+                    stdout,
+                )
+            }
+            _ => Ok(EXIT_USAGE),
         },
         Some((COMMAND_FIX, matches)) => run_fix(matches, stdout, stderr),
         Some((COMMAND_TEST_PLAN, matches)) => run_test_plan(matches, stdout, stderr),

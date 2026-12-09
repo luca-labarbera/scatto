@@ -77,8 +77,9 @@ declared effect but no operator grant.
 M3.6 adds the first package-management path. `scatto add NAME@VERSION`,
 `remove`, `update`, `fetch` and `cache stats/limit/prune` are implemented.
 `add`, `remove` and `update` resolve against one local registry snapshot and
-atomically rewrite the manifest and lock; `fetch` only verifies locked
-archives. The commands never run package scripts. `check` and `build` accept
+atomically rewrite the manifest and lock. `fetch` verifies locked archives
+and checks any pinned native adapter before installing the package tree.
+The commands never run package scripts. `check` and `build` accept
 `--offline`/`--locked`, never fetch or rewrite, require a complete matching
 lock for non-empty dependencies and read only verified package trees from
 `SCATTO_HOME/packages`. Dependency source `src/x.sctt` is exposed to the
@@ -119,8 +120,16 @@ it. After running the linked probe, write the report with the manifest,
 archive and probe executable SHA-256 digests, the target and bridge ABI.
 Include the report at that path in the package archive. Run
 `scatto adapter validate` with the package root, target and bridge ABI to
-check the report alongside the archive. Pinning and locked builds use
-the same offline validation.
+check the report alongside the archive. Add `--require-probe` to require
+the report for a C ABI adapter and `--json` for the
+[validation report](../schemas/extensions/adapter-validation-report.schema.json).
+Pinning, fetch and locked builds use the same offline validator.
+
+`scatto bind doctor [--require-probe] [--json]` checks the current project's
+pins against the compiler target and verified package cache. It reports the
+locked adapter and archive hashes, C ABI version or process protocol, and
+any missing package or invalid pin. `--require-probe` requires reports on
+every pinned C ABI adapter. A failed check exits 1. See the [JSON schema](../schemas/extensions/bind-doctor-report.schema.json).
 
 Toolchain archives with the outbox package include an offline `registry/`.
 Set `SCATTO_REGISTRY` to that directory's absolute path, then run

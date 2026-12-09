@@ -187,6 +187,41 @@ fn adapter_validate_checks_offline_manifest_and_artifact_integrity() {
     assert!(
         String::from_utf8_lossy(&valid.stdout).contains("validated adapter fixture-adapter@1.2.3")
     );
+    let validate_json = [
+        "adapter",
+        "validate",
+        "adapter.json",
+        "--package-root",
+        package.root.to_str().unwrap(),
+        "--target",
+        target,
+        "--bridge-abi",
+        "7",
+        "--json",
+    ];
+    let read_report = |output: Output, code| {
+        assert_eq!(output.status.code(), Some(code), "{output:?}");
+        assert!(output.stderr.is_empty());
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        validate_schema(
+            "../../schemas/extensions/adapter-validation-report.schema.json",
+            &report,
+            "adapter validation",
+        );
+        report
+    };
+    let summary = read_report(package.command(&validate_json), 0);
+    assert_eq!(summary["adapter"]["bridge_abi"], 7);
+    assert_eq!(summary["adapter"]["artifact_sha256"], digest);
+    assert!(summary["adapter"]["abi_probe"].is_null());
+    let require_probe = read_report(
+        package.command(&[validate_json.as_slice(), &["--require-probe"]].concat()),
+        1,
+    );
+    assert_eq!(
+        require_probe["diagnostic"]["code"],
+        "adapter.probe_required"
+    );
 
     let mut infallible = manifest.clone();
     infallible["symbols"][0]["error_convention"] = serde_json::json!("none");
@@ -376,6 +411,26 @@ fn adapter_validate_checks_offline_manifest_and_artifact_integrity() {
         process.status.success(),
         "valid process adapter manifest should pass: {}",
         String::from_utf8_lossy(&process.stderr)
+    );
+    let process_json = [
+        "adapter",
+        "validate",
+        "process-adapter.json",
+        "--package-root",
+        package.root.to_str().unwrap(),
+        "--target",
+        target,
+        "--json",
+    ];
+    let process_report = read_report(package.command(&process_json), 0);
+    assert_eq!(process_report["adapter"]["protocol"], "bytes-v1");
+    let rejected_probe = read_report(
+        package.command(&[process_json.as_slice(), &["--require-probe"]].concat()),
+        1,
+    );
+    assert_eq!(
+        rejected_probe["diagnostic"]["code"],
+        "adapter.probe_inapplicable"
     );
     assert_invalid_manifests(
         &process_manifest,
@@ -1152,7 +1207,7 @@ fn adapter_export_registry_checks_probe_reports_and_replays_in_a_clean_cache() {
 
     let publisher = TempProject::new("adapter-registry-publisher");
     publisher.source(SOURCE);
-    let (target, _) = host_native_adapter_target();
+    let (target, other_target) = host_native_adapter_target();
     let archive_path = build_adapter_fixture_archive(&publisher.root);
     let artifact = fs::read(&archive_path).unwrap();
     let artifact_digest = format!("{:x}", Sha256::digest(&artifact));
@@ -1243,26 +1298,77 @@ fn adapter_export_registry_checks_probe_reports_and_replays_in_a_clean_cache() {
         );
         output
     };
+    let pin = |project: &TempProject| {
+        assert_ok(project.command(&[
+            "adapter",
+            "pin",
+            "--package",
+            PACKAGE,
+            "--manifest",
+            "adapter.json",
+            "--target",
+            target,
+            "--bridge-abi",
+            "1",
+        ]));
+    };
+    let read_doctor = |output: Output, code| {
+        assert_eq!(output.status.code(), Some(code), "{output:?}");
+        assert!(output.stderr.is_empty());
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        validate_schema(
+            "../../schemas/extensions/bind-doctor-report.schema.json",
+            &report,
+            "bind doctor",
+        );
+        report
+    };
+    let empty = read_doctor(publisher.command(&["bind", "doctor", "--json"]), 0);
+    assert_eq!(empty["adapters"], serde_json::json!([]));
+
+    publisher.write("adapter.json", &manifest);
+    publisher.write("abi-probe.json", &report);
+    let validate = assert_ok(publisher.command(&[
+        "adapter",
+        "validate",
+        "adapter.json",
+        "--package-root",
+        publisher.root.to_str().unwrap(),
+        "--target",
+        target,
+        "--bridge-abi",
+        "1",
+        "--require-probe",
+        "--json",
+    ]));
+    let verified: Value = serde_json::from_slice(&validate.stdout).unwrap();
+    validate_schema(
+        "../../schemas/extensions/adapter-validation-report.schema.json",
+        &verified,
+        "adapter validation",
+    );
+    assert_eq!(verified["adapter"]["abi_probe"], "abi-probe.json");
+
     let registry = create_registry(&publisher.root, &manifest);
     let registry_env = &[("SCATTO_REGISTRY", registry.to_str().unwrap())];
     assert_ok(
         publisher.command_with_env(&["add", "scatto-labs/native-fixture@0.1.0"], registry_env),
     );
     assert_ok(publisher.command_with_env(&["fetch"], registry_env));
-    assert_ok(publisher.command(&[
-        "adapter",
-        "pin",
-        "--package",
-        PACKAGE,
-        "--manifest",
-        "adapter.json",
-        "--target",
-        target,
-        "--bridge-abi",
-        "1",
-    ]));
+    pin(&publisher);
     let lock = fs::read_to_string(publisher.root.join("scatto.lock")).unwrap();
     let project_manifest = fs::read_to_string(publisher.root.join("scatto.toml")).unwrap();
+    let bind = ["bind", "doctor", "--require-probe", "--json"];
+    let doctor = read_doctor(publisher.command(&bind), 0);
+    assert_eq!(doctor["compiler_target"], target);
+    assert_eq!(doctor["adapters"][0]["package"], PACKAGE);
+    assert_eq!(doctor["adapters"][0]["artifact_sha256"], artifact_digest);
+    assert_eq!(doctor["adapters"][0]["abi_probe"], "abi-probe.json");
+    assert!(doctor["adapters"][0]["diagnostic"].is_null());
+    assert!(
+        String::from_utf8_lossy(&assert_ok(publisher.command(&["bind", "doctor"])).stdout)
+            .contains("ABI probe report matched")
+    );
     let audit = assert_ok(publisher.command_with_env(&["audit", "--json"], registry_env));
     let audit_report: Value = serde_json::from_slice(&audit.stdout).unwrap();
     validate_audit_schema(&audit_report);
@@ -1278,7 +1384,14 @@ fn adapter_export_registry_checks_probe_reports_and_replays_in_a_clean_cache() {
     let exporter = TempProject::new("adapter-registry-export");
     exporter.source(SOURCE);
     exporter.write("scatto.toml", &project_manifest);
+    let missing_lock = read_doctor(exporter.command(&bind), 1);
+    assert_eq!(missing_lock["diagnostic"]["code"], "bind.lock_missing");
     exporter.write("scatto.lock", &lock);
+    let no_cache = read_doctor(exporter.command(&bind), 1);
+    assert_eq!(
+        no_cache["adapters"][0]["diagnostic"]["code"],
+        "bind.cache_unavailable"
+    );
     let audit = assert_ok(exporter.command_with_env(&["audit", "--json"], registry_env));
     let audit_report: Value = serde_json::from_slice(&audit.stdout).unwrap();
     validate_audit_schema(&audit_report);
@@ -1391,17 +1504,60 @@ fn adapter_export_registry_checks_probe_reports_and_replays_in_a_clean_cache() {
         );
     };
 
-    assert_ok(exporter.command_with_env(
-        &["fetch"],
-        &[("SCATTO_REGISTRY", stale_registry.to_str().unwrap())],
-    ));
+    let stale_env = &[("SCATTO_REGISTRY", stale_registry.to_str().unwrap())];
     let cache_root = exporter.root.join("home/packages");
+    let assert_fetch_rejected = || {
+        let output = exporter.command_with_env(&["fetch"], stale_env);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let message = String::from_utf8_lossy(&output.stderr);
+        assert!(message.contains("invalid scatto.lock"));
+        assert!(message.contains("abi_probe.manifest_sha256"));
+    };
+    assert_fetch_rejected();
+    let stale = scatto_package::Lockfile::load(&exporter.root).unwrap();
+    let stale_package = stale.package(&package_id).unwrap();
+    let cache = scatto_package::PackageCache::open_read_only(&cache_root).unwrap();
+    assert!(matches!(
+        cache.inspect_locked(stale_package),
+        Err(scatto_package::PackageError::PackageNotFetched { .. })
+    ));
+    assert_eq!(fs::read_dir(cache_root.join("tmp")).unwrap().count(), 0);
+    let missing = read_doctor(exporter.command(&bind), 1);
+    assert_eq!(
+        missing["adapters"][0]["diagnostic"]["code"],
+        "bind.package_missing"
+    );
+
+    // Install as a source dependency, then visit the cache with the stale pin.
+    scatto_package::Lockfile::new(stale.packages().to_vec())
+        .unwrap()
+        .write(&exporter.root)
+        .unwrap();
+    assert_ok(exporter.command_with_env(&["fetch"], stale_env));
+    exporter.write("scatto.lock", &stale_lock);
     let cached_files = tree_fingerprint(&cache_root);
+    assert_fetch_rejected();
+    let doctor = read_doctor(exporter.command(&bind), 1);
+    let diagnostic = &doctor["adapters"][0]["diagnostic"];
+    assert_eq!(diagnostic["code"], "bind.adapter_invalid");
+    assert!(
+        diagnostic["message"]
+            .as_str()
+            .unwrap()
+            .contains("abi_probe.manifest_sha256")
+    );
     assert_invalid_audit(&exporter, &stale_registry, "abi_probe.manifest_sha256");
     assert_eq!(tree_fingerprint(&cache_root), cached_files);
     assert_eq!(
         fs::read_to_string(exporter.root.join("scatto.lock")).unwrap(),
         stale_lock
+    );
+
+    publisher.write("scatto.lock", &lock.replace(target, other_target));
+    let wrong_target = read_doctor(publisher.command(&bind), 1);
+    assert_eq!(
+        wrong_target["adapters"][0]["diagnostic"]["code"],
+        "bind.target_mismatch"
     );
 
     // The verified cache and report still match. Only the permission in the
@@ -1415,6 +1571,25 @@ fn adapter_export_registry_checks_probe_reports_and_replays_in_a_clean_cache() {
         &publisher,
         &registry,
         "manifest metadata differs from its lock entry",
+    );
+
+    let without_probe = TempProject::new("adapter-without-probe");
+    without_probe.source(SOURCE);
+    let mut descriptor: Value = serde_json::from_str(&manifest).unwrap();
+    descriptor.as_object_mut().unwrap().remove("abi_probe");
+    let registry = create_registry(&without_probe.root, &descriptor.to_string());
+    let registry_env = &[("SCATTO_REGISTRY", registry.to_str().unwrap())];
+    assert_ok(
+        without_probe.command_with_env(&["add", "scatto-labs/native-fixture@0.1.0"], registry_env),
+    );
+    assert_ok(without_probe.command_with_env(&["fetch"], registry_env));
+    pin(&without_probe);
+    let optional = read_doctor(without_probe.command(&["bind", "doctor", "--json"]), 0);
+    assert!(optional["adapters"][0]["abi_probe"].is_null());
+    let required = read_doctor(without_probe.command(&bind), 1);
+    assert_eq!(
+        required["adapters"][0]["diagnostic"]["code"],
+        "bind.probe_required"
     );
 }
 

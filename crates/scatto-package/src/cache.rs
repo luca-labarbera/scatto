@@ -87,6 +87,18 @@ impl PackageCache {
         registry: &Registry,
         package: &RegistryPackage,
     ) -> Result<InstalledPackage, PackageError> {
+        self.install_with_check(registry, package, |_| Ok(()))
+    }
+
+    /// Validates package-specific metadata inside the install transaction.
+    /// The check also runs on a verified cache hit, which may have been
+    /// installed by a project with different metadata requirements.
+    pub fn install_with_check(
+        &self,
+        registry: &Registry,
+        package: &RegistryPackage,
+        check_tree: impl FnOnce(&Path) -> Result<(), PackageError>,
+    ) -> Result<InstalledPackage, PackageError> {
         let archive = registry.archive_path(package)?;
         let _lock = self.lock_entry(package.package(), package.version(), package.sha256())?;
         let cached_archive = self.archive_path(package.sha256());
@@ -98,6 +110,7 @@ impl PackageCache {
         self.ensure_archive(&archive, &cached_archive, package.sha256())?;
         let entry = self.entry_path(package.package(), package.version(), package.sha256());
         if self.verify_entry_path(&entry, package.sha256()).is_ok() {
+            check_tree(&entry.join("tree"))?;
             return Ok(installed(package.package(), package.version(), &entry));
         }
         remove_tree(&entry)?;
@@ -115,6 +128,7 @@ impl PackageCache {
         let result = (|| {
             let tree = temporary.join("tree");
             extract_archive(&cached_archive, package.sha256(), &tree)?;
+            check_tree(&tree)?;
             let digest = tree_digest(&tree)?;
             let manifest = EntryManifest {
                 schema: CACHE_MANIFEST_SCHEMA_VERSION,
