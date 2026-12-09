@@ -9027,6 +9027,10 @@ scoped Clippy, formatting and Markdown links passed. The same three CLI
 tests passed on OrbStack-emulated Linux x86_64 with Rust 1.97.1 and
 `--network none`.
 
+After merging the JSON integer encoder change, `847a269` passed the
+three CLI checks and scoped Clippy again on macOS. The typed I64 round
+trip also passed on emulated Linux x86_64 in the offline container.
+
 ```sh
 ./scripts/cargo test --locked --offline -p scatto-cli --test process_bridge
 ./scripts/cargo test --locked --offline -p scatto-runtime --lib process_bridge::transport
