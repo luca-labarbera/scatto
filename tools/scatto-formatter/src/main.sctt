@@ -77,13 +77,30 @@ fn append_group(edits: Array < Int >, group: Int) -> Array < Int > {
     if group == 1 {
         return edits
     }
-    if group < 1073741824 {
-        let short = group - 32768
-        let gap = short / 512
-        let width = short / 32 % 16
-        return array.push(edits, (gap * 256 + width) * 256 + short % 32)
+    if group < 16777216 {
+        let short = group - 4096
+        let code = short % 8
+        let layout = match code < 2 {
+            true => code * 4,
+            false => (code - 2) / 2 * 16 + (code - 2) % 2 + 1,
+        }
+        return array.push(edits, (short / 32 * 256 + short / 8 % 4) * 256 + layout)
+    }
+    if group < 68719476736 {
+        // The pair is tagged above the single-edit words.
+        return array.push(edits, group + 16777216)
     }
     return array.push(edits, group)
+}
+
+fn append_run(edits: Array < Int >, word: Int, count: Int) -> Array < Int > {
+    if count == 0 {
+        return edits
+    }
+    if count == 1 {
+        return array.push(edits, word)
+    }
+    return array.push(edits, 1099511627776 + count * 16777216 + word)
 }
 
 struct Layout {
@@ -131,8 +148,12 @@ fn format_frame(state: Layout, words: Array < Int >, compact: Bool, source_bytes
     let tag_radix = 32
     let mut wide_widths = 0
     let mut reading_widths = true
-    // The leading 1 tags two to four 15-bit edits and preserves leading zeros.
+    // The leading bit preserves leading zeros in a group of short edits.
     let mut group = 1
+    let mut edit_words = 0
+    // Runs group only ordinary edits that would otherwise each need a word.
+    let mut run_word = -1
+    let mut run_count = 0
 
     let mut decoded_tokens = 0
     for encoded in words {
@@ -155,26 +176,21 @@ fn format_frame(state: Layout, words: Array < Int >, compact: Bool, source_bytes
         if decoded_tokens > token_limit {
             return Err("invalid token count in frame")
         }
-        let packed = match grouped {
+        let mut packed = match grouped {
             true => encoded - 1152921504606846976,
             false => encoded,
         }
         while count > 0 {
-            let word = match grouped {
-                true => match count {
-                    4 => packed / 35184372088832,
-                    3 => packed / 1073741824 % 32768,
-                    2 => packed / 32768 % 32768,
-                    _ => packed % 32768,
-                },
-                false => packed,
-            }
-            let fields = match grouped {
-                true => (word / 4096, word / 128 % 32 + 1, 0, word / tag_radix % 4),
-                false => match compact {
-                    true => (word / 4194304, word / 16384 % 256, word / 512 % 32, word / tag_radix % 16),
-                    false => (wide_widths / range_radix, wide_widths % range_radix, word / tag_radix / range_radix, word / tag_radix % range_radix),
-                },
+            let mut word = packed
+            let mut fields = (0, 0, 0, 0)
+            if grouped {
+                word = packed % 32768
+                packed = packed / 32768
+                fields = (word / 4096, word / 128 % 32 + 1, 0, word / tag_radix % 4)
+            } else if compact {
+                fields = (word / 4194304, word / 16384 % 256, word / 512 % 32, word / tag_radix % 16)
+            } else {
+                fields = (wide_widths / range_radix, wide_widths % range_radix, word / tag_radix / range_radix, word / tag_radix % range_radix)
             }
             let gap_bytes = fields.0
             let width = fields.1
@@ -215,22 +231,49 @@ fn format_frame(state: Layout, words: Array < Int >, compact: Bool, source_bytes
             }
 
             if !canonical_gap || actual_lines != lines || gap_bytes != lines + spaces {
-                let layout = spaces * 4 + lines
                 let gap = previous_end - edit_end
-                if gap < 64 && gap_bytes < 16 && layout < 32 {
-                    group = group * 32768 + gap * 512 + gap_bytes * 32 + layout
+                // Horizontal gaps use zero or one space. Vertical gaps use four
+                // spaces per level and can have one or two newlines.
+                let code = match lines {
+                    0 => spaces,
+                    _ => 1 + depth * 2 + lines,
+                }
+                if gap < 128 && gap_bytes < 4 && code < 8 {
+                    if run_count > 0 {
+                        edits = append_run(edits, run_word, run_count)
+                        edit_words = array.len(edits)
+                        run_count = 0
+                    }
+                    // A short edit stores skip (7 bits), width (2) and layout (3).
+                    group = group * 4096 + (gap * 4 + gap_bytes) * 8 + code
                     if group >= 1152921504606846976 {
                         edits = array.push(edits, group)
+                        edit_words = edit_words + 1
                         group = 1
                     }
                 } else {
-                    edits = append_edit(append_group(edits, group), gap, gap_bytes, layout)
-                    group = 1
+                    let layout = spaces * 4 + lines
+                    let encoded_edit = edit_word(gap, gap_bytes, layout)
+                    if run_count > 0 && encoded_edit == run_word {
+                        run_count = run_count + 1
+                    } else {
+                        edits = append_run(append_group(edits, group), run_word, run_count)
+                        group = 1
+                        run_word = encoded_edit
+                        run_count = 0
+                        if encoded_edit >= 0 {
+                            run_count = 1
+                        } else {
+                            edits = array.push(array.push(edits, encoded_edit), layout)
+                        }
+                        edit_words = array.len(edits)
+                    }
                 }
                 edit_end = start
-                if array.len(edits) >= 32 {
+                if edit_words >= 24 {
                     batches = array.push(batches, edits)
                     edits = array.empty()
+                    edit_words = 0
                 }
             }
             previous_end = end
@@ -247,7 +290,7 @@ fn format_frame(state: Layout, words: Array < Int >, compact: Bool, source_bytes
         }
     }
 
-    edits = append_group(edits, group)
+    edits = append_run(append_group(edits, group), run_word, run_count)
     if !array.is_empty(edits) {
         batches = array.push(batches, edits)
     }
@@ -269,6 +312,11 @@ fn frame_text(bytes: Bytes, length: Int) -> Result < String, String > {
         Err(_) => Err("token frame is not UTF-8"),
     }
     let source = decoded?
+    // read_chunk returns at most length bytes. A full ASCII frame has one
+    // scalar per byte, so checking the count also proves the last boundary.
+    if text.char_count(source) == length {
+        return Ok(source)
+    }
     return match text.slice_bytes(source, length - 1, length) {
         Ok(_) => Ok(source),
         Err(_) => Err("truncated token frame"),

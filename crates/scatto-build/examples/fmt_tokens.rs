@@ -17,10 +17,17 @@ const MAX_FORMAT_BYTES: usize = 64 * 1024 * 1024;
 const RANGE_RADIX: u64 = 1 << 25;
 const TAG_RADIX: u64 = 32;
 const TOKEN_GROUP_TAG: u64 = 1 << 60;
-const EDIT_GROUP_RADIX: u64 = 1 << 15;
-const EDIT_GROUP_TAGS: [i64; 3] = [1 << 30, 1 << 45, 1 << 60];
-type Token = (u64, u64);
-const SPACE_PADDING: [u8; 4096] = [b' '; 4096];
+const EDIT_GROUP_BITS: u32 = 12;
+const EDIT_GROUP_RADIX: u64 = 1 << EDIT_GROUP_BITS;
+const EDIT_PAIR_TAG: i64 = 1 << 25;
+const EDIT_RUN_TAG_BIT: u32 = 40;
+const PADDING_SPACES: usize = 4096;
+const PADDING: [u8; PADDING_SPACES + 2] = {
+    let mut pad = [b' '; PADDING_SPACES + 2];
+    pad[0] = b'\n';
+    pad[1] = b'\n';
+    pad
+};
 
 // The formatter uses the contiguous ranges for opening, closing and word-like kinds.
 fn token_kind(kind: SyntaxKind) -> u8 {
@@ -72,7 +79,8 @@ fn group_tokens(words: &mut [u64]) -> usize {
             short_token(third),
             short_token(fourth),
         ) {
-            words[written] = TOKEN_GROUP_TAG | (a << 45) | (b << 30) | (c << 15) | d;
+            // Put the first descriptor in the low bits so the renderer can peel them off.
+            words[written] = TOKEN_GROUP_TAG | (d << 45) | (c << 30) | (b << 15) | a;
             written += 1;
             read += 4;
         } else {
@@ -85,44 +93,48 @@ fn group_tokens(words: &mut [u64]) -> usize {
     written + words.len() - read
 }
 
-fn write_frame(out: &mut impl Write, buffer: &mut Vec<u8>, tokens: &[Token]) -> io::Result<()> {
+// A wide token changes the frame's encoding. Expand the compact prefix in place.
+fn expand_frame(words: &mut Vec<u64>) {
+    let count = words.len();
+    words.resize(count * 2, 0);
+    for index in (0..count).rev() {
+        let word = words[index];
+        let gap = word >> 22;
+        let width = (word >> 14) & 255;
+        let tail = (word >> 9) & 31;
+        let gap_layout = (word >> 5) & 15;
+        let kind = word & 31;
+        words[index * 2] = gap * RANGE_RADIX + width;
+        words[index * 2 + 1] = (tail * RANGE_RADIX + gap_layout) * TAG_RADIX + kind;
+    }
+}
+
+fn write_frame(
+    out: &mut impl Write,
+    buffer: &mut Vec<u8>,
+    words: &mut Vec<u64>,
+    compact: bool,
+) -> io::Result<()> {
     buffer.clear();
-    let mut words = [0; TOKENS_PER_FRAME * 2];
-    let compact = tokens
-        .iter()
-        .zip(&mut words)
-        .all(|(&(widths, layout), word)| {
-            let (gap, width) = (widths / RANGE_RADIX, widths % RANGE_RADIX);
-            let (tail, gap_layout) = (
-                layout / TAG_RADIX / RANGE_RADIX,
-                layout / TAG_RADIX % RANGE_RADIX,
-            );
-            if gap >= 256 || width >= 256 || tail >= 32 || gap_layout >= 16 {
-                return false;
-            }
-            // Gap and width occupy 8 bits each. Then come tail (5), gap layout (4), tag (5).
-            *word = (((gap * 256 + width) * 32 + tail) * 16 + gap_layout) * TAG_RADIX
-                + layout % TAG_RADIX;
-            true
-        });
-    let word_count = if compact {
-        group_tokens(&mut words[..tokens.len()])
-    } else {
-        for (&(widths, layout), pair) in tokens.iter().zip(words.chunks_exact_mut(2)) {
-            pair.copy_from_slice(&[widths, layout]);
-        }
-        tokens.len() * 2
-    };
-    serde_json::to_writer(&mut *buffer, &words[..word_count])?;
+    if compact {
+        let used = group_tokens(words);
+        words.truncate(used);
+    }
+    serde_json::to_writer(&mut *buffer, words)?;
     write!(out, "{:>8}", buffer.len() * 2 + usize::from(!compact))?;
-    out.write_all(buffer)
+    out.write_all(buffer)?;
+    words.clear();
+    Ok(())
 }
 
 fn read_source(path: &Path) -> Result<(String, bool), Box<dyn std::error::Error>> {
-    let mut input = String::new();
-    File::open(path)?
-        .take(DEFAULT_MAX_FILE_BYTES as u64 + 1)
-        .read_to_string(&mut input)?;
+    let file = File::open(path)?;
+    let limit = DEFAULT_MAX_FILE_BYTES as u64 + 1;
+    let capacity = file
+        .metadata()
+        .map_or(0, |metadata| metadata.len().saturating_add(1).min(limit));
+    let mut input = String::with_capacity(capacity as usize);
+    file.take(limit).read_to_string(&mut input)?;
     if input.len() > DEFAULT_MAX_FILE_BYTES {
         return Err("source exceeds the 16 MiB file limit".into());
     }
@@ -148,7 +160,9 @@ fn export(source: &str, out: impl Write) -> Result<(), Box<dyn std::error::Error
 
 fn write_tokens(source: &str, checked: Vec<LexToken>, mut out: impl Write) -> io::Result<()> {
     write!(out, "{:>8}", source.len())?;
-    let mut tokens = Vec::with_capacity(TOKENS_PER_FRAME);
+    let mut words = Vec::with_capacity(TOKENS_PER_FRAME * 2);
+    let mut count = 0;
+    let mut compact = true;
     let mut buffer = Vec::new();
     let mut previous_end = 0;
     for token in checked {
@@ -158,26 +172,50 @@ fn write_tokens(source: &str, checked: Vec<LexToken>, mut out: impl Write) -> io
         let start = token.range.start();
         let end = token.range.end();
         let gap = &source.as_bytes()[previous_end..start];
-        let newlines = gap.iter().filter(|&&byte| byte == b'\n').count();
-        let canonical_gap = gap[..newlines].iter().all(|&byte| byte == b'\n')
-            && gap[newlines..].iter().all(|&byte| byte == b' ');
+        let (newlines, canonical_gap) = match gap {
+            [] | [b' '] => (0, true),
+            [b'\n'] | [b'\n', b' '] => (1, true),
+            [b'\t'] => (0, false),
+            [b'\n', b'\t'] => (1, false),
+            _ => {
+                let newlines = gap.iter().filter(|&&byte| byte == b'\n').count();
+                let canonical = gap[..newlines].iter().all(|&byte| byte == b'\n')
+                    && gap[newlines..].iter().all(|&byte| byte == b' ');
+                (newlines, canonical)
+            }
+        };
         let text = &source[start..end];
-        let tail = text.len() - text.trim_end_matches([' ', '\n']).len();
-        // A 16 MiB source fits in 25 bits per relative width.
-        // A nonempty token leaves at most 2^24 - 1 newlines in its gap.
-        let widths = gap.len() as u64 * RANGE_RADIX + (end - start) as u64;
+        let tail = match text.as_bytes().last() {
+            Some(b' ' | b'\n') => text.len() - text.trim_end_matches([' ', '\n']).len(),
+            _ => 0,
+        };
+        let gap = gap.len() as u64;
+        let width = (end - start) as u64;
+        let tail = tail as u64;
         let gap_layout = newlines as u64 * 2 + u64::from(!canonical_gap);
-        let layout = (tail as u64 * RANGE_RADIX + gap_layout) * TAG_RADIX
-            + u64::from(token_kind(token.kind));
-        tokens.push((widths, layout));
-        if tokens.len() == TOKENS_PER_FRAME {
-            write_frame(&mut out, &mut buffer, &tokens)?;
-            tokens.clear();
+        let kind = u64::from(token_kind(token.kind));
+        if compact && (gap >= 256 || width >= 256 || tail >= 32 || gap_layout >= 16) {
+            expand_frame(&mut words);
+            compact = false;
+        }
+        if compact {
+            words.push((gap << 22) | (width << 14) | (tail << 9) | (gap_layout << 5) | kind);
+        } else {
+            // A 16 MiB source fits in 25 bits per relative width.
+            // A nonempty token leaves at most 2^24 - 1 newlines in its gap.
+            words.push(gap * RANGE_RADIX + width);
+            words.push((tail * RANGE_RADIX + gap_layout) * TAG_RADIX + kind);
+        }
+        count += 1;
+        if count == TOKENS_PER_FRAME {
+            write_frame(&mut out, &mut buffer, &mut words, compact)?;
+            count = 0;
+            compact = true;
         }
         previous_end = end;
     }
-    if !tokens.is_empty() {
-        write_frame(&mut out, &mut buffer, &tokens)?;
+    if count > 0 {
+        write_frame(&mut out, &mut buffer, &mut words, compact)?;
     }
     write!(out, "{:>8}", 0)?;
     out.flush()?;
@@ -213,15 +251,28 @@ fn apply(
             break;
         }
         let batches: Vec<Vec<i64>> = serde_json::from_slice(&line)?;
+        let mut repeat_budget = TOKENS_PER_FRAME;
         for batch in batches {
             let mut words = batch.into_iter();
             let mut group = 0;
             let mut group_shift = -1;
+            let mut repeat = 0;
+            let mut repeated = (0, 0, 0);
             loop {
                 let (skip, width, layout) = if group_shift >= 0 {
                     let short = (group >> group_shift) & (EDIT_GROUP_RADIX - 1);
-                    group_shift -= 15;
-                    (short >> 9, (short >> 5) & 15, short & 31)
+                    group_shift -= EDIT_GROUP_BITS as i32;
+                    // The first two codes are horizontal. The remaining pairs encode
+                    // one or two newlines at indentation depths zero through two.
+                    let code = short & 7;
+                    let layout = match code {
+                        0 | 1 => code * 4,
+                        _ => ((code - 2) / 2) * 16 + (code - 2) % 2 + 1,
+                    };
+                    (short >> 5, (short >> 3) & 3, layout)
+                } else if repeat != 0 {
+                    repeat -= 1;
+                    repeated
                 } else {
                     let Some(word) = words.next() else { break };
                     if word < 0 {
@@ -232,15 +283,32 @@ fn apply(
                     } else if word < 1 << 24 {
                         let word = word as u64;
                         (word >> 16, (word >> 8) & 255, word & 255)
-                    } else if let Some(tag) = EDIT_GROUP_TAGS
-                        .into_iter()
-                        .find(|&tag| (tag..tag * 2).contains(&word))
-                    {
-                        group = (word - tag) as u64;
-                        group_shift = tag.trailing_zeros() as i32 - 15;
+                    } else if (EDIT_PAIR_TAG..EDIT_PAIR_TAG + (1 << 24)).contains(&word) {
+                        group = (word - EDIT_PAIR_TAG) as u64;
+                        group_shift = EDIT_GROUP_BITS as i32;
                         continue;
                     } else {
-                        return Err("invalid packed format edit".into());
+                        let top = word.ilog2();
+                        match top {
+                            36 | 48 | 60 => {
+                                group = (word as u64) ^ (1 << top);
+                                group_shift = top as i32 - EDIT_GROUP_BITS as i32;
+                            }
+                            EDIT_RUN_TAG_BIT => {
+                                // A repeat keeps the ordinary edit in the low 24 bits.
+                                let data = (word as u64) ^ (1 << top);
+                                repeat = (data >> 24) as usize;
+                                if repeat < 2 {
+                                    return Err("invalid format edit run".into());
+                                }
+                                repeat_budget = repeat_budget
+                                    .checked_sub(repeat)
+                                    .ok_or("too many repeated format edits")?;
+                                repeated = ((data >> 16) & 255, (data >> 8) & 255, data & 255);
+                            }
+                            _ => return Err("invalid packed format edit".into()),
+                        }
+                        continue;
                     }
                 };
                 let skip = usize::try_from(skip)?;
@@ -292,11 +360,14 @@ fn apply(
                     None => &mut out,
                 };
                 out.write_all(&source.as_bytes()[cursor..start])?;
-                out.write_all(&b"\n\n"[..lines])?;
-                for _ in 0..spaces / SPACE_PADDING.len() {
-                    out.write_all(&SPACE_PADDING)?;
+                let padded = spaces.min(PADDING_SPACES);
+                out.write_all(&PADDING[2 - lines..2 + padded])?;
+                let mut left = spaces - padded;
+                while left > 0 {
+                    let take = left.min(PADDING_SPACES);
+                    out.write_all(&PADDING[2..2 + take])?;
+                    left -= take;
                 }
-                out.write_all(&SPACE_PADDING[..spaces % SPACE_PADDING.len()])?;
                 cursor = end;
             }
         }
@@ -369,8 +440,14 @@ fn pipeline(
     let checked = validate(&source)?;
     let snapshot = Arc::clone(&source);
     let producer = thread::Builder::new().spawn(move || {
-        let result = open_token_pipe(&fifo)
-            .and_then(|writer| write_tokens(&snapshot, checked, io::BufWriter::new(writer)));
+        let result = open_token_pipe(&fifo).and_then(|writer| {
+            // Reuse the space previously needed by the frame's stack scratch.
+            write_tokens(
+                &snapshot,
+                checked,
+                io::BufWriter::with_capacity(32 * 1024, writer),
+            )
+        });
         if let Err(error) = result {
             // The editor can still be waiting for this producer. Closing the process
             // also lets the launcher discard any staged bytes and stop the renderer.

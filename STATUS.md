@@ -65,6 +65,48 @@ The same two tests passed with Cargo in the SSD-backed OrbStack
 `linux/amd64` container using Rust 1.97.1 and no external network. Direct
 Map iteration and integer ranges remain open in BE-03.
 
+## Compact edit plans for dense formatter input
+
+The [formatter prototype](tools/scatto-formatter/README.md) packs up to five
+short edits or a bounded run of identical edits in one word. The applier
+checks every repeated range and the output limit. The exporter expands a
+compact prefix in place when a token requires wide fields. Removing its
+stack scratch leaves room for a larger FIFO write buffer, and the worker
+reserves the source storage from the open file's size within the existing
+input bound.
+
+Six warm interleaved release runs on Apple M4 Pro used the packaged
+Scatto 0.3.0 Rust formatter as the reference. The Scatto renderer used ABI
+0.61.0. CPU includes the launcher and both workers. Every timed output
+matched byte for byte.
+[Raw samples](benches/raw/formatter-compact-edits-2026-12-09.json)
+
+| Source | Previous CPU | Updated CPU | Rust CPU |
+|---|---:|---:|---:|
+| Dense, 1,956,890 B | 65.67 ms | 56.51 ms | 58.70 ms |
+| Long dense, 4,428,890 B | 86.80 ms | 68.55 ms | 64.54 ms |
+| Nested dense, 1,272,890 B | 65.58 ms | 50.37 ms | 46.35 ms |
+| Expanding comments, 3,145,107 B | 41.48 ms | 21.54 ms | 21.37 ms |
+| Comment-heavy, 8,711,501 B | 28.43 ms | 25.48 ms | 52.00 ms |
+
+On the 4,428,890-byte dense source the edit plan shrank from 1,832,874 to
+1,351,372 bytes. The worker's median peak RSS fell from 28.83 to 28.23 MiB
+and the renderer's from 8.46 to 8.40 MiB. On the input that expands to
+6,205,406 bytes, the plan shrank from 685,610 to 1,184 bytes and the
+renderer peak fell from 8.11 to 4.49 MiB.
+
+In sixteen warm alternating runs publishing to `/dev/null`, median elapsed
+time on the two canonical sources moved from 21.12 to 21.00 ms and from
+24.93 to 24.62 ms. When publishing to files in the six-run comparison, the
+same medians moved from 22.10 to 22.34 ms and from 25.69 to 25.15 ms.
+
+The 11 prototype tests passed on macOS and OrbStack Linux x86_64.
+All 129 Rust tests in the formatter, syntax and build crates passed on
+macOS, as did focused Clippy, Rust formatting and Markdown link checks.
+With ABI 0.62.0, the renderer matched the Rust formatter on 113 tracked
+sources. Both rejected the same two invalid inputs. A multi-frame CRLF
+and Unicode fixture also matched with GC stress enabled.
+
 ## Shared input for the formatter prototype
 
 One [Rust worker](tools/scatto-formatter/README.md) reads and normalizes the

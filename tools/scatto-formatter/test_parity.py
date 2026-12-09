@@ -135,6 +135,10 @@ class FormatterParityTests(unittest.TestCase):
         self.assertTrue(self.render_snapshot(snapshot[:-9]).endswith(b"truncated token frame\n"))
         self.assertTrue(self.render_snapshot(snapshot + b"x").endswith(b"invalid token stream terminator\n"))
 
+        malformed_frame = "[é]".encode()
+        snapshot = b"       1" + f"{len(malformed_frame) * 2:8d}".encode() + malformed_frame + b"       0"
+        self.assertIn(b"invalid token frame", self.render_snapshot(snapshot))
+
         self.source.write_bytes(b"source")
         for plan, message in (
             (b"[[256]]\ntrue\n", "format edit changes source tokens"),
@@ -154,31 +158,60 @@ class FormatterParityTests(unittest.TestCase):
         source = b"x" * 300 + b"\t" * 400 + b"y"
         self.source.write_bytes(source)
         range_word = -1 - (300 * (1 << 25) + 400)
-        layout = 700 * 4 + 2
+        layout = 8500 * 4 + 2
         plan = f"[[{range_word},{layout}]]\ntrue\n".encode()
         self.assertEqual(
             run([TOKEN_EXPORTER, "--apply", self.source], ROOT, plan),
-            b"x" * 300 + b"\n\n" + b" " * 700 + b"y",
+            b"x" * 300 + b"\n\n" + b" " * 8500 + b"y",
         )
 
     def test_grouped_edits_keep_order_and_validate_each_range(self):
-        source = b"a\tb c\nd e"
-        self.source.write_bytes(source)
+        self.source.write_bytes(b"a\tb c\nd e f")
 
         def plan(edits):
             word = 1
-            for gap, width, layout in edits:
-                word = (word << 15) | (gap << 9) | (width << 5) | layout
+            for gap, width, layout_code in edits:
+                word = (word << 12) | (gap << 5) | (width << 3) | layout_code
+            if len(edits) == 2:
+                word += 1 << 24
             return f"[[{word}]]\ntrue\n".encode()
 
-        edits = [(1, 1, 4), (1, 1, 1), (1, 1, 2), (1, 1, 0)]
-        for count, expected in enumerate((b"a b\nc\nd e", b"a b\nc\n\nd e", b"a b\nc\n\nde"), 2):
+        edits = [(1, 1, 1), (1, 1, 2), (1, 1, 3), (1, 1, 0), (1, 1, 7)]
+        expected = (
+            b"a b\nc\nd e f",
+            b"a b\nc\n\nd e f",
+            b"a b\nc\n\nde f",
+            b"a b\nc\n\nde\n\n        f",
+        )
+        for count, formatted in enumerate(expected, 2):
             with self.subTest(count=count):
                 result = run([TOKEN_EXPORTER, "--apply", self.source], ROOT, plan(edits[:count]))
-                self.assertEqual(result, expected)
+                self.assertEqual(result, formatted)
 
         with self.assertRaisesRegex(RuntimeError, "format edit changes source tokens"):
-            run([TOKEN_EXPORTER, "--apply", self.source], ROOT, plan([(1, 1, 4), (1, 2, 1)]))
+            run([TOKEN_EXPORTER, "--apply", self.source], ROOT, plan([(1, 1, 1), (1, 2, 2)]))
+
+    def test_repeated_edits_keep_order_and_validate_each_range(self):
+        def repeated(count, edit):
+            return (1 << 40) | (count << 24) | edit
+
+        def plan(*batches):
+            return json.dumps(batches, separators=(",", ":")).encode() + b"\ntrue\n"
+
+        self.source.write_bytes(b"a b c d")
+        indent = (1 << 16) | (1 << 8) | 17
+        output = run([TOKEN_EXPORTER, "--apply", self.source], ROOT, plan([repeated(3, indent)]))
+        self.assertEqual(output, b"a\n    b\n    c\n    d")
+
+        self.source.write_bytes(b"a bxc")
+        for edits, message in (
+            (plan([repeated(2, indent)]), "format edit changes source tokens"),
+            (plan([repeated(1, indent)]), "invalid format edit run"),
+            (plan([repeated(1537, 0)]), "too many repeated format edits"),
+            (plan([repeated(768, 0)], [repeated(769, 0)]), "too many repeated format edits"),
+        ):
+            with self.subTest(edits=edits), self.assertRaisesRegex(RuntimeError, message):
+                run([TOKEN_EXPORTER, "--apply", self.source], ROOT, edits)
 
     def test_pipeline_shares_one_source_snapshot(self):
         run([SCATTO, "build"], ROOT)
