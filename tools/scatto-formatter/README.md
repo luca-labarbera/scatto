@@ -4,7 +4,7 @@ The Rust parser checks syntax and exports packed relative token
 descriptors against the CRLF-normalized source. Each descriptor keeps a token's
 width, the size and layout of the preceding gap, its category and the length of
 its trimmable suffix. The token path runs the same grammar checks without
-building a syntax tree. The exporter can group three short tokens in one
+building a syntax tree. The exporter can group four short tokens in one
 number. Other compact tokens use one number each. Frames with wide fields use
 two numbers per token. The Scatto program checks the decoded count and ranges,
 carries layout state across length-prefixed JSON frames, and groups up to four
@@ -30,16 +30,18 @@ from the repository root:
 python3 -B tools/scatto-formatter/run_pipeline.py /path/to/source.sctt
 ```
 
-The driver gives export and apply the same private source snapshot. It overlaps
-the stages with a private FIFO and a pipe, and copies the staged result to
-stdout only after all three processes succeed.
-For sources up to 2 MiB, the driver buffers staged output in memory and spills
-to disk above 4 MiB. Larger sources stage directly on disk.
+One Rust worker reads the source once and uses the same immutable text for
+export and apply. Those stages overlap the Scatto renderer through a private
+FIFO and a pipe. The driver publishes only after both processes succeed.
+The driver buffers at most 4 MiB of staged output in memory, then spills to
+disk. Sources up to 2 MiB use this buffer. Between 2 and 4 MiB the worker
+buffers the result only when it matches the original bytes. Changed results
+in that range and all larger sources stage directly on disk.
 
 Set `SCATTO_BIN` to an absolute compiler path to override `scatto` on your PATH.
 The helper location follows Cargo's `CARGO_TARGET_DIR` when set.
 Input follows the source loader's 16 MiB file limit and the parser's syntax
-limits. Token frames hold at most 1,024 tokens and 64 KiB each. Edit batches
+limits. Token frames hold at most 1,536 tokens and 64 KiB each. Edit batches
 flush at 32 encoded words. The apply helper checks each edit's UTF-8 boundaries
 and range in order, allows removal of whitespace only, and caps formatted
 output at 64 MiB.

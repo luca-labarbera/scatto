@@ -113,7 +113,7 @@ fn emit(batches: Array < Array < Int > >) -> Result < Unit, String > effects [Co
 
 fn format_frame(state: Layout, words: Array < Int >, compact: Bool, source_bytes: Int) -> Result < Layout, String > effects [Console] {
     let word_count = array.len(words)
-    let token_limit = 1024
+    let token_limit = 1536
     if word_count == 0 || (compact && word_count > token_limit) ||
     (!compact && (word_count > token_limit * 2 || word_count % 2 != 0)) {
         return Err("invalid token count in frame")
@@ -136,8 +136,8 @@ fn format_frame(state: Layout, words: Array < Int >, compact: Bool, source_bytes
 
     let mut decoded_tokens = 0
     for encoded in words {
-        // The group tag marks three 19-bit descriptors in source order.
-        let grouped = compact && encoded >= 144115188075855872 && encoded < 288230376151711744
+        // The group tag marks four 15-bit descriptors in source order.
+        let grouped = compact && encoded >= 1152921504606846976 && encoded < 2305843009213693952
         if encoded < 0 || (compact && !grouped && encoded >= 1073741824) {
             return Err("invalid packed token")
         }
@@ -148,24 +148,29 @@ fn format_frame(state: Layout, words: Array < Int >, compact: Bool, source_bytes
         }
         reading_widths = true
         let mut count = match grouped {
-            true => 3,
+            true => 4,
             false => 1,
         }
         decoded_tokens = decoded_tokens + count
         if decoded_tokens > token_limit {
             return Err("invalid token count in frame")
         }
-        let mut divisor = 274877906944
+        let packed = match grouped {
+            true => encoded - 1152921504606846976,
+            false => encoded,
+        }
         while count > 0 {
             let word = match grouped {
-                true => (encoded - 144115188075855872) / divisor % 524288,
-                false => encoded,
-            }
-            if grouped {
-                divisor = divisor / 524288
+                true => match count {
+                    4 => packed / 35184372088832,
+                    3 => packed / 1073741824 % 32768,
+                    2 => packed / 32768 % 32768,
+                    _ => packed % 32768,
+                },
+                false => packed,
             }
             let fields = match grouped {
-                true => (word / 16384, word / 256 % 64, word / 128 % 2, word / tag_radix % 4),
+                true => (word / 4096, word / 128 % 32 + 1, 0, word / tag_radix % 4),
                 false => match compact {
                     true => (word / 4194304, word / 16384 % 256, word / 512 % 32, word / tag_radix % 16),
                     false => (wide_widths / range_radix, wide_widths % range_radix, word / tag_radix / range_radix, word / tag_radix % range_radix),

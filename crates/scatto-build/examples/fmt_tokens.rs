@@ -6,17 +6,17 @@ use std::{
 };
 
 use scatto_source::DEFAULT_MAX_FILE_BYTES;
-use scatto_syntax::{SyntaxKind, checked_tokens};
+use scatto_syntax::{LexToken, SyntaxKind, checked_tokens};
 
 // Keep in sync with the logical limit checked by the Scatto renderer.
-const TOKENS_PER_FRAME: usize = 1024;
+const TOKENS_PER_FRAME: usize = 1536;
 // Two decimal u64 words per token, including separators and brackets.
 const _: () = assert!(TOKENS_PER_FRAME * 2 * 21 < 64 * 1024);
 const MAX_EDIT_LINE: usize = 64 * 1024;
 const MAX_FORMAT_BYTES: usize = 64 * 1024 * 1024;
 const RANGE_RADIX: u64 = 1 << 25;
 const TAG_RADIX: u64 = 32;
-const TOKEN_GROUP_TAG: u64 = 1 << 57;
+const TOKEN_GROUP_TAG: u64 = 1 << 60;
 const EDIT_GROUP_RADIX: u64 = 1 << 15;
 const EDIT_GROUP_TAGS: [i64; 3] = [1 << 30, 1 << 45, 1 << 60];
 type Token = (u64, u64);
@@ -57,22 +57,24 @@ fn short_token(word: u64) -> Option<u64> {
     let width = (word >> 14) & 255;
     let tail = (word >> 9) & 31;
     let layout = (word >> 5) & 15;
-    // One 19-bit token with fields gap (5), width (6), tail (1), gap layout (2), and kind (5).
-    (gap < 32 && width < 64 && tail < 2 && layout < 4)
-        .then_some((gap << 14) | (width << 8) | (tail << 7) | (layout << 5) | (word & 31))
+    // Gap (3 bits), width minus one (5), gap layout (2), and kind (5).
+    (gap < 8 && (1..=32).contains(&width) && tail == 0 && layout < 4)
+        .then(|| (gap << 12) | ((width - 1) << 7) | (layout << 5) | (word & 31))
 }
 
 fn group_tokens(words: &mut [u64]) -> usize {
     let mut read = 0;
     let mut written = 0;
-    while let Some(&[first, second, third]) = words.get(read..read + 3) {
-        if let (Some(a), Some(b), Some(c)) =
-            (short_token(first), short_token(second), short_token(third))
-        {
-            // Three 19-bit descriptors in source order below the tag bit.
-            words[written] = TOKEN_GROUP_TAG | (a << 38) | (b << 19) | c;
+    while let Some(&[first, second, third, fourth]) = words.get(read..read + 4) {
+        if let (Some(a), Some(b), Some(c), Some(d)) = (
+            short_token(first),
+            short_token(second),
+            short_token(third),
+            short_token(fourth),
+        ) {
+            words[written] = TOKEN_GROUP_TAG | (a << 45) | (b << 30) | (c << 15) | d;
             written += 1;
-            read += 3;
+            read += 4;
         } else {
             words[written] = first;
             written += 1;
@@ -116,7 +118,7 @@ fn write_frame(out: &mut impl Write, buffer: &mut Vec<u8>, tokens: &[Token]) -> 
     out.write_all(buffer)
 }
 
-fn read_source(path: &Path) -> Result<String, Box<dyn std::error::Error>> {
+fn read_source(path: &Path) -> Result<(String, bool), Box<dyn std::error::Error>> {
     let mut input = String::new();
     File::open(path)?
         .take(DEFAULT_MAX_FILE_BYTES as u64 + 1)
@@ -124,20 +126,27 @@ fn read_source(path: &Path) -> Result<String, Box<dyn std::error::Error>> {
     if input.len() > DEFAULT_MAX_FILE_BYTES {
         return Err("source exceeds the 16 MiB file limit".into());
     }
-    Ok(if input.contains("\r\n") {
-        input.replace("\r\n", "\n")
-    } else {
-        input
-    })
+    let crlf = input.contains("\r\n");
+    if crlf {
+        input = input.replace("\r\n", "\n");
+    }
+    Ok((input, crlf))
 }
 
-fn export(source: &str, mut out: impl Write) -> Result<(), Box<dyn std::error::Error>> {
-    let checked = checked_tokens(source).map_err(|diagnostics| {
+fn validate(source: &str) -> Result<Vec<LexToken>, String> {
+    checked_tokens(source).map_err(|diagnostics| {
         diagnostics.first().map_or_else(
             || "syntax validation failed".to_owned(),
             ToString::to_string,
         )
-    })?;
+    })
+}
+
+fn export(source: &str, out: impl Write) -> Result<(), Box<dyn std::error::Error>> {
+    Ok(write_tokens(source, validate(source)?, out)?)
+}
+
+fn write_tokens(source: &str, checked: Vec<LexToken>, mut out: impl Write) -> io::Result<()> {
     write!(out, "{:>8}", source.len())?;
     let mut tokens = Vec::with_capacity(TOKENS_PER_FRAME);
     let mut buffer = Vec::new();
@@ -179,7 +188,13 @@ fn apply(
     source: &str,
     mut input: impl BufRead,
     mut out: impl Write,
+    mut stage_changes: Option<&Path>,
+    crlf: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let mut file = None;
+    if crlf && let Some(path) = stage_changes.take() {
+        file = Some(io::BufWriter::new(File::create_new(path)?));
+    }
     let mut line = Vec::new();
     let mut cursor = 0usize;
     let mut written = 0usize;
@@ -256,6 +271,26 @@ fn apply(
                     .and_then(|length| length.checked_add(spaces))
                     .filter(|&length| length <= MAX_FORMAT_BYTES)
                     .ok_or("format output exceeds 64 MiB")?;
+                if let Some(path) = stage_changes {
+                    let gap = &source.as_bytes()[start..end];
+                    if gap.len() == lines + spaces
+                        && gap[..lines] == b"\n\n"[..lines]
+                        && gap[lines..].iter().all(|&byte| byte == b' ')
+                    {
+                        cursor = end;
+                        continue;
+                    }
+                    // The preceding edits kept their bytes. Copy the prefix when the
+                    // first change makes the result require file-backed staging.
+                    let mut staged = io::BufWriter::new(File::create_new(path)?);
+                    staged.write_all(&source.as_bytes()[..cursor])?;
+                    file = Some(staged);
+                    stage_changes = None;
+                }
+                let out: &mut dyn Write = match &mut file {
+                    Some(staged) => staged,
+                    None => &mut out,
+                };
                 out.write_all(&source.as_bytes()[cursor..start])?;
                 out.write_all(&b"\n\n"[..lines])?;
                 for _ in 0..spaces / SPACE_PADDING.len() {
@@ -269,21 +304,114 @@ fn apply(
     if written + source.len() - cursor > MAX_FORMAT_BYTES {
         return Err("format output exceeds 64 MiB".into());
     }
-    out.write_all(&source.as_bytes()[cursor..])?;
+    let (out, start): (&mut dyn Write, _) = match &mut file {
+        Some(staged) => (staged, cursor),
+        None if stage_changes.is_some() => (&mut out, 0),
+        None => (&mut out, cursor),
+    };
+    out.write_all(&source.as_bytes()[start..])?;
     out.flush()?;
+    Ok(())
+}
+
+#[cfg(unix)]
+fn open_token_pipe(path: &Path) -> io::Result<File> {
+    use std::os::unix::{
+        fs::{FileTypeExt, OpenOptionsExt},
+        io::AsRawFd,
+    };
+    use std::time::{Duration, Instant};
+
+    let start = Instant::now();
+    // Opening a FIFO for writing must not block if the renderer never opens it.
+    loop {
+        match File::options()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(path)
+        {
+            Ok(file) => {
+                if !file.metadata()?.file_type().is_fifo() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "expected a token FIFO",
+                    ));
+                }
+                // SAFETY: File keeps the descriptor live and F_SETFL takes a c_int mask.
+                // Only O_NONBLOCK was set by the opener. Writes can now block on the reader.
+                if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETFL, 0 as libc::c_int) } == -1 {
+                    return Err(io::Error::last_os_error());
+                }
+                return Ok(file);
+            }
+            Err(error)
+                if error.raw_os_error() == Some(libc::ENXIO)
+                    && start.elapsed() < Duration::from_secs(30) =>
+            {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+#[cfg(unix)]
+fn pipeline(
+    source_path: &Path,
+    fifo: std::path::PathBuf,
+    out: impl Write,
+    stage_changes: Option<&Path>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use std::{sync::Arc, thread};
+
+    let (source, crlf) = read_source(source_path)?;
+    let source = Arc::new(source);
+    let checked = validate(&source)?;
+    let snapshot = Arc::clone(&source);
+    let producer = thread::Builder::new().spawn(move || {
+        let result = open_token_pipe(&fifo)
+            .and_then(|writer| write_tokens(&snapshot, checked, io::BufWriter::new(writer)));
+        if let Err(error) = result {
+            // The editor can still be waiting for this producer. Closing the process
+            // also lets the launcher discard any staged bytes and stop the renderer.
+            let _ = writeln!(io::stderr().lock(), "cannot export tokens: {error}");
+            std::process::exit(1);
+        }
+    })?;
+    apply(&source, io::stdin().lock(), out, stage_changes, crlf)?;
+    producer.join().map_err(|_| "token exporter panicked")?;
     Ok(())
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = env::args_os().skip(1);
-    let usage = "Usage: fmt_tokens [--apply] SOURCE.sctt";
+    let usage = "Usage: fmt_tokens [--apply] SOURCE.sctt or fmt_tokens --pipeline SOURCE.sctt FIFO [CHANGED_OUTPUT]";
     let first = args.next().ok_or(usage)?;
     let out = io::BufWriter::new(io::stdout().lock());
-    match (first.to_str(), args.next(), args.next()) {
-        (Some("--apply"), Some(path), None) => {
-            apply(&read_source(Path::new(&path))?, io::stdin().lock(), out)
+    match (
+        first.to_str(),
+        args.next(),
+        args.next(),
+        args.next(),
+        args.next(),
+    ) {
+        #[cfg(unix)]
+        (Some("--pipeline"), Some(path), Some(fifo), stage, None) => pipeline(
+            Path::new(&path),
+            fifo.into(),
+            out,
+            stage.as_deref().map(Path::new),
+        ),
+        (Some("--apply"), Some(path), None, None, None) => apply(
+            &read_source(Path::new(&path))?.0,
+            io::stdin().lock(),
+            out,
+            None,
+            false,
+        ),
+        (_, None, None, None, None) if first != "--apply" && first != "--pipeline" => {
+            export(&read_source(Path::new(&first))?.0, out)
         }
-        (_, None, None) if first != "--apply" => export(&read_source(Path::new(&first))?, out),
         _ => Err(usage.into()),
     }
 }

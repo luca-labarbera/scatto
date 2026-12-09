@@ -1,40 +1,17 @@
 import argparse
-import errno
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
-import time
 
 
 ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parent.parent
 TARGET_DIR = REPO / os.environ.get("CARGO_TARGET_DIR", "target")
-MAX_SOURCE_BYTES = 16 * 1024 * 1024
 MAX_BUFFERED_SOURCE_BYTES = 2 * 1024 * 1024
 MAX_BUFFERED_OUTPUT_BYTES = 4 * 1024 * 1024
-
-
-def connect_writer(fifo, reader):
-    deadline = time.monotonic() + 30
-    while True:
-        try:
-            fd = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
-        except OSError as error:
-            if error.errno != errno.ENXIO:
-                raise
-            if reader.poll() is not None or time.monotonic() >= deadline:
-                raise RuntimeError("formatter could not open the token stream") from error
-            time.sleep(0.001)
-        else:
-            try:
-                os.set_blocking(fd, True)
-                return os.fdopen(fd, "wb", buffering=0)
-            except BaseException:
-                os.close(fd)
-                raise
 
 
 def buffer_output(stream, staged):
@@ -53,19 +30,15 @@ def buffer_output(stream, staged):
 
 
 def format_source(source, exporter, renderer, output):
+    source = Path(source)
+    source_bytes = source.stat().st_size
+    pipe_output = source_bytes <= MAX_BUFFERED_OUTPUT_BYTES
     inputs = ROOT / ".scatto" / "inputs"
     inputs.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=inputs) as directory:
         work = Path(directory)
-        snapshot = work / "source.sctt"
-        with Path(source).open("rb") as original, snapshot.open("wb") as copy:
-            remaining = MAX_SOURCE_BYTES + 1
-            while remaining and (chunk := original.read(min(remaining, 64 * 1024))):
-                copy.write(chunk)
-                remaining -= len(chunk)
-            if not remaining:
-                raise RuntimeError("source exceeds the 16 MiB file limit")
         fifo = work / "tokens"
+        changed_output = work / "changed"
         os.mkfifo(fifo, mode=0o600)
         grants = {
             "SCATTO_ENV_ARGS_ALLOWED": "1",
@@ -74,8 +47,6 @@ def format_source(source, exporter, renderer, output):
         }
         exporter, renderer = (Path(path).resolve() for path in (exporter, renderer))
         children = []
-        source_bytes = MAX_SOURCE_BYTES + 1 - remaining
-        pipe_output = source_bytes <= MAX_BUFFERED_SOURCE_BYTES
         with (
             tempfile.TemporaryFile(dir=directory) as staged,
             tempfile.TemporaryFile(dir=directory) as diagnostics,
@@ -86,26 +57,31 @@ def format_source(source, exporter, renderer, output):
                     stdout=subprocess.PIPE, stderr=diagnostics,
                 )
                 children.append(layout)
+                command = [exporter, "--pipeline", source, fifo]
+                if pipe_output and source_bytes > MAX_BUFFERED_SOURCE_BYTES:
+                    command.append(changed_output)
                 with layout.stdout:
-                    apply = subprocess.Popen(
-                        [exporter, "--apply", snapshot], stdin=layout.stdout,
+                    worker = subprocess.Popen(
+                        command, stdin=layout.stdout,
                         stdout=subprocess.PIPE if pipe_output else staged, stderr=diagnostics,
                     )
-                    children.append(apply)
-                with connect_writer(fifo, layout) as writer:
-                    tokens = subprocess.Popen([exporter, snapshot], stdout=writer, stderr=diagnostics)
-                    children.append(tokens)
-
+                    children.append(worker)
                 chunks = None
                 if pipe_output:
-                    with apply.stdout:
-                        chunks = buffer_output(apply.stdout, staged)
-                statuses = [process.wait() for process in children]
+                    with worker.stdout:
+                        chunks = buffer_output(worker.stdout, staged)
+                status = worker.wait()
+                if status and layout.poll() is None:
+                    layout.kill()
+                statuses = [status, layout.wait()]
                 if any(statuses):
                     diagnostics.seek(0)
                     message = diagnostics.read(8192).decode("utf-8", errors="replace").strip()
                     raise RuntimeError(message or f"formatter stages exited with {statuses}")
-                if chunks is None:
+                if changed_output.exists():
+                    with changed_output.open("rb") as formatted:
+                        shutil.copyfileobj(formatted, output)
+                elif chunks is None:
                     staged.seek(0)
                     shutil.copyfileobj(staged, output)
                 else:

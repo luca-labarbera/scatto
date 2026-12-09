@@ -1,5 +1,42 @@
 # Implementation status
 
+## Shared input for the formatter prototype
+
+One [Rust worker](tools/scatto-formatter/README.md) reads and normalizes the
+source once. Token export and edit application share that immutable text. The
+Scatto renderer decides layout and checks the framed token ranges and
+terminator. Short descriptors are grouped four at a time, and frames hold up
+to 1,536 tokens within the 64 KiB limit. For sources between 2 and 4 MiB, the
+launcher buffers the result only when it matches the original bytes. Changed
+results in that range stage directly on disk. The buffer remains capped at
+4 MiB, and output is published after both processes succeed.
+
+Six warm interleaved release runs on Apple M4 Pro used the packaged
+Scatto 0.3.0 Rust formatter as the reference. The inputs were prepared before
+timing, and the launcher was already loaded. Every output matched byte for
+byte. CPU time includes the launcher and both workers.
+[Raw samples](benches/raw/formatter-shared-input-2026-12-09.json)
+
+| Source | Rust elapsed | Previous elapsed | Updated elapsed | Rust CPU | Previous CPU | Updated CPU |
+|---|---:|---:|---:|---:|---:|---:|
+| Dense, 322,890 B | 43.44 ms | 18.17 ms | 12.97 ms | 15.86 ms | 19.88 ms | 16.05 ms |
+| Dense, 1,956,890 B | 146.69 ms | 123.19 ms | 47.66 ms | 58.43 ms | 73.31 ms | 64.34 ms |
+| Canonical, 1,588,890 B | 50.11 ms | 70.52 ms | 21.44 ms | 46.04 ms | 32.59 ms | 26.79 ms |
+| Nested canonical, 2,328,890 B | 51.22 ms | 200.34 ms | 26.05 ms | 46.59 ms | 33.81 ms | 30.83 ms |
+| Comment-heavy, 8,711,501 B | 348.46 ms | 483.40 ms | 260.45 ms | 52.48 ms | 35.78 ms | 27.49 ms |
+| Expanding comments, 3,145,107 B | 236.82 ms | 267.67 ms | 193.13 ms | 20.96 ms | 45.22 ms | 42.22 ms |
+
+On the 2,328,890-byte canonical source, buffering raised the launcher peak
+from 19.13 to 21.57 MiB. On the input that expanded from 3,145,107 to 6,205,406
+bytes, buffering only unchanged results kept launcher peak at 19.12 MiB.
+In the same comparison, direct file staging peaked at 19.08 MiB and
+unconditional buffering at 23.98 MiB.
+
+All ten formatter tests passed on macOS arm64 and OrbStack Linux x86_64.
+The release prototype matched 111 tracked sources byte for byte and
+rejected the same two invalid sources as the Rust formatter. Rust
+formatting, focused Clippy and Markdown link checks passed.
+
 ## Bounded memory staging for formatter output
 
 The [experimental pipe driver](tools/scatto-formatter/README.md) stages

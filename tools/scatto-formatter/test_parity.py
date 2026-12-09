@@ -2,12 +2,15 @@ import io
 import json
 import os
 from pathlib import Path
+import shlex
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from run_pipeline import TARGET_DIR, connect_writer, format_source
+from run_pipeline import TARGET_DIR, format_source
 
 
 ROOT = Path(__file__).resolve().parent
@@ -117,13 +120,13 @@ class FormatterParityTests(unittest.TestCase):
         self.assertIn(b"invalid token count in frame", self.render_snapshot(odd))
         invalid_compact = token_stream(3, [1 << 30], compact=True)
         self.assertIn(b"invalid packed token", self.render_snapshot(invalid_compact))
-        invalid_group = token_stream(3, [1 << 58], compact=True)
+        invalid_group = token_stream(3, [1 << 61], compact=True)
         self.assertIn(b"invalid packed token", self.render_snapshot(invalid_group))
-        one = (1 << 8) | 15
-        triple = (1 << 57) | (one << 38) | (one << 19) | one
-        full = token_stream(1024, [triple] * 341 + [(1 << 14) | 15], compact=True)
+        one = 15
+        group = (1 << 60) | (one << 45) | (one << 30) | (one << 15) | one
+        full = token_stream(1536, [group] * 384, compact=True)
         self.assertTrue(self.render_snapshot(full).endswith(b"true\n"))
-        overfull = token_stream(1026, [triple] * 342, compact=True)
+        overfull = token_stream(1540, [group] * 385, compact=True)
         self.assertIn(b"invalid token count in frame", self.render_snapshot(overfull))
 
     def test_incomplete_streams_are_rejected(self):
@@ -177,7 +180,7 @@ class FormatterParityTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "format edit changes source tokens"):
             run([TOKEN_EXPORTER, "--apply", self.source], ROOT, plan([(1, 1, 4), (1, 2, 1)]))
 
-    def test_pipeline_matches_rust_and_withholds_failed_output(self):
+    def test_pipeline_shares_one_source_snapshot(self):
         run([SCATTO, "build"], ROOT)
         renderer = ROOT / "dist" / "program"
         source = b"fn main()->Unit {\r\n" + "\t// caffè  \r\n".encode() * 1100 + b"}"
@@ -188,12 +191,16 @@ class FormatterParityTests(unittest.TestCase):
 
         output = io.BytesIO()
 
-        def change_original(fifo, reader):
-            self.source.write_text("fn broken( {\n")
-            return connect_writer(fifo, reader)
-
-        with patch("run_pipeline.connect_writer", side_effect=change_original):
-            format_source(self.source, TOKEN_EXPORTER, renderer, output)
+        # Draining the FIFO proves the Rust worker has already read and validated the original.
+        wrapper = self.workspace / "mutating-renderer"
+        wrapper.write_text(
+            "#!/bin/sh\nset -eu\n"
+            '/bin/cat "$1" > "$1.saved"\n'
+            f"printf 'fn broken( {{\\n' > {shlex.quote(str(self.source))}\n"
+            f'exec {shlex.quote(str(renderer))} "$1.saved"\n'
+        )
+        wrapper.chmod(0o700)
+        format_source(self.source, TOKEN_EXPORTER, wrapper, output)
         self.assertEqual(output.getvalue(), expected)
 
         failed_output = io.BytesIO()
@@ -201,15 +208,47 @@ class FormatterParityTests(unittest.TestCase):
             format_source(self.source, TOKEN_EXPORTER, renderer, failed_output)
         self.assertEqual(failed_output.getvalue(), b"")
 
-        for limit, value in (
-            ("MAX_BUFFERED_OUTPUT_BYTES", 64),
-            ("MAX_BUFFERED_SOURCE_BYTES", 0),
-        ):
-            with self.subTest(limit=limit), patch(f"run_pipeline.{limit}", value):
+        # The same cap selects file-backed staging or forces a spill after expansion.
+        self.assertGreater(len(expected), len(source))
+        for limit in (0, len(source)):
+            with self.subTest(limit=limit), patch("run_pipeline.MAX_BUFFERED_OUTPUT_BYTES", limit):
                 self.source.write_bytes(source)
                 staged_output = io.BytesIO()
                 format_source(self.source, TOKEN_EXPORTER, renderer, staged_output)
                 self.assertEqual(staged_output.getvalue(), expected)
+
+    def test_pipeline_withholds_output_if_renderer_exits_unsuccessfully(self):
+        self.source.write_bytes(b"fn main() -> Unit {}\n")
+        renderer = self.workspace / "failing-renderer"
+        for script in ('exit 7', '/bin/cat "$1" > /dev/null\nprintf "true\\n"\nexit 7'):
+            with self.subTest(script=script):
+                renderer.write_text(f"#!/bin/sh\n{script}\n")
+                renderer.chmod(0o700)
+                result = subprocess.run(
+                    [
+                        sys.executable, "-B", ROOT / "run_pipeline.py", self.source,
+                        "--exporter", TOKEN_EXPORTER, "--renderer", renderer,
+                    ],
+                    cwd=ROOT, capture_output=True, timeout=5,
+                )
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, b"")
+
+    def test_extended_buffer_only_stages_unchanged_output_in_memory(self):
+        run([SCATTO, "build"], ROOT)
+        renderer = ROOT / "dist" / "program"
+        canonical = b"fn example(x: Int) -> Int {\n    return x\n}\n"
+        for source in (canonical, canonical.rstrip() + b" \n", canonical.replace(b"\n", b"\r\n")):
+            with (
+                self.subTest(source=source),
+                patch("run_pipeline.MAX_BUFFERED_SOURCE_BYTES", 0),
+                patch("run_pipeline.shutil.copyfileobj", wraps=shutil.copyfileobj) as copied,
+            ):
+                self.source.write_bytes(source)
+                output = io.BytesIO()
+                format_source(self.source, TOKEN_EXPORTER, renderer, output)
+                self.assertEqual(output.getvalue(), canonical)
+                self.assertEqual(copied.call_count, int(source != canonical))
 
     def test_pipeline_discards_buffered_output_on_failure(self):
         prefix = b"//" + b"x" * 9000 + b"\n"
@@ -224,10 +263,12 @@ class FormatterParityTests(unittest.TestCase):
         )
         renderer.chmod(0o700)
 
-        output = io.BytesIO()
-        with self.assertRaisesRegex(RuntimeError, "missing or oversized edit frame"):
-            format_source(self.source, TOKEN_EXPORTER, renderer, output)
-        self.assertEqual(output.getvalue(), b"")
+        for limit in (0, len(prefix) * 2):
+            with self.subTest(limit=limit), patch("run_pipeline.MAX_BUFFERED_SOURCE_BYTES", limit):
+                output = io.BytesIO()
+                with self.assertRaisesRegex(RuntimeError, "missing or oversized edit frame"):
+                    format_source(self.source, TOKEN_EXPORTER, renderer, output)
+                self.assertEqual(output.getvalue(), b"")
 
 
 if __name__ == "__main__":
