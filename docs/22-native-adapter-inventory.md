@@ -1,6 +1,6 @@
 # Native adapter and runtime entry-point inventory
 
-Status: P0 inventory for runtime ABI `0.61.0`. This is a point-in-time audit,
+Status: P0 inventory for runtime ABI `0.62.0`. This is a point-in-time audit,
 not evidence that any entry point is safe under multiple managed workers.
 ADR 0053 adds the internal native-quiescent transition used by the current
 blocking filesystem and entropy rows; it does not complete their P7 worker
@@ -160,6 +160,7 @@ options setter that the API contract does not define.
 | `scatto_rt_map_keys` | H | A | read/create | pure | ABI 0.38.0: validates Map/Array descriptors and copies insertion-order keys into a managed Array |
 | `scatto_rt_map_values` | H | A | read/create | pure | ABI 0.60.0: immutable insertion-order value snapshot |
 | `scatto_rt_map_entries` | H | A | read/create | pure | ABI 0.61.0: immutable insertion-order key/value pairs |
+| `scatto_rt_map_entry_at` | H | C | read | pure | ABI 0.62.0: copies a bounds-checked insertion-order entry into a compiler-owned tuple slot |
 | `scatto_rt_map_remove` | H | A | read/create | pure | ABI 0.37.0: checked persistent removal; absent key returns source without allocation |
 | `scatto_rt_json_array_len` | H | N | read | pure | ABI 0.35.0: reads JSON array length and returns typed WrongType/path errors |
 | `scatto_rt_json_array_get` | H | N | read | pure | ABI 0.35.0: returns a shared document view or typed index/path error |

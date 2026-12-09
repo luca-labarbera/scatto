@@ -855,6 +855,31 @@ fn for_each_checks_array_element_type_and_immutable_binding() {
 }
 
 #[test]
+fn be03_iteration_reports_invalid_bounds_and_immutable_map_bindings() {
+    let wrong = "fn main() -> Unit {\n    for value in range(true, 2) { let _ = value }\n}\n";
+    assert_eq!(
+        diagnostics(wrong, &check(&analyze_one(wrong))),
+        [(DiagnosticCode::E2001, "true")]
+    );
+    let arity = "fn main() -> Unit {\n    for value in range(1) { let _ = value }\n}\n";
+    let analysis = analyze_one(arity);
+    let errors = analysis
+        .diagnostics
+        .iter()
+        .map(|d| (d.code, span_text(arity, d.primary.as_ref().unwrap())))
+        .collect::<Vec<_>>();
+    assert_eq!(errors, [(DiagnosticCode::E2006, "range(1)")]);
+    let immutable = "fn main(items: Map<Int, String>) -> Unit {\n    for pair in items { pair = (1, \"changed\") }\n}\n";
+    assert!(
+        diagnostics(immutable, &check(&analyze_one(immutable)))
+            .contains(&(DiagnosticCode::E2008, "pair"))
+    );
+    checked(
+        "import std.array\nfn range(_a: Int, _b: Int) -> Array<Int> {\n    return array.empty<Int>()\n}\nfn main() -> Unit {\n    for value in range(1, 2) { let _ = value }\n}\n",
+    );
+}
+
+#[test]
 fn array_is_empty_reports_argument_errors_at_the_use_site() {
     let source =
         "import std.array\nfn main(value: Int) -> Bool {\n    return array.is_empty(value)\n}\n";

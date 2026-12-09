@@ -1666,7 +1666,7 @@ fn version_json_is_machine_readable_and_clean() {
         ["abi", "compiler", "edition", "schema", "std", "target"]
     );
     assert_eq!(object["compiler"], "0.3.0");
-    assert_eq!(object["abi"], "0.61.0");
+    assert_eq!(object["abi"], "0.62.0");
     assert_eq!(object["std"], "0.3.0");
     assert_eq!(object["schema"], 1);
     assert_eq!(object["edition"], "2026");
@@ -4636,6 +4636,22 @@ fn array_contains_reuses_equality_and_evaluates_operands_once() {
 }
 
 #[test]
+fn be03_iteration_walks_map_snapshots_and_signed_ranges() {
+    let project = TempProject::new("be03-iteration");
+    project.source(include_str!("fixtures/be03-iteration/src/main.sctt"));
+    let output = project.command_with_env(&["run", "--release"], &[("SCATTO_GC_STRESS", "1")]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "9\nupdated\n5\nthird\ntrue\n-2\n2\n-2\n-1\n1\n9223372036854775806\n-9223372036854775808\n-9223372036854775808\n"
+    );
+}
+
+#[test]
 fn regex_builtins_execute_natively_under_gc_stress() {
     let project = TempProject::new("regex-native");
     project.source(include_str!("fixtures/regex/src/main.sctt"));
@@ -5003,7 +5019,7 @@ fn doctor_json_reports_stable_checks_without_mutating_the_cache() {
     assert_eq!(report["schema"], 1);
     assert_eq!(report["overall"], "ok");
     assert_eq!(report["compiler"]["version"], "0.3.0");
-    assert_eq!(report["compiler"]["abi"], "0.61.0");
+    assert_eq!(report["compiler"]["abi"], "0.62.0");
     let checks = report["checks"].as_array().unwrap();
     let ids = checks
         .iter()

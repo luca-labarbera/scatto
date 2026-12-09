@@ -1,0 +1,62 @@
+import std.io
+import std.map
+
+fn bound(value: Int) -> Int effects [Console] {
+    io.print_int(value)
+    return value
+}
+
+fn exit_early() -> Int {
+    for item in range(-9223372036854775808, 9223372036854775807) {
+        return item
+    }
+    return 0
+}
+
+async fn tick() -> Int effects [Task] {
+    return 1
+}
+
+async fn main() -> Unit effects [Console, Task] {
+    let empty = map.empty < Int, String > ()
+    for pair in empty {
+        io.print(pair.1)
+    }
+    let mut entries = map.insert(map.insert(map.insert(empty, 8, "before"), 2, "second"), 4, "third")
+    entries = map.insert(entries, 8, "updated")
+    for pair in entries {
+        entries = map.remove(entries, 4)
+        if pair.0 == 2 {
+            continue
+        }
+        let ticked = await tick()
+        io.print_int(pair.0 + ticked)
+        io.print(pair.1)
+    }
+    let flags = map.insert(map.insert(map.empty < Bool, Unit > (), true, ()), false, ())
+    for flag in flags {
+        if flag.0 {
+            io.print("true")
+        }
+    }
+    for item in range(bound(-2), bound(2)) {
+        if item == 0 {
+            continue
+        }
+        io.print_int(item)
+    }
+    for item in range(3, 3) {
+        io.print_int(item)
+    }
+    for item in range(4, 3) {
+        io.print_int(item)
+    }
+    for item in range(9223372036854775806, 9223372036854775807) {
+        io.print_int(item)
+    }
+    for item in range(-9223372036854775808, 9223372036854775807) {
+        io.print_int(item)
+        break
+    }
+    io.print_int(exit_early())
+}

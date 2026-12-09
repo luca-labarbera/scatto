@@ -284,6 +284,7 @@ struct RuntimeIds {
     map_keys: FuncId,
     map_values: FuncId,
     map_entries: FuncId,
+    map_entry_at: FuncId,
     map_get: FuncId,
     map_get_trusted: Option<FuncId>,
     map_insert: FuncId,
@@ -410,6 +411,7 @@ struct RuntimeRefs {
     map_keys: FuncRef,
     map_values: FuncRef,
     map_entries: FuncRef,
+    map_entry_at: FuncRef,
     map_get: FuncRef,
     map_get_trusted: Option<FuncRef>,
     map_insert: FuncRef,
@@ -878,6 +880,7 @@ fn define_async_poll(
             map_keys: module.declare_func_in_func(runtime_ids.map_keys, builder.func),
             map_values: module.declare_func_in_func(runtime_ids.map_values, builder.func),
             map_entries: module.declare_func_in_func(runtime_ids.map_entries, builder.func),
+            map_entry_at: module.declare_func_in_func(runtime_ids.map_entry_at, builder.func),
             map_get: module.declare_func_in_func(runtime_ids.map_get, builder.func),
             map_get_trusted: runtime_ids
                 .map_get_trusted
@@ -2177,6 +2180,9 @@ fn instruction_result_type(
         | Inst::MapEntries {
             result, array_type, ..
         } => (*result, *array_type),
+        Inst::MapEntryAt {
+            result, pair_type, ..
+        } => (*result, *pair_type),
         Inst::MapGet { result, map, .. } => {
             let map_ty = values.get(map).copied().ok_or_else(|| {
                 CodegenError::Internal("map.get argument has no inferred type".to_owned())
@@ -3082,6 +3088,7 @@ fn define_mir_function(
             map_keys: module.declare_func_in_func(runtime_ids.map_keys, builder.func),
             map_values: module.declare_func_in_func(runtime_ids.map_values, builder.func),
             map_entries: module.declare_func_in_func(runtime_ids.map_entries, builder.func),
+            map_entry_at: module.declare_func_in_func(runtime_ids.map_entry_at, builder.func),
             map_get: module.declare_func_in_func(runtime_ids.map_get, builder.func),
             map_get_trusted: runtime_ids
                 .map_get_trusted
@@ -5412,6 +5419,24 @@ impl FunctionEmitter<'_, '_> {
                 let call = self.builder.ins().call(callee, &[map, array_descriptor]);
                 let value = self.call_result(call)?;
                 self.define(*result, MachineValue::Scalar(value), *array_type)
+            }
+            Inst::MapEntryAt {
+                result,
+                map,
+                index,
+                pair_type,
+            } => {
+                let map = self.scalar(*map)?;
+                let index = self.scalar(*index)?;
+                let layout = self.layouts.layout(*pair_type).ok_or_else(|| {
+                    CodegenError::Internal("Map iteration tuple has no layout".to_owned())
+                })?;
+                let slot = create_stack_slot(self.builder, layout);
+                let output = self.builder.ins().stack_addr(types::I64, slot, 0);
+                self.builder
+                    .ins()
+                    .call(self.runtime_refs.map_entry_at, &[map, index, output]);
+                self.define(*result, MachineValue::Aggregate(output), *pair_type)
             }
             Inst::MapRemove { result, map, key } => {
                 let map_ty = self.value_type(*map)?;
@@ -8797,6 +8822,13 @@ fn declare_runtime_imports(
             call_conv,
             &[types::I64, types::I64],
             Some(types::I64),
+        )?,
+        map_entry_at: import(
+            module,
+            scatto_abi::RUNTIME_MAP_ENTRY_AT_SYMBOL,
+            call_conv,
+            &[types::I64, types::I64, types::I64],
+            None,
         )?,
         map_get: import(
             module,

@@ -316,6 +316,7 @@ pub enum CheckedStmt {
     ForEach {
         local: LocalId,
         iterable: CheckedExpr,
+        integer_range: bool,
         element: Type,
         can_advance: bool,
         body: CheckedBlock,

@@ -4099,6 +4099,64 @@ pub unsafe extern "C" fn scatto_rt_map_values(
     destination as *mut u8
 }
 
+struct MapPairLayout {
+    key_size: usize,
+    source_value_offset: usize,
+    value_size: usize,
+    value_offset: usize,
+    size: usize,
+    align: usize,
+}
+
+impl MapPairLayout {
+    fn new(descriptor: &ObjectDescriptor, layout: MapLayout) -> Self {
+        let (_, source_value_offset, _, key_kind, value_size) = layout;
+        let blob = descriptor.root_blob;
+        let (_, _, child_offset) = validate_root_descriptor_header(blob, ROOT_KIND_MAP);
+        let (_, value_align) = container_child(blob, child_offset);
+        let (key_size, key_align) = map_key_storage_layout(key_kind);
+        let align = key_align.max(value_align);
+        let value_offset = align_up(key_size, value_align)
+            .unwrap_or_else(|| runtime_failure("scatto runtime: Map pair value offset overflow\n"));
+        let size = value_offset
+            .checked_add(value_size)
+            .and_then(|end| align_up(end, align))
+            .unwrap_or_else(|| runtime_failure("scatto runtime: Map pair size overflow\n"));
+        Self {
+            key_size,
+            source_value_offset,
+            value_size,
+            value_offset,
+            size,
+            align,
+        }
+    }
+
+    /// # Safety
+    /// The entry must be live with this Map layout. The output must be a
+    /// distinct writable tuple slot of this layout.
+    unsafe fn copy(&self, entry: *const u8, pair: *mut u8) {
+        // SAFETY: the source entry contains an initialized key word and its
+        // typed value slot. The non-overlapping tuple has space for both.
+        unsafe {
+            let key = ptr::read_unaligned(entry.cast::<usize>()).to_ne_bytes();
+            let key_start = if cfg!(target_endian = "little") {
+                0
+            } else {
+                key.len() - self.key_size
+            };
+            ptr::copy_nonoverlapping(key.as_ptr().add(key_start), pair, self.key_size);
+            if self.value_size != 0 {
+                ptr::copy_nonoverlapping(
+                    entry.add(self.source_value_offset),
+                    pair.add(self.value_offset),
+                    self.value_size,
+                );
+            }
+        }
+    }
+}
+
 #[unsafe(no_mangle)]
 /// Copies the live entries of a Map into an Array of (key, value) pairs.
 ///
@@ -4114,54 +4172,57 @@ pub unsafe extern "C" fn scatto_rt_map_entries(
     let view = object_view(source);
     let layout = map_layout(view.descriptor);
     let header = checked_map_entries(source, view.payload_size, layout);
-    let (entries_offset, value_offset, entry_stride, key_kind, value_size) = layout;
-    let map_blob = view.descriptor.root_blob;
-    let (_, _, child_offset) = validate_root_descriptor_header(map_blob, ROOT_KIND_MAP);
-    let (_, value_align) = container_child(map_blob, child_offset);
-    let (key_size, key_align) = map_key_storage_layout(key_kind);
-    let pair_align = key_align.max(value_align);
-    let pair_value_offset = align_up(key_size, value_align)
-        .unwrap_or_else(|| runtime_failure("scatto runtime: map.entries value offset overflow\n"));
-    let pair_size = pair_value_offset
-        .checked_add(value_size)
-        .and_then(|end| align_up(end, pair_align))
-        .unwrap_or_else(|| runtime_failure("scatto runtime: map.entries tuple size overflow\n"));
+    let pair = MapPairLayout::new(view.descriptor, layout);
     let array_descriptor = validate_object_descriptor(array_descriptor as usize);
     let (data_offset, element_size, element_align, stride) = array_layout(array_descriptor);
-    if pair_size != element_size || pair_align != element_align {
+    if pair.size != element_size || pair.align != element_align {
         runtime_failure("scatto runtime: map.entries array element layout mismatch\n");
     }
 
     let destination = allocate_array(array_descriptor, header.length);
-    if header.length != 0 {
-        // SAFETY: verified Map geometry bounds the key and value in every
-        // live entry. The destination uses the exact tuple layout and is
-        // zero-initialized, including padding. The rooted Map keeps the key
-        // and value references live across allocation.
-        unsafe {
-            let input = value.add(entries_offset);
-            let output = (destination as *mut u8).add(data_offset);
-            for index in 0..header.length {
-                let entry = input.add(index * entry_stride);
-                let pair = output.add(index * stride);
-                let key = ptr::read_unaligned(entry.cast::<usize>()).to_ne_bytes();
-                let key_start = if cfg!(target_endian = "little") {
-                    0
-                } else {
-                    key.len() - key_size
-                };
-                ptr::copy_nonoverlapping(key.as_ptr().add(key_start), pair, key_size);
-                if value_size != 0 {
-                    ptr::copy_nonoverlapping(
-                        entry.add(value_offset),
-                        pair.add(pair_value_offset),
-                        value_size,
-                    );
-                }
-            }
+    // SAFETY: checked_map_entries bounds every live entry. The rooted Map
+    // remains live across allocation, and the fresh Array bounds every
+    // output tuple and starts with its padding zeroed.
+    unsafe {
+        let input = value.add(header.entries_offset);
+        let output = (destination as *mut u8).add(data_offset);
+        for index in 0..header.length {
+            pair.copy(
+                input.add(index * header.entry_stride),
+                output.add(index * stride),
+            );
         }
     }
     destination as *mut u8
+}
+
+#[unsafe(no_mangle)]
+/// Copies one live Map entry by insertion index into caller-owned storage.
+///
+/// # Safety
+/// `value` must be a live, rooted Map payload. `output` must be a separate,
+/// writable stack slot for the exact corresponding (key, value) tuple.
+/// The caller must root the initialized output before its next safepoint.
+pub unsafe extern "C" fn scatto_rt_map_entry_at(value: *const u8, index: i64, output: *mut u8) {
+    let source = value as usize;
+    let view = object_view(source);
+    let layout = map_layout(view.descriptor);
+    let header = checked_map_entries(source, view.payload_size, layout);
+    let index = usize::try_from(index)
+        .ok()
+        .filter(|&index| index < header.length)
+        .unwrap_or_else(|| runtime_failure("scatto runtime: Map iteration index out of bounds\n"));
+    let pair = MapPairLayout::new(view.descriptor, layout);
+    if output.is_null() || !(output as usize).is_multiple_of(pair.align) {
+        runtime_failure("scatto runtime: invalid Map iteration output alignment\n");
+    }
+    // SAFETY: the validated index and Map geometry bound the source entry.
+    // The verified caller supplies a distinct tuple slot of this layout.
+    // Initialize tuple padding before copying fields, with no intervening GC.
+    unsafe {
+        ptr::write_bytes(output, 0, pair.size);
+        pair.copy(value.add(map_entry_offset(&header, index)), output);
+    }
 }
 
 #[unsafe(no_mangle)]

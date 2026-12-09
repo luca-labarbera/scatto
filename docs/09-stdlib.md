@@ -34,8 +34,8 @@ available. The text subset is `char_count`, `slice_bytes`, `from_utf8` and
 subset is `array.empty`/`len`/`get`/`push`/`set` and
 `map.empty`/`len`/`get`/`insert`/`remove`, with persistent semantics, checked indices, the
 fixed `IndexError.OutOfBounds` variant and the Hash-capable key set under ADR
-0017. Map entries retain insertion order, but no public iteration function is
-available yet. ADR 0093 adds `for value in array { ... }` over `Array<T>`.
+0017. ADR 0093 enables `for` over Arrays. ADR 0197 enables `for` over Maps
+in insertion order and over contextual `range(start, end)` with Int bounds.
 [ADR 0178](../adr/0178-be03-array-slice.md) adds pure `std.array.slice` for
 checked half-open intervals over immutable arrays. The result retains element
 order and invalid bounds yield `IndexError.OutOfBounds`.
@@ -56,7 +56,7 @@ for immutable key/value pairs in insertion order.
 for elements that support the existing `==` operation.
 
 ADR 0094 adds the pure `std.array.is_empty` predicate with the existing runtime
-ABI. Map and integer-range iteration remain staged. `std.num` uses fixed
+ABI. `std.num` uses fixed
 prelude types `Result<Int, NumericError>`
 and `Result<I32, NumericError>`; recoverable numeric failures do not trap. See
 ADR 0015. M3.4 implements `std.fs.open`, `std.fs.read_chunk` and
@@ -411,9 +411,8 @@ non-allocating, backed by runtime ABI 0.34.0. Owner-approved D174/ADR 0136
 adds pure `std.map.remove`: it leaves the source unchanged, preserves the
 relative order of remaining entries, and returns the original Map without
 allocation when the key is absent. Runtime ABI 0.37.0 adds its checked native
-entry; Map layout is unchanged. Map iteration and other collection APIs
-remain staged. Owner-authorized D176/ADR 0138 adds pure `std.map.is_empty`
+entry; Map layout is unchanged. Owner-authorized D176/ADR 0138 adds pure `std.map.is_empty`
 using the existing logical length operation, without a new runtime ABI symbol.
 D177/ADR 0139 adds pure `std.map.keys`, returning a managed Array snapshot in
 insertion order. Runtime ABI 0.38.0 validates both descriptors and preserves
-managed key liveness during the copy. Public Map iteration remains staged.
+managed key liveness during the copy.

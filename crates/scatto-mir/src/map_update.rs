@@ -311,6 +311,7 @@ pub(crate) fn instruction_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::MapKeys { result, .. }
         | Inst::MapValues { result, .. }
         | Inst::MapEntries { result, .. }
+        | Inst::MapEntryAt { result, .. }
         | Inst::MapGet { result, .. }
         | Inst::MapContainsKey { result, .. }
         | Inst::MapRemove { result, .. }
@@ -484,6 +485,7 @@ pub(crate) fn instruction_uses(instruction: &Inst) -> Vec<ValueId> {
         Inst::ArraySlice {
             array, start, end, ..
         } => vec![*array, *start, *end],
+        Inst::MapEntryAt { map, index, .. } => vec![*map, *index],
         Inst::MapGet { map, key, .. } => vec![*map, *key],
         Inst::MapContainsKey { map, key, .. } => vec![*map, *key],
         Inst::MapRemove { map, key, .. } => vec![*map, *key],

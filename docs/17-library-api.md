@@ -91,17 +91,16 @@ ADR 0094 adds the pure `std.array.is_empty` predicate using the existing length
 operation. `IndexError` is a fixed prelude enum with the sole variant
 `OutOfBounds`; Array/Map updates return new immutable values. Hash keys are
 limited to `Bool`, fixed-width integers, `String` and `Bytes`. Map insertion
-order is preserved internally, but no public Map iteration signature is
-enabled in this milestone. ADR 0093 enables source-level iteration over
-`Array<T>` with `for value in array { ... }`, using the existing `len` and
-`get` operations. Map iteration, integer ranges and further collection APIs
-remain staged. D171/ADR 0133 adds `std.map.len`: it returns the logical number
+order is preserved by Map snapshots and direct iteration. ADR 0093 enables
+`for value in array`. ADR 0197 adds `for pair in map` and
+`for i in range(start, end)`, with no intermediate collection allocation.
+D171/ADR 0133 adds `std.map.len`: it returns the logical number
 of distinct keys, is pure and non-allocating, and does not expose hash-table
 capacity. Runtime ABI advances to `0.34.0` for its checked native entry point.
 Owner-approved D174/ADR 0136 adds pure `std.map.remove`: it preserves the
 source and insertion order, and a missing key returns an observationally
 equal Map without allocating. Its checked runtime entry is ABI `0.37.0`;
-iteration, integer ranges and other collection APIs remain staged. The JSON
+The JSON
 array and scalar accessor signatures above are owner-approved under D173/D175.
 Owner-authorized D176/ADR 0138 adds pure `std.map.is_empty`, derived from the
 logical Map length and without an ABI change.

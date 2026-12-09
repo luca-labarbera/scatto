@@ -399,11 +399,20 @@ impl<'a> FunctionLowerer<'a> {
             CheckedStmt::ForEach {
                 local,
                 iterable,
+                integer_range,
                 element,
                 can_advance,
                 body,
                 span,
-            } => self.lower_for_each(*local, iterable, *element, *can_advance, body, span),
+            } => self.lower_for_each(
+                *local,
+                iterable,
+                *integer_range,
+                *element,
+                *can_advance,
+                body,
+                span,
+            ),
             CheckedStmt::Break { span } => {
                 let target = self
                     .loops
@@ -600,33 +609,61 @@ impl<'a> FunctionLowerer<'a> {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn lower_for_each(
         &mut self,
         local: scatto_hir::LocalId,
         iterable: &CheckedExpr,
+        integer_range: bool,
         element: Type,
         can_advance: bool,
         body: &CheckedBlock,
         span: &Span,
     ) -> Result<(), LowerError> {
-        let iterable_value = self.lower_expression(iterable)?;
-        let iterable_local = self.store_temporary(iterable.ty, iterable_value)?;
-        let array = self.load_temporary(iterable_local)?;
-        let length = self.new_value();
-        self.emit_value(Inst::ArrayLen {
-            result: length,
-            array,
-        })?;
-        let length_local = self.store_temporary(Type::Int, length)?;
-        let zero = self.new_value();
-        self.emit_value(Inst::Const {
-            result: zero,
-            value: Constant::Integer {
-                value: 0,
-                ty: Type::Int,
-            },
-        })?;
-        let index = self.store_temporary(Type::Int, zero)?;
+        let is_map = matches!(self.types.kind(iterable.ty), scatto_hir::TypeKind::Map(..));
+        let (collection, index, end) = if integer_range {
+            let CheckedExprKind::Tuple(bounds) = &iterable.kind else {
+                return Err(self.invalid("integer range has no checked bounds", Some(span.clone())));
+            };
+            let [start, end] = bounds.as_slice() else {
+                return Err(
+                    self.invalid("integer range does not have two bounds", Some(span.clone()))
+                );
+            };
+            let start = self.lower_expression(start)?;
+            let index = self.store_temporary(Type::Int, start)?;
+            let end = self.lower_expression(end)?;
+            (None, index, self.store_temporary(Type::Int, end)?)
+        } else {
+            let value = self.lower_expression(iterable)?;
+            let collection = self.store_temporary(iterable.ty, value)?;
+            let length = self.new_value();
+            self.emit_value(if is_map {
+                Inst::MapLen {
+                    result: length,
+                    map: value,
+                }
+            } else {
+                Inst::ArrayLen {
+                    result: length,
+                    array: value,
+                }
+            })?;
+            let end = self.store_temporary(Type::Int, length)?;
+            let zero = self.new_value();
+            self.emit_value(Inst::Const {
+                result: zero,
+                value: Constant::Integer {
+                    value: 0,
+                    ty: Type::Int,
+                },
+            })?;
+            (
+                Some(collection),
+                self.store_temporary(Type::Int, zero)?,
+                end,
+            )
+        };
 
         let header = self.new_block();
         let cleanup = self.active_using_locals();
@@ -635,13 +672,7 @@ impl<'a> FunctionLowerer<'a> {
         let increment = can_advance.then(|| self.new_block());
         let exit = self.new_block();
         let current = self.current_or_error(span)?;
-        let continue_to = if checkpoint.is_some() {
-            increment.unwrap_or(exit)
-        } else if can_advance {
-            increment.unwrap_or(header)
-        } else {
-            exit
-        };
+        let continue_to = increment.unwrap_or(exit);
         self.terminate_in(current, Terminator::Goto(checkpoint.unwrap_or(header)))?;
 
         if let Some(checkpoint) = checkpoint {
@@ -657,13 +688,13 @@ impl<'a> FunctionLowerer<'a> {
 
         self.switch_to(header);
         let current_index = self.load_temporary(index)?;
-        let length = self.load_temporary(length_local)?;
+        let end = self.load_temporary(end)?;
         let condition = self.new_value();
         self.emit_value(Inst::Binary {
             result: condition,
             operator: BinaryOp::Less,
             left: current_index,
-            right: length,
+            right: end,
         })?;
         let header_block = self.current_or_error(span)?;
         self.terminate_in(
@@ -676,29 +707,24 @@ impl<'a> FunctionLowerer<'a> {
         )?;
 
         self.switch_to(body_id);
-        let array = self.load_temporary(iterable_local)?;
         let current_index = self.load_temporary(index)?;
-        let option = self.new_value();
-        self.emit_value(Inst::ArrayGet {
-            result: option,
-            array,
-            index: current_index,
-        })?;
-        let option_type = self.types.option_type(element).ok_or_else(|| {
-            self.invalid(
-                "array iteration option type is not registered",
-                Some(span.clone()),
-            )
-        })?;
-        let option_local = self.store_temporary(option_type, option)?;
-        let option = self.load_temporary(option_local)?;
-        let item = self.new_value();
-        self.emit_value(Inst::ExtractVariant {
-            result: item,
-            base: option,
-            tag: 1,
-            index: 0,
-        })?;
+        let item = match collection {
+            Some(collection) if is_map => {
+                let map = self.load_temporary(collection)?;
+                let result = self.new_value();
+                self.emit_value(Inst::MapEntryAt {
+                    result,
+                    map,
+                    index: current_index,
+                    pair_type: element,
+                })?
+            }
+            Some(collection) => {
+                let array = self.load_temporary(collection)?;
+                self.lower_array_item(array, current_index, element, span)?
+            }
+            None => current_index,
+        };
         self.emit(Inst::StoreLocal {
             local: LocalId::new(local.as_u32()),
             value: item,
@@ -716,13 +742,8 @@ impl<'a> FunctionLowerer<'a> {
             self.terminate_in(end, Terminator::Goto(continue_to))?;
         }
 
-        if can_advance {
-            self.switch_to(increment.ok_or_else(|| {
-                self.invalid(
-                    "fallthrough iteration has no increment block",
-                    Some(span.clone()),
-                )
-            })?);
+        if let Some(increment) = increment {
+            self.switch_to(increment);
             let current_index = self.load_temporary(index)?;
             let one = self.new_value();
             self.emit_value(Inst::Const {
@@ -751,9 +772,38 @@ impl<'a> FunctionLowerer<'a> {
         }
 
         self.switch_to(exit);
-        let _ = element;
         self.current = Some(exit);
         Ok(())
+    }
+
+    fn lower_array_item(
+        &mut self,
+        array: ValueId,
+        index: ValueId,
+        element: Type,
+        span: &Span,
+    ) -> Result<ValueId, LowerError> {
+        let option_type = self.types.option_type(element).ok_or_else(|| {
+            self.invalid(
+                "array iteration option type is not registered",
+                Some(span.clone()),
+            )
+        })?;
+        let result = self.new_value();
+        let option = self.emit_value(Inst::ArrayGet {
+            result,
+            array,
+            index,
+        })?;
+        let option_local = self.store_temporary(option_type, option)?;
+        let option = self.load_temporary(option_local)?;
+        let result = self.new_value();
+        self.emit_value(Inst::ExtractVariant {
+            result,
+            base: option,
+            tag: 1,
+            index: 0,
+        })
     }
 
     fn lower_array_contains(
@@ -3798,6 +3848,7 @@ impl<'a> FunctionLowerer<'a> {
             | Inst::MapKeys { result, .. }
             | Inst::MapValues { result, .. }
             | Inst::MapEntries { result, .. }
+            | Inst::MapEntryAt { result, .. }
             | Inst::MapContainsKey { result, .. }
             | Inst::MapRemove { result, .. }
             | Inst::MapInsert { result, .. }

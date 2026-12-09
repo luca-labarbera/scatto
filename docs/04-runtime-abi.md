@@ -1207,3 +1207,11 @@ Map geometry and tuple size and alignment. The caller roots the Map through
 allocation and supplies the exact static descriptor for `Array<(K,V)>`.
 The runtime copies each retained key and current value into its tuple field
 in insertion order.
+
+## Direct Map iteration (ABI 0.62.0, D233)
+
+`scatto_rt_map_entry_at(Map*, i64 index, TupleStorage*)` checks the rooted
+Map and its insertion index, then writes the exact `(K, V)` layout into
+caller-owned storage. Generated code roots the result before its next
+safepoint. The helper allocates no managed storage. Integer range loops
+use existing MIR and introduce no runtime symbols.

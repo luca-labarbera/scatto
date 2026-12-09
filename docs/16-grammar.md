@@ -41,10 +41,12 @@ pattern     = "_" | literal | ident | path, ["(", pattern, {",", pattern}, ")"] 
 hole        = "??", ident ;
 ```
 
-`for name in expression { ... }` is enabled for `Array<T>` only under ADR 0093.
-The iterable is evaluated once and retained as an immutable snapshot. The
-binding is immutable and scoped to the loop body. `Map<K,V>` iteration and
-integer ranges remain staged.
+`for name in expression { ... }` accepts Array and Map expressions. The
+iterable is evaluated once and retained as an immutable snapshot. The binding
+is immutable and scoped to the body. Map items are `(K, V)` tuples in insertion
+order. A direct unqualified `range(start, end)` in the iterable position denotes
+a half-open ascending Int range unless `range` resolves to an existing local,
+function or type. See ADR 0093 and ADR 0197.
 
 `call` attaches initially to a path only; a call chain on its result is staged
 and emits E0003 in M1. Call arguments do not permit a trailing comma in M1.

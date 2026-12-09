@@ -343,7 +343,9 @@ impl<'a, 'd> Resolver<'a, 'd> {
                 .map(|token| (token.text().to_owned(), span_for_token(self.path, &token)))
         });
         let iterable_node = direct_expression_child(node)?;
-        let iterable = self.resolve_expression(&iterable_node);
+        let integer_range = self.resolve_for_range(&iterable_node);
+        let is_integer_range = integer_range.is_some();
+        let iterable = integer_range.unwrap_or_else(|| self.resolve_expression(&iterable_node));
         let body_node = node
             .children()
             .find(|child| child.kind() == SyntaxKind::BLOCK)?;
@@ -360,9 +362,46 @@ impl<'a, 'd> Resolver<'a, 'd> {
             local,
             name,
             iterable,
+            integer_range: is_integer_range,
             body,
             span: span_for_node(self.path, node),
         })
+    }
+
+    fn resolve_for_range(&mut self, node: &SyntaxNode) -> Option<HirExpr> {
+        if node.kind() != SyntaxKind::CALL_EXPR {
+            return None;
+        }
+        let path = direct_child(
+            &direct_child(node, SyntaxKind::PATH_EXPR)?,
+            SyntaxKind::PATH,
+        )?;
+        let parts = lower::path_parts(self.path, &path)?;
+        if parts.segments.len() != 1
+            || parts.segments[0].text != "range"
+            || self.lookup_local("range").is_some()
+            || self.lookup_current_function("range").is_some()
+            || self.current_lookup().type_map.contains_key("range")
+        {
+            return None;
+        }
+        let span = span_for_node(self.path, node);
+        let bounds = direct_child(node, SyntaxKind::ARG_LIST)?
+            .children()
+            .filter(|child| is_expression_kind(child.kind()))
+            .map(|child| self.resolve_expression(&child))
+            .collect::<Vec<_>>();
+        let kind = if bounds.len() == 2 && direct_child(node, SyntaxKind::TYPE_ARG_LIST).is_none() {
+            HirExprKind::Tuple(bounds)
+        } else {
+            self.diagnostics.push(Diagnostic::error(
+                DiagnosticCode::E2006,
+                "range expects two bounds and no type arguments",
+                Some(span.clone()),
+            ));
+            HirExprKind::Invalid
+        };
+        Some(HirExpr { kind, span })
     }
 
     fn resolve_expression_statement(&mut self, node: &SyntaxNode) -> Option<HirStmt> {

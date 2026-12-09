@@ -1131,6 +1131,7 @@ fn instruction_result(instruction: &Inst) -> Option<ValueId> {
         | Inst::MapKeys { result, .. }
         | Inst::MapValues { result, .. }
         | Inst::MapEntries { result, .. }
+        | Inst::MapEntryAt { result, .. }
         | Inst::MapGet { result, .. }
         | Inst::MapContainsKey { result, .. }
         | Inst::MapRemove { result, .. }

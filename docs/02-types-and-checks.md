@@ -84,11 +84,12 @@ trusted built-in metadata may declare a borrowed resource parameter; M3.4
 exposes exactly one, `std.fs.read_chunk`. There is no user-written borrow
 syntax and no full borrow checker.
 
-ADR 0093 enables `for name in iterable { ... }` for `Array<T>` only. It
-evaluates the iterable once, keeps the immutable snapshot alive, and binds
-each element by value in the loop body's lexical scope. Elements that contain
-resources or tasks are rejected because iteration duplicates values. Map and
-integer-range iteration remain staged.
+ADR 0093 and ADR 0197 enable `for name in iterable { ... }` for Arrays,
+Maps and contextual `range(start, end)`. Collection inputs are evaluated
+once and retained as immutable snapshots. Arrays bind the element type
+and Maps bind `(K, V)`. Elements that contain resources or tasks are
+rejected because iteration copies values. Range bounds and their immutable
+loop binding are Int. All bindings are local to the loop body.
 
 ## Generic strategy
 

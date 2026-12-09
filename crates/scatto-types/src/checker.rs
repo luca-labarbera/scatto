@@ -1962,10 +1962,11 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             HirStmt::ForEach {
                 local,
                 iterable,
+                integer_range,
                 body,
                 span,
                 ..
-            } => self.check_for_each(*local, iterable, body, span, reachable),
+            } => self.check_for_each(*local, iterable, *integer_range, body, span, reachable),
             HirStmt::Break { span } => {
                 if self.loop_depth == 0 {
                     self.diagnostics.push(Diagnostic::error(
@@ -2223,13 +2224,27 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
         &mut self,
         local: Option<LocalId>,
         iterable: &HirExpr,
+        integer_range: bool,
         body: &HirBlock,
         span: &Span,
         reachable: bool,
     ) -> StatementResult {
-        let iterable = self.check_expression(iterable, reachable);
+        let iterable = if integer_range {
+            let bounds = self.types.tuple(vec![Type::Int, Type::Int]);
+            self.check_expression_expected(iterable, reachable, Some(Ty::Known(bounds)))
+        } else {
+            self.check_expression(iterable, reachable)
+        };
         let element = match iterable.ty.public().map(|ty| self.types.kind(ty).clone()) {
-            Some(TypeKind::Array(element)) => Some(element),
+            Some(TypeKind::Tuple(_)) if integer_range => Some(Type::Int),
+            Some(TypeKind::Array(element)) => {
+                self.types.option(element);
+                Some(element)
+            }
+            Some(TypeKind::Map(key, value)) => {
+                self.check_hash_key(key, &iterable.span);
+                Some(self.types.tuple(vec![key, value]))
+            }
             Some(actual) if !matches!(actual, TypeKind::Error) => {
                 let actual = iterable.ty.public().unwrap_or(Type::Error);
                 let expected = self.types.array(Type::Error);
@@ -2250,7 +2265,6 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
         let mut can_advance = false;
         let base_ownership = self.ownership_snapshot();
         if let (Some(local), Some(element)) = (local, element) {
-            self.types.option(element);
             let contains_resource = self.types.contains_resource(element);
             let contains_task = self.types.contains_task(element);
             if contains_resource || contains_task {
@@ -2260,7 +2274,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
                     } else {
                         DiagnosticCode::E4003
                     },
-                    "`for` cannot duplicate affine resources or tasks from an array",
+                    "`for` cannot duplicate affine resources or tasks from a collection",
                     Some(iterable.span.clone()),
                 ));
             }
@@ -2301,6 +2315,7 @@ impl<'a, 'd, 'i, 'h> FunctionChecker<'a, 'd, 'i, 'h> {
             (Some(local), Some(element), Some(body)) => StmtDraft::ForEach {
                 local,
                 iterable,
+                integer_range,
                 element,
                 can_advance,
                 body,
@@ -8500,6 +8515,7 @@ enum StmtDraft {
     ForEach {
         local: LocalId,
         iterable: ExprDraft,
+        integer_range: bool,
         element: Type,
         can_advance: bool,
         body: BlockDraft,
@@ -8894,6 +8910,7 @@ impl StmtDraft {
             StmtDraft::ForEach {
                 local,
                 iterable,
+                integer_range,
                 element,
                 can_advance,
                 body,
@@ -8901,6 +8918,7 @@ impl StmtDraft {
             } => Ok(CheckedStmt::ForEach {
                 local,
                 iterable: iterable.into_public()?,
+                integer_range,
                 element,
                 can_advance,
                 body: body.into_public()?,

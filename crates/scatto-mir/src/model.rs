@@ -648,6 +648,12 @@ pub enum Inst {
         map: ValueId,
         array_type: Type,
     },
+    MapEntryAt {
+        result: ValueId,
+        map: ValueId,
+        index: ValueId,
+        pair_type: Type,
+    },
     MapGet {
         result: ValueId,
         map: ValueId,

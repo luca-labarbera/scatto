@@ -3027,6 +3027,7 @@ pub enum HirStmt {
         local: Option<LocalId>,
         name: String,
         iterable: HirExpr,
+        integer_range: bool,
         body: HirBlock,
         span: Span,
     },

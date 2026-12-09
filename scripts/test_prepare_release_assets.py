@@ -36,7 +36,7 @@ def write_package(root: Path, target: str) -> None:
     manifest = {
         "version": "0.1.0",
         "source_commit": "a" * 40,
-        "compiler": {"target": target, "abi": "0.61.0"},
+        "compiler": {"target": target, "abi": "0.62.0"},
         "archives": archives,
         "sbom": {
             "file": "SBOM.spdx.json",

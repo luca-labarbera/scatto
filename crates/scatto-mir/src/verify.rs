@@ -2285,6 +2285,38 @@ fn verify_instruction(
             }
             define_value(function, block, *result, *array_type, values, seen_values)
         }
+        Inst::MapEntryAt {
+            result,
+            map,
+            index,
+            pair_type,
+        } => {
+            let map_type = value_type(function, block, *map, values)?;
+            let TypeKind::Map(key, value) = program.types.kind(map_type) else {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "Map iteration requires a Map",
+                ));
+            };
+            if !is_hash_capable(program, *key)
+                || !matches!(program.types.kind(*pair_type), TypeKind::Tuple(fields) if fields.as_slice() == [*key, *value])
+            {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "Map iteration requires a Hash key and matching tuple",
+                ));
+            }
+            if value_type(function, block, *index, values)? != Type::Int {
+                return Err(function_error(
+                    function,
+                    Some(block),
+                    "Map iteration index must be Int",
+                ));
+            }
+            define_value(function, block, *result, *pair_type, values, seen_values)
+        }
         Inst::MapGet { result, map, key } => {
             let map_type = value_type(function, block, *map, values)?;
             let TypeKind::Map(key_type, map_value_type) = program.types.kind(map_type) else {

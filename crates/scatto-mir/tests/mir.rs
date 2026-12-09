@@ -380,6 +380,7 @@ fn function_result_ids(function: &Function) -> Vec<ValueId> {
                 | Inst::MapKeys { result, .. }
                 | Inst::MapValues { result, .. }
                 | Inst::MapEntries { result, .. }
+                | Inst::MapEntryAt { result, .. }
                 | Inst::MapGet { result, .. }
                 | Inst::MapContainsKey { result, .. }
                 | Inst::MapRemove { result, .. }
