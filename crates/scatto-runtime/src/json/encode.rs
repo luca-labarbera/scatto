@@ -344,10 +344,9 @@ impl<'a> Encoder<'a> {
                 self.document_size(1, 0, 0)?;
                 self.push(token)
             }
-            scalars::Scalar::Number(token) => {
-                self.document_size(1, token.len(), 0)?;
-                self.push(token.as_bytes())
-            }
+            scalars::Scalar::Signed(value) => self.number(itoa::Buffer::new().format(value)),
+            scalars::Scalar::Unsigned(value) => self.number(itoa::Buffer::new().format(value)),
+            scalars::Scalar::Number(token) => self.number(&token),
             scalars::Scalar::JsonString(token) => self.string(token.as_bytes(), true),
             scalars::Scalar::String(bytes) => {
                 self.budget(bytes.len().checked_add(size_of::<usize>()))?;
@@ -358,6 +357,11 @@ impl<'a> Encoder<'a> {
                 self.base64(bytes)
             }
         }
+    }
+
+    fn number(&mut self, token: &str) -> Result<(), JsonFailure> {
+        self.document_size(1, token.len(), 0)?;
+        self.push(token.as_bytes())
     }
 
     fn base64(&mut self, bytes: &[u8]) -> Result<(), JsonFailure> {
@@ -381,20 +385,40 @@ impl<'a> Encoder<'a> {
     }
 
     fn array(&mut self, input: Input, node: Node, depth: usize) -> Result<(), JsonFailure> {
-        let array = containers::array(
-            input.pointer(),
-            node.object,
-            self.descriptor.node(node.list).size,
-        );
+        let element = self.descriptor.node(node.list);
+        let array = containers::array(input.pointer(), node.object, element.size);
         self.budget(array.decoded_payload_size())?;
         let child_depth = self.container(depth, array.len(), b"[")?;
-        for index in 0..array.len() {
-            self.comma(index)?;
-            self.child(PathPart::Index(index), |this| {
-                this.write(array.element(index).into(), node.list, child_depth)
-            })?;
+        if self.profile == Profile::Scatto && matches!(element.kind, abi::SIGNED | abi::UNSIGNED) {
+            for index in 0..array.len() {
+                self.comma(index)?;
+                self.write_array_integer(array.element(index).into(), element, index)?;
+            }
+        } else {
+            for index in 0..array.len() {
+                self.comma(index)?;
+                self.child(PathPart::Index(index), |this| {
+                    this.write(array.element(index).into(), node.list, child_depth)
+                })?;
+            }
         }
         self.push(b"]")
+    }
+
+    #[inline]
+    fn write_array_integer(
+        &mut self,
+        input: Input,
+        element: Node,
+        index: usize,
+    ) -> Result<(), JsonFailure> {
+        // Plain integers have no children. Only a failure needs the index path.
+        match self.scalar(input, element.kind, element.arg) {
+            Ok(()) => Ok(()),
+            Err(failure) => self.child(PathPart::Index(index), |this| {
+                Err(this.failure(failure.kind))
+            }),
+        }
     }
 
     fn map(&mut self, input: Input, node: Node, depth: usize) -> Result<(), JsonFailure> {
@@ -676,6 +700,35 @@ mod tests {
         assert_eq!(failure.kind, ErrorKind::Range);
         assert_eq!(failure.path.len(), JSON_MAX_PATH_BYTES);
         assert!(encoder.path.is_empty());
+    }
+
+    #[test]
+    fn integer_array_failure_keeps_its_index_path() {
+        let blob = unit_descriptor();
+        // SAFETY: the aligned fixture holds a complete initialized graph for Unit.
+        let descriptor = unsafe { Descriptor::read(blob.0.as_ptr()) };
+        let mut encoder = Encoder::new(descriptor);
+        let value = i64::MIN.to_ne_bytes();
+        let input = Input {
+            address: value.as_ptr() as usize,
+            size: value.len(),
+        };
+        let integer = Node {
+            kind: abi::SIGNED,
+            size: value.len(),
+            count: 0,
+            list: 0,
+            object: 0,
+            arg: 64,
+        };
+        encoder.path.push_str("/values");
+        encoder.write_array_integer(input, integer, 0).unwrap();
+        assert_eq!(encoder.output, b"-9223372036854775808");
+        encoder.max_output = encoder.output.len();
+        let failure = encoder.write_array_integer(input, integer, 1).unwrap_err();
+        assert_eq!(failure.kind, ErrorKind::Limit);
+        assert_eq!(failure.path, "/values/1");
+        assert_eq!(encoder.path, "/values");
     }
 
     #[test]

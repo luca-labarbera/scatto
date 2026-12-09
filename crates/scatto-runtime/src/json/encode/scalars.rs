@@ -6,6 +6,8 @@ use super::super::ErrorKind;
 
 pub(super) enum Scalar<'a> {
     Literal(&'static [u8]),
+    Signed(i64),
+    Unsigned(u64),
     Number(String),
     JsonString(String),
     String(&'a [u8]),
@@ -25,8 +27,8 @@ pub(super) fn scalar(kind: u8, native: &[u8]) -> Result<Scalar<'_>, ErrorKind> {
             1 => Ok(Scalar::Literal(b"true")),
             _ => malformed("bool JSON value is not zero or one\n"),
         },
-        abi::SIGNED => Ok(Scalar::Number(read_signed(native).to_string())),
-        abi::UNSIGNED => Ok(Scalar::Number(read_unsigned(native).to_string())),
+        abi::SIGNED => Ok(Scalar::Signed(read_signed(native))),
+        abi::UNSIGNED => Ok(Scalar::Unsigned(read_unsigned(native))),
         abi::FLOAT => float(native),
         abi::STRING => {
             let payload = read_pointer(native, "String JSON value has an invalid native size\n");
@@ -86,8 +88,8 @@ pub(super) fn validate_refinement(
     constraints: impl Iterator<Item = (u8, i128, i128)>,
 ) -> Result<(), ErrorKind> {
     let value = match kind {
-        abi::SIGNED => read_signed(native),
-        abi::UNSIGNED => read_unsigned(native),
+        abi::SIGNED => i128::from(read_signed(native)),
+        abi::UNSIGNED => i128::from(read_unsigned(native)),
         _ => malformed("invalid refinement base kind in JSON encoder descriptor\n"),
     };
 
@@ -134,22 +136,22 @@ fn float(native: &[u8]) -> Result<Scalar<'_>, ErrorKind> {
     }
 }
 
-fn read_signed(native: &[u8]) -> i128 {
+fn read_signed(native: &[u8]) -> i64 {
     match native.len() {
         1 => i8::from_ne_bytes(read::<1>(native, "invalid i8 native size\n")).into(),
         2 => i16::from_ne_bytes(read::<2>(native, "invalid i16 native size\n")).into(),
         4 => i32::from_ne_bytes(read::<4>(native, "invalid i32 native size\n")).into(),
-        8 => i64::from_ne_bytes(read::<8>(native, "invalid i64 native size\n")).into(),
+        8 => i64::from_ne_bytes(read::<8>(native, "invalid i64 native size\n")),
         _ => malformed("signed JSON value has an invalid native size\n"),
     }
 }
 
-fn read_unsigned(native: &[u8]) -> i128 {
+fn read_unsigned(native: &[u8]) -> u64 {
     match native.len() {
         1 => u8::from_ne_bytes(read::<1>(native, "invalid u8 native size\n")).into(),
         2 => u16::from_ne_bytes(read::<2>(native, "invalid u16 native size\n")).into(),
         4 => u32::from_ne_bytes(read::<4>(native, "invalid u32 native size\n")).into(),
-        8 => u64::from_ne_bytes(read::<8>(native, "invalid u64 native size\n")).into(),
+        8 => u64::from_ne_bytes(read::<8>(native, "invalid u64 native size\n")),
         _ => malformed("unsigned JSON value has an invalid native size\n"),
     }
 }
