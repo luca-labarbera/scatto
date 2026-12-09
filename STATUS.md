@@ -404,6 +404,48 @@ on macOS with `cargo test -p scatto-cli --test cli map_values_preserves_insertio
 The runtime, verifier, codegen and fixture match the Linux-tested tree.
 BE-03 remains open for its other collection APIs and iteration forms.
 
+## X2.1–X2.3 verified recipes in search and ask (D240 / ADR 0204)
+
+[`scatto search` and `scatto ask`](adr/0204-verified-recipes-in-search-and-ask.md)
+and their MCP equivalents use the same matcher as the bundled recipe catalog.
+Recipe results include source, effects and a native fixture. Ask points to
+the exact recipe project via `scatto recipes show ID`. The catalog records
+`aarch64-apple-darwin` and `x86_64-unknown-linux-gnu` verification.
+
+On macOS arm64 with Rust 1.97.1, eight focused search tests and workspace
+Clippy passed. An additional cursor smoke paged over both TOML recipes one
+at a time and reproduced the full ranked list. The query fixture scored
+60/60 overall and 45/45 held out.
+
+The macOS workspace run on the `45f1900` base reported 1,503 passed,
+45 ignored and one failure. The pre-existing recursive text GC test
+observed an unavailable SQLite archive while hashing its cache inputs.
+The same test passed when re-run directly in isolation. After rebasing
+onto `8d0e3f5`, rebuilding the runtime and SQLite archive, and running
+with two test threads, all 22 selected checks passed. They included the
+GC test, catalog execution, CLI/MCP parity, the 60-query relevance fixture
+and the upstream array membership and iteration fixtures.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-cli --test cli unified_search -- --show-output
+./scripts/cargo clippy --locked --offline --workspace --all-targets -- -D warnings
+./scripts/cargo test --locked --offline --workspace --all-targets --no-fail-fast
+./scripts/cargo test --locked --offline -p scatto-cli -p scatto-types --test cli --test checking -- --test-threads=2 --show-output unified_search ask_ mcp_stdio_exposes_only_implemented_read_only_tools bundled_recipe_programs_compile_and_run_offline recursive_text_roots_and_early_returns_survive_gc_stress array_contains be03_iteration
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+```
+
+In the SSD-backed OrbStack linux/amd64 container, Rust 1.97.1 ran 17
+selected CLI integration tests with networking disabled. They passed,
+including reconstruction and exact native output of all three recipes,
+MCP parity and the same 60/60 relevance score. The container used
+`scatto/m43c-linux:rust-1.97.1` (image digest
+`sha256:d73126268bfbb49ced900a5d1888a464e521eebcabe6fa4ec364227821e1e1ce`).
+
+```sh
+cargo test --locked --offline -p scatto-cli --test cli -- --show-output unified_search ask_ mcp_stdio_exposes_only_implemented_read_only_tools bundled_recipe_programs_compile_and_run_offline
+```
+
 ## X2.3 bundled verified recipes (D219 / ADR 0183)
 
 `5114298` adds [`scatto_recipe`](adr/0183-mcp-verified-recipes.md) and
