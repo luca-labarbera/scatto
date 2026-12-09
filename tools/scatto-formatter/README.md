@@ -35,8 +35,9 @@ the stages with a private FIFO and a pipe, and copies the staged result to
 stdout only after all three processes succeed.
 
 Set `SCATTO_BIN` to an absolute compiler path to override `scatto` on your PATH.
+The helper location follows Cargo's `CARGO_TARGET_DIR` when set.
 Input follows the source loader's 16 MiB file limit and the parser's syntax
-limits. Token frames hold at most 512 tokens and 64 KiB each. Edit batches
+limits. Token frames hold at most 1,024 tokens and 64 KiB each. Edit batches
 flush at 32 encoded words. The apply helper checks each edit's UTF-8 boundaries
 and range in order, allows removal of whitespace only, and caps formatted
 output at 64 MiB.

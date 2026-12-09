@@ -8,7 +8,10 @@ use std::{
 use scatto_source::DEFAULT_MAX_FILE_BYTES;
 use scatto_syntax::{SyntaxKind, checked_tokens};
 
-const TOKENS_PER_FRAME: usize = 512;
+// Keep in sync with the logical limit checked by the Scatto renderer.
+const TOKENS_PER_FRAME: usize = 1024;
+// Two decimal u64 words per token, including separators and brackets.
+const _: () = assert!(TOKENS_PER_FRAME * 2 * 21 < 64 * 1024);
 const MAX_EDIT_LINE: usize = 64 * 1024;
 const MAX_FORMAT_BYTES: usize = 64 * 1024 * 1024;
 const RANGE_RADIX: u64 = 1 << 25;

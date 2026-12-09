@@ -11,6 +11,7 @@ import time
 
 ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parent.parent
+TARGET_DIR = REPO / os.environ.get("CARGO_TARGET_DIR", "target")
 MAX_SOURCE_BYTES = 16 * 1024 * 1024
 
 
@@ -93,7 +94,7 @@ def format_source(source, exporter, renderer, output):
 def main():
     parser = argparse.ArgumentParser(description="Run the experimental Scatto formatter.")
     parser.add_argument("source", type=Path)
-    parser.add_argument("--exporter", type=Path, default=REPO / "target/release/examples/fmt_tokens")
+    parser.add_argument("--exporter", type=Path, default=TARGET_DIR / "release/examples/fmt_tokens")
     parser.add_argument("--renderer", type=Path, default=ROOT / "dist/program")
     args = parser.parse_args()
     try:

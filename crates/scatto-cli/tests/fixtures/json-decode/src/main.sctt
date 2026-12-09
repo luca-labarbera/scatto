@@ -284,5 +284,18 @@ fn inspect() -> Result < Unit, JsonError > effects [Console] {
     let _f32_overflow = report(json.decode < F32 > ("1e99"))
     let _refinement = report(json.decode < Port > ("70000"))
     let _distinct_unsigned = report(json.decode < AccountId > ("-1"))
+
+    io.print_int(array.len(json.decode < Array < Int > > ("[ \n]")?))
+    let frame = json.decode < Array < Int > > ("[-9223372036854775808, -0, 9223372036854775807]")?
+    // Allocate again before reading the frame so GC can scan its result slot.
+    let marker = json.decode < String > ("\"integer-array\"")?
+    io.print(marker)
+    for value in frame {
+        io.print_int(value)
+    }
+    let _frame_range = report(json.decode < Array < Int > > ("[0, 9223372036854775808]"))
+    let _frame_fraction = report(json.decode < Array < Int > > ("[0, 1.0]"))
+    let _frame_type = report(json.decode < Array < Int > > ("[0, null]"))
+    let _frame_missing = report(json.decode < Array < Int > > ("[0,]"))
     return Ok(())
 }

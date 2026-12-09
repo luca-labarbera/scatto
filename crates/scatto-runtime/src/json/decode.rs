@@ -11,10 +11,11 @@ use super::{
     OBJECT_KIND_STRING, POINTER_ROOT_DESCRIPTOR, RootEntry, alloc_text, parse_document,
     parse_service_document, runtime_failure, scatto_rt_roots_pop, scatto_rt_roots_push,
 };
-use crate::OBJECT_KIND_BYTES;
+use crate::{OBJECT_KIND_BYTES, managed_text_bytes};
 
 mod containers;
 mod fields;
+mod flat_i64;
 mod scalars;
 
 use super::descriptor::{DecodeDescriptor, Descriptor, Node, fits, invalid};
@@ -504,6 +505,48 @@ fn write_error(output: &Output, offset: usize, failure: JsonFailure) {
     error.part(8, size_of::<usize>()).pointer(path_pointer);
 }
 
+fn write_flat_i64_array(
+    input: *const u8,
+    descriptor: Descriptor<'_>,
+    output: &Output,
+    ok_offset: usize,
+) -> Option<()> {
+    let root = descriptor.node(descriptor.root);
+    if root.kind != abi::ARRAY || root.size != size_of::<usize>() {
+        return None;
+    }
+    let child = descriptor.node(root.list);
+    if child.kind != abi::SIGNED || child.size != size_of::<i64>() {
+        return None;
+    }
+    if input.is_null() {
+        runtime_failure("scatto runtime: null JSON input\n");
+    }
+    // A successful fast parse validates the entire input as ASCII. Misses get
+    // the generic decoder's UTF-8 validation without first scanning it here.
+    let bytes = managed_text_bytes(input as usize, OBJECT_KIND_STRING);
+    let values = flat_i64::array(bytes)?;
+    let parts =
+        containers::allocate_array_parts(root.object, values.len(), child.size, GC_MAX_ALLOCATION)
+            .ok()?;
+    let payload = Output {
+        address: parts.pointer,
+        size: parts.payload_size,
+    };
+    if parts.stride == child.size {
+        payload.write(parts.data_offset, values.as_flattened());
+    } else {
+        for (index, value) in values.iter().enumerate() {
+            payload.write(parts.data_offset + index * parts.stride, value);
+        }
+    }
+    // The signed elements hold no roots. No managed allocation or safepoint
+    // occurs between allocation above and publishing the initialized array here.
+    output.part(ok_offset, root.size).pointer(parts.pointer);
+    output.tag(JSON_RESULT_OK);
+    Some(())
+}
+
 /// Parses JSON and writes a concretely typed Scatto result.
 ///
 /// # Safety
@@ -573,6 +616,11 @@ unsafe fn decode_impl(
         size,
     };
     output.clear();
+    if profile == Profile::Scatto
+        && write_flat_i64_array(input, descriptor, &output, ok_offset).is_some()
+    {
+        return;
+    }
     let document_pointer = match parse(input) {
         Ok(pointer) => pointer,
         Err(failure) => {

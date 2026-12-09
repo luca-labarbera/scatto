@@ -1,0 +1,188 @@
+{
+  "date": "2026-12-09",
+  "hardware": "Apple M4 Pro, macOS arm64",
+  "baseline_commit": "93fd0ff9f805bc76bcab7d5b1923a51f47d9d417",
+  "comparison": {
+    "rust": "Packaged Scatto 0.3.0, Rust scatto fmt CLI",
+    "baseline": "Previous 512-token frames and generic JSON decoder",
+    "candidate": "Same protocol, 1024-token frames and direct flat I64 array decode"
+  },
+  "build": "Prebuilt release renderer and Rust helper, Rust 1.97.1, Scatto compiler 0.3.0 with runtime ABI 0.61.0 for both renders",
+  "timing": "Six warm interleaved runs. Elapsed and CPU measured in microseconds. Pipeline CPU sums the launcher and its children. The launcher was already loaded. Every timed result matched scatto fmt byte for byte.",
+  "sample_columns": [
+    "elapsed_us",
+    "cpu_us"
+  ],
+  "workloads": {
+    "dense": "Generate functions named rule_0 onward with the template fn rule_{i}(x:Int)->Int{\\n\\t// applies an adjustment\\nlet y=x+ -1\\nreturn ( y*2 )\\n}\\n",
+    "canonical": "Same functions with canonical spacing and indentation",
+    "rss": "Four warm renderer runs per path using /usr/bin/time -l; the comment-heavy case prepends an 8 MiB comment to 4,000 dense functions"
+  },
+  "cases": {
+    "dense-4000": {
+      "source_bytes": 322890,
+      "pipeline_samples": {
+        "rust": [
+          [42504, 14986],
+          [43048, 15504],
+          [42078, 15439],
+          [42157, 15042],
+          [42379, 16239],
+          [42937, 15992]
+        ],
+        "baseline": [
+          [38689, 25034],
+          [38474, 24443],
+          [38101, 23988],
+          [38483, 24227],
+          [40201, 24588],
+          [38603, 23882]
+        ],
+        "candidate": [
+          [37933, 20648],
+          [35412, 20324],
+          [35565, 20275],
+          [35394, 20648],
+          [37615, 20858],
+          [35565, 20779]
+        ]
+      },
+      "renderer_samples": {
+        "baseline": [
+          [13367, 12805],
+          [12900, 12416],
+          [13664, 13158],
+          [12911, 12335],
+          [13084, 12599],
+          [13127, 12626]
+        ],
+        "candidate": [
+          [10139, 9594],
+          [10419, 9908],
+          [10578, 9979],
+          [10181, 9670],
+          [10460, 9913],
+          [10272, 9669]
+        ]
+      }
+    },
+    "dense-24000": {
+      "source_bytes": 1956890,
+      "pipeline_samples": {
+        "rust": [
+          [182405, 60590],
+          [179065, 57672],
+          [173254, 58726],
+          [178621, 58160],
+          [171358, 59215],
+          [173110, 57756]
+        ],
+        "baseline": [
+          [220807, 94395],
+          [216624, 91606],
+          [216100, 92596],
+          [216822, 92182],
+          [219454, 93496],
+          [215973, 93413]
+        ],
+        "candidate": [
+          [199007, 72082],
+          [201891, 71766],
+          [198856, 74012],
+          [198408, 72649],
+          [210315, 72972],
+          [199796, 74434]
+        ]
+      },
+      "renderer_samples": {
+        "baseline": [
+          [59767, 59590],
+          [89356, 80905],
+          [60512, 60026],
+          [60115, 59473],
+          [58590, 58002],
+          [59726, 59108]
+        ],
+        "candidate": [
+          [42410, 41831],
+          [42429, 41721],
+          [42163, 41448],
+          [41723, 41065],
+          [42000, 41295],
+          [42161, 41837]
+        ]
+      }
+    },
+    "canonical-16000": {
+      "source_bytes": 1588890,
+      "pipeline_samples": {
+        "rust": [
+          [78177, 45523],
+          [78722, 45788],
+          [78253, 45801],
+          [77279, 45953],
+          [78606, 46183],
+          [77623, 45641]
+        ],
+        "baseline": [
+          [144677, 45781],
+          [143689, 44313],
+          [143086, 42353],
+          [143168, 42969],
+          [144074, 44029],
+          [143529, 44619]
+        ],
+        "candidate": [
+          [132921, 32320],
+          [132857, 33275],
+          [133377, 34722],
+          [136716, 32278],
+          [135361, 32085],
+          [135536, 33663]
+        ]
+      },
+      "renderer_samples": {
+        "baseline": [
+          [24315, 23880],
+          [24397, 23758],
+          [23921, 23391],
+          [24033, 23556],
+          [24407, 23852],
+          [23925, 23288]
+        ],
+        "candidate": [
+          [14199, 13686],
+          [14405, 13937],
+          [14239, 13796],
+          [14022, 13411],
+          [14340, 13806],
+          [14194, 13716]
+        ]
+      }
+    }
+  },
+  "renderer_peak_rss_bytes": {
+    "dense-24000": {
+      "source_bytes": 1956890,
+      "token_bytes": {
+        "baseline": 3811839,
+        "candidate": 3805611
+      },
+      "render_rss_bytes": {
+        "baseline": [7831552, 7913472, 7913472, 7962624],
+        "candidate": [8454144, 8486912, 8486912, 8486912]
+      }
+    },
+    "8MiB-comment-plus-code": {
+      "source_bytes": 8711501,
+      "token_bytes": {
+        "baseline": 636085,
+        "candidate": 635827
+      },
+      "render_rss_bytes": {
+        "baseline": [7897088, 7897088, 7962624, 7880704],
+        "candidate": [8339456, 8339456, 8372224, 8323072]
+      }
+    }
+  }
+}
