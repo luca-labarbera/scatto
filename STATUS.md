@@ -1,5 +1,38 @@
 # Implementation status
 
+## X2.3 bundled JSON, HTTPS and SQLite recipes (D244 / ADR 0208)
+
+`5cbcdb6` adds [three projects](adr/0208-bundled-json-http-sqlite-recipes.md)
+to the shared recipe catalog. The typed JSON example round-trips a record
+and checks the `/id` error path. The HTTPS example handles a one-second
+timeout. The SQLite example binds parameters and reads a scalar from an
+on-disk database. Catalog responses include adapter requirements,
+operator grants and per-recipe fixture references.
+
+On macOS arm64 with Rust 1.97.1 and build artifacts on the SSD, the
+catalog replay, search/ask integration test and HTTPS conformance test
+passed. The replay checked all six projects, ran the local examples and
+ran the SQLite recipe twice against the same database. The HTTPS fixture
+observed both native requests over loopback TLS and verified HTTP 200
+and timeout output using the timeout from the bundled source. Clippy for
+the CLI and conformance crates, Rust formatting, Scatto formatting of
+all three added projects and Markdown links passed.
+
+The same three focused tests passed on emulated Linux amd64 with Rust
+1.97.1 in an SSD-backed OrbStack container with networking disabled.
+The successful run invoked the already compiled test binaries with the
+pinned Rust compiler for nested builds. The native HTTPS test used GNU
+gold after the default linker stalled on the shared mount. The HTTPS
+fixture verified both requests through the test-support network adapter.
+
+```sh
+./scripts/cargo build --locked --offline -p scatto-net-adapter --features test-support
+./scripts/cargo test --locked --offline -p scatto-cli -p scatto-conformance --test cli --test native_http -- --test-threads=2 --show-output bundled_recipe_programs_compile_and_run_offline bundled_http_recipe_handles_success_and_timeout unified_search_and_ask_cite_only_matching_verified_recipes
+./scripts/cargo clippy --locked --offline -p scatto-cli -p scatto-conformance --all-targets -- -D warnings
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+```
+
 ## BE-03 direct Map and integer range iteration (D233 / ADR 0197)
 
 `9a4e0d5` extends the existing `for` syntax to Maps and half-open Int

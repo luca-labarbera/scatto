@@ -47,7 +47,13 @@
             "manifest": { "type": "string" },
             "source": { "type": "string" },
             "expected_stdout": { "type": "string" },
-            "run_arguments": { "const": ["run"] }
+            "run_arguments": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 16,
+              "prefixItems": [{ "const": "run" }],
+              "items": { "type": "string" }
+            }
           }
         }
       }

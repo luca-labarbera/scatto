@@ -1,0 +1,37 @@
+import std.array
+import std.env
+import std.http
+import std.io
+
+async fn get(url: String) -> Result < Int, HttpError > effects [Network, Task] {
+    let response = (await http.get(url, http.options(1000, 0, 8192)))?
+    let status = http.response_status(response)
+    let _body = (await http.body_text(response, 8192))?
+    return Ok(status)
+}
+
+fn report_status(status: Int) -> Unit effects [Console] {
+    if status == 200 {
+        io.print("http-ok")
+        return
+    }
+    io.print_int(status)
+}
+
+async fn main() -> Unit effects [Console, Env, Network, Task] {
+    let arguments: Array < String > = env.args()
+    let url = match array.get(arguments, 0) {
+        Some(value) => value,
+        None => "",
+    }
+    if url == "" {
+        io.print("usage: pass an HTTPS URL")
+        return
+    }
+    let outcome = await get(url)
+    let _reported = match outcome {
+        Ok(status) => report_status(status),
+        Err(HttpError.Timeout) => io.print("http-timeout"),
+        Err(_) => io.print("http-error"),
+    }
+}

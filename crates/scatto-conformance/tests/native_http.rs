@@ -447,6 +447,21 @@ fn compile_and_run_with_profile(
     environment: &[(&str, &str)],
     profile: CodegenProfile,
 ) -> std::process::Output {
+    let executable = compile_http_program(source, directory, adapter, profile);
+    let mut command = Command::new(executable);
+    command.env("SCATTO_NET_TEST_CA", ca);
+    for (key, value) in environment {
+        command.env(key, value);
+    }
+    run_with_deadline(command, Duration::from_secs(10))
+}
+
+fn compile_http_program(
+    source: &str,
+    directory: &Path,
+    adapter: &Path,
+    profile: CodegenProfile,
+) -> PathBuf {
     let analysis = analyze([ModuleSource::new("src/main.sctt", source)]);
     let checked = check(&analysis);
     assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
@@ -468,12 +483,7 @@ fn compile_and_run_with_profile(
     SystemLinker::new(&linker)
         .link_objects_with_adapter(&[&object_path], &runtime, Some(adapter), &executable)
         .expect("link HTTP program");
-    let mut command = Command::new(executable);
-    command.env("SCATTO_NET_TEST_CA", ca);
-    for (key, value) in environment {
-        command.env(key, value);
-    }
-    run_with_deadline(command, Duration::from_secs(10))
+    executable
 }
 
 fn compile_and_run_without_adapter(
@@ -1584,6 +1594,36 @@ async fn main() -> Unit effects [Console, Network, Task] {{
     let output = compile_and_run(&source, &directory, &adapter, &server.ca_path, &[]);
     assert_success_with_status(&output, '0', None);
     fs::remove_dir_all(directory).expect("remove HTTP test directory");
+}
+
+#[test]
+fn bundled_http_recipe_handles_success_and_timeout() {
+    if env::var_os("SCATTO_NET_ADAPTER_TEST_SUPPORT").is_none() {
+        eprintln!("skipping bundled HTTPS recipe: a test-support adapter is required");
+        return;
+    }
+    let adapter = adapter_archive().expect("bundled HTTPS recipe requires a test-support archive");
+    let directory = test_directory("bundled-http-recipe");
+    let source = include_str!("../../../examples/extensions/http-get-timeout/src/main.sctt");
+    let executable = compile_http_program(source, &directory, &adapter, CodegenProfile::Debug);
+    for (mode, expected_stdout) in [
+        (ServerMode::Respond(b"local TLS reply"), "http-ok\n"),
+        (ServerMode::Stall(Duration::from_secs(3)), "http-timeout\n"),
+    ] {
+        let server = TlsServer::start(&directory, mode);
+        let mut command = Command::new(&executable);
+        command
+            .env("SCATTO_NET_TEST_CA", &server.ca_path)
+            .env_remove("SCATTO_NET_TEST_TIMEOUT_MS")
+            .env("SCATTO_ENV_ARGS_ALLOWED", "1")
+            .arg(&server.url);
+        let output = run_with_deadline(command, Duration::from_secs(6));
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, expected_stdout.as_bytes());
+        assert!(output.stderr.is_empty(), "{output:?}");
+        assert!(server.request_text().starts_with("GET /ok HTTP/1.1\r\n"));
+    }
+    fs::remove_dir_all(directory).expect("remove bundled HTTP recipe directory");
 }
 
 #[test]

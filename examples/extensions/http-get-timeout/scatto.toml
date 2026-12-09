@@ -1,0 +1,9 @@
+[package]
+name = "http_get_timeout"
+version = "0.1.0"
+edition = "2026"
+kind = "bin"
+
+[permissions]
+network = ["https://example.com"]
+args = true
