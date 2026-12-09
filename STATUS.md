@@ -8598,6 +8598,36 @@ python3 scripts/check_markdown_links.py
 Header inspection, binding generation and native execution verification
 remain open under X3.11. This slice used targeted checks on macOS.
 
+## X3.11 scalar C header inspection and binding plans (D229 / ADR 0193)
+
+`8417a8f` adds [`scatto bind inspect` and `scatto bind plan`](adr/0193-inspect-and-plan-scalar-c-bindings.md).
+The inspector uses a bounded syntax-only Clang invocation and reports
+fixed-width scalar prototypes and unsupported declarations with byte spans.
+The planner drafts v1 C ABI metadata for the symbols selected by a TOML
+policy and records SHA-256 digests of the exact header and policy bytes.
+
+On macOS arm64 with Rust 1.97.1 and Apple Clang 21.0.0, twelve targeted
+tests passed. The two binding fixtures covered both supported target triples
+using Clang on macOS, deterministic read-only reports, unsupported prototype
+diagnostics, preprocessing rejection and valid and invalid symbol policies.
+Four process tests, three discovery tests, two adapter regression fixtures
+and the 60-query relevance fixture passed. Scoped Clippy with warnings
+denied, formatting and Markdown links passed.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-cli --test cli bind_c_
+./scripts/cargo test --locked --offline -p scatto-build --lib process::tests
+./scripts/cargo test --locked --offline -p scatto-cli --lib discovery::tests
+./scripts/cargo test --locked --offline -p scatto-cli --test cli adapter_
+./scripts/cargo test --locked --offline -p scatto-cli --test cli unified_search_passes_the_60_query_relevance_gate -- --exact
+./scripts/cargo clippy --locked --offline -p scatto-build -p scatto-cli --all-targets -- -D warnings
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+```
+
+Wrapper generation, richer C types and execution of ABI verification probes
+remain separate X3.11 stages.
+
 ## X3.13 JSON arrays and scalar decoding — IN PROGRESS
 
 Owner-approved ADR 0135/D173 and ADR 0137/D175 add pure access to arrays,
