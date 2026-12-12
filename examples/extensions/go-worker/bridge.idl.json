@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "service": "example.Records",
+  "methods": [
+    {
+      "name": "echo",
+      "params": {"record": {"name": "EchoRequest", "fields": [
+        {"name": "value", "type": "I64"},
+        {"name": "label", "type": "String", "max_bytes": 16},
+        {"name": "enabled", "type": "Bool"}
+      ]}},
+      "result": {"record": {"name": "EchoReply", "fields": [
+        {"name": "value", "type": "I64"},
+        {"name": "label", "type": "String", "max_bytes": 16}
+      ]}},
+      "errors": ["Disabled"],
+      "idempotent": true
+    },
+    {
+      "name": "ping",
+      "params": {"record": {"name": "Ping", "fields": [{"name": "ready", "type": "Bool"}]}},
+      "result": {"record": {"name": "Ping", "fields": [{"name": "ready", "type": "Bool"}]}}
+    }
+  ]
+}

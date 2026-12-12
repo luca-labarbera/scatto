@@ -14,6 +14,7 @@
 | `scatto search QUERY [--json] [--limit N] [--cursor TOKEN]` | unified search over live CLI commands and checked local public APIs |
 | `scatto ask QUERY` | deterministic human answer over the same verified search evidence; no model, execution or writes |
 | `scatto contract ...` | offline validation, compatibility reports, and artifact generation from a portable service contract |
+| `scatto bind bridge plan, generate, check` | validate a local worker IDL, generate typed Scatto and Go source, or compare generated files with the current IDL |
 | `scatto add NAME@VERSION` / `remove` / `update` | explicit resolution changes, atomic manifest/lock |
 | `scatto fetch` | verify and populate cache; only network resolution command plus add/update |
 | `scatto cache stats/limit/prune` | disk usage, soft limit, safe prune |
@@ -80,6 +81,11 @@ manifest. After checking its native format and target, it passes its
 SHA-256 in the reserved runtime allowlist. The runtime verifies the exact
 bytes copied into a private directory before creating the child.
 See [the process bridge contract](../adr/0205-local-framed-process-bridge.md).
+
+Use the [typed process bindings](../adr/0210-typed-local-bridge-bindings.md)
+to share record definitions and the exact handshake digest between Scatto
+and Go. The [example walkthrough](../examples/extensions/go-worker/README.md)
+shows generation and offline verification.
 
 M3.6 adds the first package-management path. `scatto add NAME@VERSION`,
 `remove`, `update`, `fetch` and `cache stats/limit/prune` are implemented.

@@ -10,6 +10,17 @@ is the repository's runnable reference for this direction. The transport
 uses the `Process` and `Task` effects, explicit executable permission, a
 single deadline and one call per process.
 
+## Generated Scatto client and Go worker
+
+[ADR 0210](../../adr/0210-typed-local-bridge-bindings.md) implements
+`scatto bind bridge plan`, `generate` and `check` for one-shot local calls.
+The [example](../../examples/extensions/go-worker/README.md) includes the
+interface, the handwritten Go handlers, the caller and the offline build.
+The Scatto client uses the ServiceContract profile for public request and
+response records. The Go worker receives a context with a deadline and
+validates method names, record fields and scalar representations before
+dispatch. A mismatch fails before application code receives the request.
+
 ## Planned interoperability
 
 X3.3 covers generated Go bindings and the reverse direction, Go host to
@@ -20,13 +31,8 @@ needs its own protocol and lifecycle decision. gRPC/Protobuf bindings
 also require a compatibility gate. Any native cgo integration requires
 separate ABI, thread and lifecycle review.
 
-Proposed tooling includes `scatto bind bridge plan` to validate the IDL,
-`generate` to create typed client and dispatch code, and `check` to
-verify that generated files match the IDL. The Go SDK will use
-`context.Context` for deadlines, expose typed failures, and bound
-log handling. The conformance corpus includes min/max 64-bit values,
-Unicode, optional and required fields, nested enums and invalid
-frames. Shared values use the
+Future conformance cases include optional fields and nested enums.
+Shared values use the
 [ServiceContract JSON profile](../../adr/0173-service-contract-json-codecs.md).
 
 ## Orchestrator recipes

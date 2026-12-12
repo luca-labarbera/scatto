@@ -1,5 +1,9 @@
 # Extension schemas
 
+[`bridge-idl.schema.json`](bridge-idl.schema.json) defines the typed
+Scatto/Go interface. [`bridge-bind-report.schema.json`](bridge-bind-report.schema.json)
+covers validation, generation and freshness reports.
+
 JSON Schema Draft 2020-12, additive extension contracts. Semantic invariants
 (e.g. matching revision, valid citations, no ready isolated plan with
 unsupported required rights, successful sample correctness and summary

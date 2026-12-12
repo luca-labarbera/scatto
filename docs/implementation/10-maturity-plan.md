@@ -15,6 +15,10 @@ APIs, then add a small set of reviewed third-party packages through X3.20
 and X3.21. Give each package an owner, license, target matrix and update
 procedure. Use X3.9–X3.11 for adapter validation and binding work.
 
+The [Scatto-to-Go example](../../examples/extensions/go-worker/README.md)
+generates the client and worker from one IDL. Its tests exercise the
+permission boundary, schema mismatch and exact signed integers.
+
 **Acceptance.** A reference application builds from locked inputs and runs
 offline against one pinned C ABI package and one framed native tool. The
 checks cover typed round trips, ABI/IDL mismatch, unauthorized calls,

@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:scatto:schema:bridge-idl:1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "service", "methods"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "service": {"type": "string", "maxLength": 128, "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,63}([.][a-zA-Z][a-zA-Z0-9_]{0,63})*$"},
+    "methods": {"type": "array", "minItems": 1, "maxItems": 64, "items": {"$ref": "#/$defs/method"}}
+  },
+  "$defs": {
+    "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"},
+    "method": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "params", "result"],
+      "properties": {
+        "name": {"$ref": "#/$defs/name"},
+        "idempotent": {"type": "boolean"},
+        "errors": {
+          "type": "array", "maxItems": 64, "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^[a-zA-Z0-9._-]{1,64}$"}
+        },
+        "params": {"$ref": "#/$defs/shape"},
+        "result": {"$ref": "#/$defs/shape"}
+      }
+    },
+    "shape": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["record"],
+      "properties": {
+        "record": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "fields"],
+          "properties": {
+            "name": {"type": "string", "pattern": "^[A-Z][a-zA-Z0-9_]{0,63}$"},
+            "fields": {"type": "array", "minItems": 1, "maxItems": 64, "items": {"$ref": "#/$defs/field"}}
+          }
+        }
+      }
+    },
+    "field": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "type"],
+      "properties": {
+        "name": {"$ref": "#/$defs/name"},
+        "type": {"enum": ["I64", "Bool", "String"]},
+        "max_bytes": {"type": "integer", "minimum": 1, "maximum": 1048576}
+      },
+      "if": {"required": ["max_bytes"]},
+      "then": {"properties": {"type": {"const": "String"}}}
+    }
+  }
+}

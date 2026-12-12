@@ -184,3 +184,194 @@ fn process_bridge_checks_wire_errors_and_reaps_timed_out_and_cancelled_workers()
         report(&output)
     );
 }
+
+const GO_IDL: &str = include_str!("../../../examples/extensions/go-worker/bridge.idl.json");
+const GO_SOURCE: &str = include_str!("../../../examples/extensions/go-worker/go/main.go");
+const GO_CLIENT: &str = include_str!("../../../examples/extensions/go-worker/src/main.sctt");
+
+fn bridge_command(
+    project: &TempProject,
+    action: &str,
+    options: &[&str],
+    expected: i32,
+) -> serde_json::Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_scatto"))
+        .current_dir(&project.0)
+        .env("SCATTO_HOME", project.0.join("home"))
+        .args(["bind", "bridge", action, "--idl", "bridge.idl.json"])
+        .args(options)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(expected), "{}", report(&output));
+    assert!(output.stderr.is_empty(), "{}", report(&output));
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    static VALIDATOR: OnceLock<jsonschema::Validator> = OnceLock::new();
+    let validator = VALIDATOR.get_or_init(|| {
+        let schema = serde_json::from_str(include_str!(
+            "../../../schemas/extensions/bridge-bind-report.schema.json"
+        ))
+        .unwrap();
+        jsonschema::validator_for(&schema).unwrap()
+    });
+    assert!(validator.is_valid(&value), "{value}");
+    value
+}
+
+#[test]
+fn bridge_idl_regeneration_is_deterministic_and_preserves_edits() {
+    let project = TempProject::new(GO_CLIENT, true);
+    let idl = project.0.join("bridge.idl.json");
+    fs::write(&idl, GO_IDL).unwrap();
+    let plan = bridge_command(&project, "plan", &[], 0);
+    assert_eq!(plan["idl_sha256"], format!("{:x}", Sha256::digest(GO_IDL)));
+    assert_eq!(plan["methods"][0]["idempotent"], true);
+    for (lang, directory, name) in [("scatto", "src", "bridge.sctt"), ("go", "go", "bridge.go")] {
+        let options = ["--lang", lang, "--output", directory];
+        let first = bridge_command(&project, "generate", &options, 0);
+        assert_eq!(first, bridge_command(&project, "generate", &options, 0));
+        let path = project.0.join(directory).join(name);
+        let source = fs::read(&path).unwrap();
+        assert_eq!(
+            first["source_sha256"],
+            format!("{:x}", Sha256::digest(&source))
+        );
+        assert_eq!(
+            bridge_command(&project, "check", &options, 0)["source_sha256"],
+            first["source_sha256"]
+        );
+        fs::write(&idl, format!("{GO_IDL}\n")).unwrap();
+        let stale = bridge_command(&project, "check", &options, 1);
+        assert_eq!(stale["diagnostics"][0]["code"], "bridge.stale");
+        assert_eq!(fs::read(&path).unwrap(), source);
+        fs::write(&idl, GO_IDL).unwrap();
+        fs::write(&path, "edited").unwrap();
+        assert_eq!(
+            bridge_command(&project, "generate", &options, 1)["diagnostics"][0]["code"],
+            "bridge.output"
+        );
+        assert_eq!(fs::read(&path).unwrap(), b"edited");
+    }
+    let missing = ["--lang", "go", "--output", "missing"];
+    assert_eq!(
+        bridge_command(&project, "check", &missing, 1)["diagnostics"][0]["code"],
+        "bridge.stale"
+    );
+    assert!(!project.0.join("missing").exists());
+    std::os::unix::fs::symlink(project.0.join("go"), project.0.join("redirect")).unwrap();
+    let redirected = ["--lang", "go", "--output", "redirect"];
+    assert_eq!(
+        bridge_command(&project, "generate", &redirected, 1)["diagnostics"][0]["code"],
+        "bridge.output"
+    );
+    assert_eq!(fs::read(project.0.join("go/bridge.go")).unwrap(), b"edited");
+    fs::write(&idl, IDL).unwrap();
+    let compatible = bridge_command(&project, "plan", &[], 0);
+    assert_eq!(
+        compatible["idl_sha256"],
+        format!("{:x}", Sha256::digest(IDL))
+    );
+    for (invalid, code, pointer) in [
+        (
+            GO_IDL.replace("\"ping\"", "\"echo\""),
+            "bridge.method",
+            "/methods/1/name",
+        ),
+        (
+            GO_IDL.replace("\"I64\"", "\"Fictional\""),
+            "bridge.schema",
+            "/methods/0/params/record/fields/0/type",
+        ),
+        (
+            GO_IDL.replacen("\"EchoReply\"", "\"EchoRequest\"", 1),
+            "bridge.record",
+            "/methods/0/result/record/name",
+        ),
+        (
+            GO_IDL.replacen("\"service\":", "\"service\":\"duplicate\",\"service\":", 1),
+            "BE0103",
+            "/service",
+        ),
+        (
+            GO_IDL.replacen("\"label\"", "\"value\"", 1),
+            "bridge.field",
+            "/methods/0/params/record/fields/1/name",
+        ),
+    ] {
+        fs::write(&idl, invalid).unwrap();
+        let failed = bridge_command(&project, "generate", &missing, 1);
+        assert_eq!(failed["diagnostics"][0]["code"], code, "{failed}");
+        assert_eq!(failed["diagnostics"][0]["pointer"], pointer, "{failed}");
+        assert!(!project.0.join("missing").exists());
+    }
+}
+
+#[test]
+fn bridge_generated_scatto_client_calls_the_go_worker_offline() {
+    let project = TempProject::new(GO_CLIENT, true);
+    fs::write(project.0.join("bridge.idl.json"), GO_IDL).unwrap();
+    for (language, directory) in [("scatto", "src"), ("go", "go")] {
+        bridge_command(
+            &project,
+            "generate",
+            &["--lang", language, "--output", directory],
+            0,
+        );
+    }
+    fs::write(project.0.join("go/main.go"), GO_SOURCE).unwrap();
+    fs::write(
+        project.0.join("go/bridge_test.go"),
+        include_str!("fixtures/go-worker/bridge_test.go"),
+    )
+    .unwrap();
+    let go = |args: &[&str]| {
+        let output = Command::new("go")
+            .current_dir(project.0.join("go"))
+            .env("GOCACHE", target_root().join("tmp/bridge-go-cache"))
+            .env("GOTMPDIR", project.0.join("tmp"))
+            .env("GOPROXY", "off")
+            .env("GOTOOLCHAIN", "local")
+            .env("GOWORK", "off")
+            .env("CGO_ENABLED", "0")
+            .args(args)
+            .output()
+            .expect("Go is required for the worker generation fixture");
+        assert!(output.status.success(), "{}", report(&output));
+    };
+    go(&["test", "bridge.go", "main.go", "bridge_test.go"]);
+    go(&["build", "-o", "../worker", "bridge.go", "main.go"]);
+    let denied = project.run(&["run"]);
+    assert!(!denied.status.success());
+    assert!(
+        String::from_utf8_lossy(&denied.stderr).contains("E3002"),
+        "{}",
+        report(&denied)
+    );
+    let output = project.run(&["run", "--allow", "process"]);
+    assert!(output.status.success(), "{}", report(&output));
+    assert_eq!(
+        output.stdout,
+        "ready\n9007199254740993\ncaffè\n".as_bytes(),
+        "{}",
+        report(&output)
+    );
+    let errors = r#"import bridge
+import std.io
+
+async fn main() -> Unit effects [Console, Process, Task] {
+    let denied = await bridge.call_echo("./worker", bridge.EchoRequest {value: 7, label: "a", enabled: false}, 2000)
+    let _remote = match denied {
+        Err((ProcessError.Remote, 0, _)) => io.print("remote"),
+        _ => io.print("unexpected"),
+    }
+    let oversized = await bridge.call_echo("./worker", bridge.EchoRequest {value: 7, label: "0123456789abcde☀", enabled: true}, 2000)
+    let _limit = match oversized {
+        Err((ProcessError.InvalidRequest, 0, _)) => io.print("limit"),
+        _ => io.print("unexpected"),
+    }
+}
+"#;
+    fs::write(project.0.join("src/main.sctt"), errors).unwrap();
+    let output = project.run(&["run", "--allow", "process"]);
+    assert!(output.status.success(), "{}", report(&output));
+    assert_eq!(output.stdout, b"remote\nlimit\n", "{}", report(&output));
+}

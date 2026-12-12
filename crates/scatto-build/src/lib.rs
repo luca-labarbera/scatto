@@ -66,3 +66,16 @@ pub use semantic::{
     TypeSummary, VariantDetail, context, impact, inspect, references,
 };
 pub use template::{MAIN_TEMPLATE, TEST_TEMPLATE, TemplateError, create_project};
+
+/// Check a standalone generated module in memory before publishing its source.
+pub fn check_generated_module(source: &str) -> Result<(), String> {
+    let analysis = scatto_hir::analyze([scatto_hir::ModuleSource::new("src/bridge.sctt", source)]);
+    let result = scatto_types::check(&analysis);
+    if result.program.is_some() {
+        return Ok(());
+    }
+    Err(result.diagnostics.first().map_or_else(
+        || "generated module failed type checking".to_owned(),
+        |diagnostic| diagnostic.message.clone(),
+    ))
+}

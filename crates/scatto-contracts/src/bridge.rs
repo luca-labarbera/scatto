@@ -1,0 +1,379 @@
+//! Versioned, language-neutral IDL for the X3.12 stdio protocol.
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::sync::OnceLock;
+
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+
+use crate::{Diagnostic, MAX_DOCUMENT_BYTES, json};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Interface {
+    schema_version: u32,
+    service: String,
+    methods: Vec<Method>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Method {
+    name: String,
+    params: Shape,
+    result: Shape,
+    #[serde(default)]
+    errors: Vec<String>,
+    #[serde(default)]
+    idempotent: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Shape {
+    record: Record,
+}
+
+#[derive(Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Record {
+    name: String,
+    fields: Vec<Field>,
+}
+
+#[derive(Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Field {
+    name: String,
+    #[serde(rename = "type")]
+    ty: Scalar,
+    max_bytes: Option<u32>,
+}
+
+#[derive(Deserialize, PartialEq, Eq, Clone, Copy)]
+enum Scalar {
+    I64,
+    Bool,
+    String,
+}
+
+impl Scalar {
+    fn scatto(self) -> &'static str {
+        match self {
+            Self::I64 => "I64",
+            Self::Bool => "Bool",
+            Self::String => "String",
+        }
+    }
+
+    fn go(self) -> &'static str {
+        match self {
+            Self::I64 => "int64",
+            Self::Bool => "bool",
+            Self::String => "string",
+        }
+    }
+}
+
+pub struct Bridge {
+    interface: Interface,
+    digest: String,
+}
+
+fn exported(name: &str) -> String {
+    let mut name = name.to_owned();
+    name[..1].make_ascii_uppercase();
+    name
+}
+
+pub fn parse(input: &[u8]) -> Result<Bridge, Diagnostic> {
+    if input.len() > MAX_DOCUMENT_BYTES {
+        return Err(Diagnostic::new("", "bridge.limit", "IDL exceeds 1 MiB"));
+    }
+    let value = json::parse(input)?;
+    static VALIDATOR: OnceLock<jsonschema::Validator> = OnceLock::new();
+    let validator = VALIDATOR.get_or_init(|| {
+        let schema = serde_json::from_str(include_str!(
+            "../../../schemas/extensions/bridge-idl.schema.json"
+        ))
+        .expect("embedded bridge schema");
+        jsonschema::validator_for(&schema).expect("bridge schema compiles offline")
+    });
+    if let Err(error) = validator.validate(&value) {
+        return Err(Diagnostic::new(
+            error.instance_path().to_string(),
+            "bridge.schema",
+            format!("IDL violates schema keyword {}", error.kind().keyword()),
+        ));
+    }
+    let interface: Interface = serde_json::from_value(value)
+        .map_err(|error| Diagnostic::new("", "bridge.schema", error.to_string()))?;
+    let mut names = BTreeSet::new();
+    let mut records = BTreeMap::new();
+    for (index, method) in interface.methods.iter().enumerate() {
+        let path = format!("/methods/{index}");
+        if !names.insert(&method.name) {
+            return Err(Diagnostic::new(
+                format!("{path}/name"),
+                "bridge.method",
+                "expected a unique lowercase method identifier",
+            ));
+        }
+        for (role, record) in [
+            ("params", &method.params.record),
+            ("result", &method.result.record),
+        ] {
+            let at = format!("{path}/{role}/record");
+            if matches!(
+                record.name.as_str(),
+                "BridgeHandler" | "ServeBridge" | "BridgeError" | "BridgeDigest"
+            ) || records
+                .insert(&record.name, record)
+                .is_some_and(|existing| existing != record)
+            {
+                return Err(Diagnostic::new(
+                    format!("{at}/name"),
+                    "bridge.record",
+                    "use an uppercase record identifier with one consistent definition",
+                ));
+            }
+            let mut fields = BTreeSet::new();
+            for (i, field) in record.fields.iter().enumerate() {
+                if !fields.insert(&field.name) {
+                    return Err(Diagnostic::new(
+                        format!("{at}/fields/{i}/name"),
+                        "bridge.field",
+                        "expected a unique lowercase field identifier",
+                    ));
+                }
+            }
+        }
+    }
+    Ok(Bridge {
+        interface,
+        digest: format!("{:x}", Sha256::digest(input)),
+    })
+}
+
+impl Bridge {
+    pub fn digest(&self) -> &str {
+        &self.digest
+    }
+
+    pub fn plan(&self) -> serde_json::Value {
+        let methods: Vec<_> = self.interface.methods.iter().map(|method| serde_json::json!({
+            "name": method.name, "params": method.params.record.name, "result": method.result.record.name,
+            "errors": method.errors, "idempotent": method.idempotent
+        })).collect();
+        serde_json::json!({
+            "schema_version": self.interface.schema_version, "service": self.interface.service,
+            "idl_sha256": self.digest, "methods": methods
+        })
+    }
+
+    fn records(&self) -> impl Iterator<Item = &Record> {
+        let mut names = BTreeSet::new();
+        self.interface
+            .methods
+            .iter()
+            .flat_map(|m| [&m.params.record, &m.result.record])
+            .filter(move |r| names.insert(&r.name))
+    }
+
+    pub fn scatto_client(&self) -> String {
+        let mut out = format!(
+            "// Generated by scatto bind bridge. IDL SHA-256 {}\nimport std.process\nimport std.json\n",
+            self.digest
+        );
+        if self
+            .records()
+            .any(|r| r.fields.iter().any(|f| f.max_bytes.is_some()))
+        {
+            out.push_str(
+                r#"import std.text
+
+// An offset inside a UTF-8 scalar is still inside the string.
+fn fits_bytes(value: String, limit: Int) -> Bool {
+    let after = limit + 1
+    return match text.slice_bytes(value, after, after) {
+        Err(TextError.OutOfRange) => true,
+        _ => false,
+    }
+}
+"#,
+            );
+        }
+        for record in self.records() {
+            writeln!(out, "\npub struct {} {{", record.name).unwrap();
+            for field in &record.fields {
+                writeln!(out, "    pub {}: {},", field.name, field.ty.scatto()).unwrap();
+            }
+            out.push_str("}\n");
+        }
+        for method in &self.interface.methods {
+            let name = &method.name;
+            let params = &method.params.record;
+            let result = &method.result.record;
+            writeln!(out, "\npub async fn call_{name}(worker: String, request: {}, timeout_ms: Int) -> Result<{}, (ProcessError, Int, String)> effects [Process, Task] {{", params.name, result.name).unwrap();
+            emit_limits(&mut out, params, "request", "InvalidRequest");
+            writeln!(
+                out,
+                r#"    let encoded = json.encode_service(request)
+    let body = match encoded {{
+        Ok(data) => data,
+        Err(_) => "",
+    }}
+    if body == "" {{
+        return Err((ProcessError.InvalidRequest, 0, ""))
+    }}
+    let reply = await process.call(worker, "{}", "{name}", body, timeout_ms)
+    let response = reply?
+    let decoded = json.decode_service_response<{}>(response)"#,
+                self.digest, result.name
+            )
+            .unwrap();
+            let bounded = result.fields.iter().any(|field| field.max_bytes.is_some());
+            out.push_str("    return match decoded {\n        Ok(value) => ");
+            if !bounded {
+                out.push_str("Ok(value),\n");
+            } else {
+                writeln!(out, "validate_{name}_value(value),").unwrap();
+            }
+            out.push_str("        Err(_) => Err((ProcessError.Protocol, 0, \"\")),\n    }\n}\n");
+            if bounded {
+                writeln!(out,"\nfn validate_{name}_value(value: {}) -> Result<{}, (ProcessError, Int, String)> {{",result.name,result.name).unwrap();
+                emit_limits(&mut out, result, "value", "Protocol");
+                out.push_str("    return Ok(value)\n}\n");
+            }
+        }
+        out
+    }
+}
+
+fn emit_limits(out: &mut String, record: &Record, value: &str, error: &str) {
+    for field in &record.fields {
+        if let Some(limit) = field.max_bytes {
+            writeln!(out, "    if !fits_bytes({value}.{}, {limit}) {{\n        return Err((ProcessError.{error}, 0, \"\"))\n    }}",field.name).unwrap();
+        }
+    }
+}
+
+impl Bridge {
+    pub fn go_worker(&self) -> String {
+        let mut out = include_str!("bridge_worker.go.in").to_owned();
+        writeln!(out, "\nconst BridgeDigest = \"{}\"\n", self.digest).unwrap();
+        for record in self.records() {
+            writeln!(out, "type {} struct {{", record.name).unwrap();
+            for field in &record.fields {
+                let suffix = if field.ty == Scalar::I64 {
+                    ",string"
+                } else {
+                    ""
+                };
+                writeln!(
+                    out,
+                    "\t{} {} `json:\"{}{suffix}\"`",
+                    exported(&field.name),
+                    field.ty.go(),
+                    field.name
+                )
+                .unwrap();
+            }
+            out.push_str("}\n\n");
+        }
+        out.push_str("type BridgeHandler interface {\n");
+        for method in &self.interface.methods {
+            writeln!(
+                out,
+                "\t{}(context.Context, {}) ({}, *BridgeError)",
+                exported(&method.name),
+                method.params.record.name,
+                method.result.record.name
+            )
+            .unwrap();
+        }
+        out.push_str("}\n\nfunc bridgeSupports(method string) bool {\n\tswitch method {\n");
+        for method in &self.interface.methods {
+            writeln!(out, "\tcase \"{}\":\n\t\treturn true", method.name).unwrap();
+        }
+        out.push_str("\t}\n\treturn false\n}\n\nfunc bridgeDispatch(ctx context.Context, handler BridgeHandler, method string, params json.RawMessage) (any, *BridgeError, error) {\n\tswitch method {\n");
+        for method in &self.interface.methods {
+            writeln!(out, "\tcase \"{}\":", method.name).unwrap();
+            let request = &method.params.record;
+            let fields: Vec<_> = request
+                .fields
+                .iter()
+                .map(|field| format!("\"{}\"", field.name))
+                .collect();
+            writeln!(
+                out,
+                "\t\tfields, err := bridgeObject(params, {})",
+                fields.join(", ")
+            )
+            .unwrap();
+            out.push_str("\t\tif err != nil {\n\t\t\treturn nil, nil, err\n\t\t}\n");
+            writeln!(out, "\t\tvar request {}", request.name).unwrap();
+            for field in &request.fields {
+                let raw = format!("fields[\"{}\"]", field.name);
+                let access = format!("request.{}", exported(&field.name));
+                let invalid = match field.ty {
+                    Scalar::I64 => format!("!bridgeInt64({raw}, &{access})"),
+                    Scalar::String | Scalar::Bool => {
+                        format!("json.Unmarshal({raw}, &{access}) != nil")
+                    }
+                };
+                writeln!(
+                    out,
+                    "\t\tif {invalid} {{\n\t\t\treturn nil, nil, errBridge\n\t\t}}"
+                )
+                .unwrap();
+            }
+            emit_go_bounds(&mut out, request, "request");
+            writeln!(
+                out,
+                "\t\treply, remote := handler.{}(ctx, request)",
+                exported(&method.name)
+            )
+            .unwrap();
+            out.push_str("\t\tif remote != nil {\n");
+            if !method.errors.is_empty() {
+                let codes: Vec<_> = method
+                    .errors
+                    .iter()
+                    .map(|code| format!("remote.Code != \"{code}\""))
+                    .collect();
+                writeln!(
+                    out,
+                    "\t\t\tif {} {{\n\t\t\t\treturn nil, nil, errBridge\n\t\t\t}}",
+                    codes.join(" && ")
+                )
+                .unwrap();
+            }
+            out.push_str("\t\t\treturn nil, remote, nil\n\t\t}\n");
+            emit_go_bounds(&mut out, &method.result.record, "reply");
+            out.push_str("\t\treturn reply, nil, nil\n");
+        }
+        out.push_str("\t}\n\treturn nil, nil, errBridge\n}\n");
+        out
+    }
+}
+
+fn emit_go_bounds(out: &mut String, record: &Record, value: &str) {
+    let strings: Vec<_> = record
+        .fields
+        .iter()
+        .filter(|field| field.ty == Scalar::String)
+        .collect();
+    if strings.is_empty() {
+        return;
+    }
+    writeln!(out, "\t\t{value}Budget := bridgeFrameLimit").unwrap();
+    for field in strings {
+        let access = format!("{value}.{}", exported(&field.name));
+        let extra = field
+            .max_bytes
+            .map(|n| format!(" || len({access}) > {n}"))
+            .unwrap_or_default();
+        writeln!(out, "\t\tif len({access}) > {value}Budget{extra} || !utf8.ValidString({access}) {{\n\t\t\treturn nil, nil, errBridge\n\t\t}}\n\t\t{value}Budget -= len({access})").unwrap();
+    }
+}

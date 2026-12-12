@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod artifacts;
+pub mod bridge;
 mod compatibility;
 mod json;
 mod model;

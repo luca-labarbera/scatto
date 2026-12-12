@@ -10,7 +10,7 @@ future gates unless STATUS.md records implementation evidence.
 | Existing ticket | Addition |
 |---|---|
 | X3.1 — SQLite adapter and release packaging | Generalize target/ABI/hash/license validation and archive packaging so additional reviewed adapters do not need a bespoke release path. Preserve the existing SQLite v6 contract while migrating it. |
-| X3.3 — Go SDK for the framed process bridge | Reuse the X3.12 stdio protocol for Go bindings and add the reverse direction, Go host to Scatto worker. |
+| X3.3 — Go SDK for the framed process bridge | [Typed Scatto-to-Go bindings](../../adr/0210-typed-local-bridge-bindings.md) use the X3.12 stdio protocol. The reverse direction and richer IDL types remain open. |
 | M6.1 — config/CLI/testkit packages | Add strict TOML config decoding and typed field extraction; no implicit environment merge. |
 | M6.2 — SQL/SQLite | Keep prepared queries and database resource rules; expose it as the first-party adapter pattern, not as the only supported native library. |
 | M6.4 — crawl/jobs/AI/MCP | Add real application APIs and end-to-end crawler work. X3.7/X3.8 remain benchmark results only. |

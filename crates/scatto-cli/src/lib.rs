@@ -1,6 +1,7 @@
 mod adapter;
 mod audit;
 mod bind;
+mod bridge;
 mod discovery;
 mod doc;
 mod doctor;
@@ -693,6 +694,7 @@ pub fn command() -> Command {
                 .about("Inspect and prepare native library bindings")
                 .subcommand_required(true)
                 .arg_required_else_help(true)
+                .subcommand(bridge::command())
                 .subcommand(
                     bind::c_header_command(COMMAND_INSPECT, "Inventory C header declarations")
                         .arg(
@@ -1243,6 +1245,7 @@ where
             }
         },
         Some((COMMAND_BIND, matches)) => match matches.subcommand() {
+            Some(("bridge", matches)) => bridge::run(matches, stdout, stderr),
             Some((COMMAND_INSPECT, matches)) => {
                 bind::analyze_header(matches, None, matches.get_flag(ARG_JSON), stdout)
             }

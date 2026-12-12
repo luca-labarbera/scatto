@@ -213,6 +213,33 @@ const CATALOG: &[CatalogEntry] = &[
         side_effects: &["executes"],
     },
     CatalogEntry {
+        path: &["bind", "bridge", "plan"],
+        keywords: &["bridge", "IDL", "process", "worker interface"],
+        aliases: &[
+            "validate the local worker IDL",
+            "verifica interfaccia del worker",
+        ],
+        side_effects: &["read_only"],
+    },
+    CatalogEntry {
+        path: &["bind", "bridge", "generate"],
+        keywords: &["bridge", "IDL", "Go worker", "Scatto client"],
+        aliases: &[
+            "generate typed process bindings",
+            "genera client e worker tipizzati",
+        ],
+        side_effects: &["writes_artifacts"],
+    },
+    CatalogEntry {
+        path: &["bind", "bridge", "check"],
+        keywords: &["bridge", "IDL", "drift", "generated code"],
+        aliases: &[
+            "check generated process bindings",
+            "controlla binding del worker",
+        ],
+        side_effects: &["read_only"],
+    },
+    CatalogEntry {
         path: &["bind", "doctor"],
         keywords: &[
             "native binding",

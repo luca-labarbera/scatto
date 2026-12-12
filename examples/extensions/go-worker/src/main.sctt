@@ -1,0 +1,23 @@
+import bridge
+import std.io
+
+async fn main() -> Unit effects [Console, Process, Task] {
+    let ping = await bridge.call_ping("./worker", bridge.Ping {ready: true}, 2000)
+    let _ping = match ping {
+        Ok(value) => match value.ready {
+            true => io.print("ready"),
+            false => io.print("offline"),
+        },
+        Err(_) => io.print("ping-failed"),
+    }
+    let request = bridge.EchoRequest {value: 9007199254740993, label: "caffè", enabled: true}
+    let result = await bridge.call_echo("./worker", request, 2000)
+    let _number = match result {
+        Ok(value) => io.print_int(value.value),
+        Err(_) => io.print("echo-failed"),
+    }
+    let _label = match result {
+        Ok(value) => io.print(value.label),
+        Err(_) => io.print("label-failed"),
+    }
+}
