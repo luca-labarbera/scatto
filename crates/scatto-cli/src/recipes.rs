@@ -12,6 +12,7 @@ const MAX_ID_BYTES: usize = 128;
 pub(crate) struct Recipe {
     pub(crate) id: &'static str,
     pub(crate) title: &'static str,
+    italian_alias: &'static str,
     pub(crate) summary: &'static str,
     keywords: &'static str,
     pub(crate) effects: &'static [&'static str],
@@ -41,15 +42,16 @@ impl Recipe {
 }
 
 macro_rules! example {
-    ($id:literal, $dir:literal, $title:literal, $summary:literal, $keywords:literal, $effects:expr, $stdout:literal) => {
+    ($id:literal, $dir:literal, $title:literal, $alias:literal, $summary:literal, $keywords:literal, $effects:expr, $stdout:literal) => {
         example!(
-            $id, $dir, $title, $summary, $keywords, $effects, $stdout, LOCAL_RUN
+            $id, $dir, $title, $alias, $summary, $keywords, $effects, $stdout, LOCAL_RUN
         )
     };
-    ($id:literal, $dir:literal, $title:literal, $summary:literal, $keywords:literal, $effects:expr, $stdout:literal, $invocation:expr) => {
+    ($id:literal, $dir:literal, $title:literal, $alias:literal, $summary:literal, $keywords:literal, $effects:expr, $stdout:literal, $invocation:expr) => {
         Recipe {
             id: $id,
             title: $title,
+            italian_alias: $alias,
             summary: $summary,
             keywords: $keywords,
             effects: $effects,
@@ -72,9 +74,24 @@ macro_rules! example {
 
 const CATALOG: &[Recipe] = &[
     example!(
+        "cli/arguments",
+        "cli-arguments",
+        "Read command line arguments with a default",
+        "leggi gli argomenti da riga di comando",
+        "Read the first argument after -- and print world when it is absent. An explicit empty argument stays empty.",
+        "argument args argv env parse program first missing fallback default make cli leggi leggo leggere argomenti argomento riga comando comandi primo predefinito parametri",
+        &["Console", "Env"],
+        "héllo\n",
+        Invocation {
+            arguments: &["run", "--allow", "env", "--", "héllo"],
+            ..LOCAL_RUN
+        }
+    ),
+    example!(
         "config/toml-defaults",
         "toml-defaults",
         "Validate TOML and apply defaults",
+        "valida toml e applica valori predefiniti",
         "Validate settings against a strict scalar schema, preserve explicit values, and fill missing settings.",
         "parse read schema configuration settings validate apply default defaults missing config strict reject unknown toml configurazione schema valida validare imposta applica valori predefiniti mancanti",
         &["Console"],
@@ -84,6 +101,7 @@ const CATALOG: &[Recipe] = &[
         "http/get-timeout",
         "http-get-timeout",
         "Make an HTTPS GET request with a timeout",
+        "invia una richiesta https con timeout",
         "Bound the request to one second and the body to 8192 bytes. Handle HttpError.Timeout separately from HTTP 200 and other failures.",
         "http https get fetch request requests timeout timeouts deadline handle bounded body tls network reply response richiesta richieste rete scarica gestione gestire",
         &["Console", "Env", "Network", "Task"],
@@ -106,6 +124,7 @@ const CATALOG: &[Recipe] = &[
         "json/typed-round-trip",
         "typed-json",
         "Decode and encode typed JSON records",
+        "decodifica e codifica json tipizzato",
         "Decode a JSON object into a record, round-trip it, and check the field path on an invalid value.",
         "json typed type record records encode encoding decode decoding parse schema round trip roundtrip serialize deserialize field validate decode error tipizzato tipizzata codifica decodifica converti record",
         &["Console"],
@@ -115,6 +134,7 @@ const CATALOG: &[Recipe] = &[
         "sqlite/parameterized-query",
         "sqlite-parameterized",
         "Write and query SQLite with bound parameters",
+        "scrivi e interroga sqlite con parametri",
         "Create the data directory first. Insert a score with bound SQL parameters, read it back as an Int, and close the connection with using.",
         "sqlite sql database local create table insert read write parameter parameters parameterized bind bound query queries select prepared locale dati tabella inserisci leggi scrivi parametri interroga",
         &["Console", "Database", "FileRead", "FileWrite"],
@@ -135,6 +155,7 @@ const CATALOG: &[Recipe] = &[
         "task/configured-delay",
         "configured-delay",
         "Wait with a configured delay",
+        "attesa con ritardo configurato",
         "Read TOML settings and await a monotonic timer with typed error handling.",
         "sleep wait delay timer monotonic async task await timeout toml configured aspetta attendi attesa asincrona configurata ritardo orologio",
         &["Clock", "Console", "Task"],
@@ -144,6 +165,7 @@ const CATALOG: &[Recipe] = &[
         "text/cleanup",
         "text-cleanup",
         "Clean up a log line and extract a request ID",
+        "ripulisci una riga di log ed estrai un identificativo",
         "Collapse spaces, find the first request ID with regex, and handle an invalid pattern.",
         "normalize collapse spacing whitespace clean cleanup log line regex extract request identifier id invalid pattern text ripulisci pulisci estrai estrarre spazi riga richiesta identificativo testo",
         &["Console"],
@@ -249,8 +271,12 @@ fn ranked_matches(query: &str) -> Vec<(&'static Recipe, u32)> {
                     | "da"
                     | "del"
                     | "di"
+                    | "do"
+                    | "e"
+                    | "ed"
                     | "for"
                     | "from"
+                    | "gli"
                     | "how"
                     | "i"
                     | "il"
@@ -275,7 +301,9 @@ fn ranked_matches(query: &str) -> Vec<(&'static Recipe, u32)> {
         .iter()
         .filter_map(|recipe| {
             let title = recipe.title.to_ascii_lowercase();
-            let words_in_title = words(&title).collect::<std::collections::BTreeSet<_>>();
+            let words_in_title = words(&title)
+                .chain(words(recipe.italian_alias))
+                .collect::<std::collections::BTreeSet<_>>();
             let keywords = words(recipe.keywords).collect::<std::collections::BTreeSet<_>>();
             let ids = words(recipe.id).collect::<std::collections::BTreeSet<_>>();
             let mut score = 0;

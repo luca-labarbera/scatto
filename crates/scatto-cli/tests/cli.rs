@@ -3584,6 +3584,7 @@ fn bundled_recipe_programs_compile_and_run_offline() {
     assert_eq!(report["truncated"], false);
     let entries = report["recipes"].as_array().unwrap();
     for id in [
+        "cli/arguments",
         "json/typed-round-trip",
         "http/get-timeout",
         "sqlite/parameterized-query",
@@ -3669,7 +3670,19 @@ fn bundled_recipe_programs_compile_and_run_offline() {
             fs::create_dir(project.root.join("data")).unwrap();
         } else {
             assert_eq!(row["dependencies"], serde_json::json!([]));
-            assert_eq!(arguments, ["run"]);
+            if id == "cli/arguments" {
+                assert_eq!(arguments, ["run", "--allow", "env", "--", "héllo"]);
+                for (extra, expected) in [(&[][..], "world\n"), (&["--", "", "second"][..], "\n")] {
+                    let mut args = vec!["run", "--allow", "env"];
+                    args.extend_from_slice(extra);
+                    let run = project.command_with_env(&args, &[("SCATTO_GC_STRESS", "1")]);
+                    assert!(run.status.success(), "{run:?}");
+                    assert!(run.stderr.is_empty(), "{run:?}");
+                    assert_eq!(run.stdout, expected.as_bytes());
+                }
+            } else {
+                assert_eq!(arguments, ["run"]);
+            }
         }
         for _ in 0..if sqlite { 2 } else { 1 } {
             let run = if sqlite {
@@ -6418,11 +6431,32 @@ fn unified_search_and_ask_cite_only_matching_verified_recipes() {
     fs::create_dir(&outside).unwrap();
 
     for (query, id) in [
+        ("command line arguments", "cli/arguments"),
+        ("how do I make a CLI with arguments?", "cli/arguments"),
+        (
+            "come leggo gli argomenti da riga di comando?",
+            "cli/arguments",
+        ),
+        ("leggi primo argomento", "cli/arguments"),
         ("toml defaults", "config/toml-defaults"),
+        (
+            "valida toml e applica valori predefiniti",
+            "config/toml-defaults",
+        ),
+        ("attesa con ritardo configurato", "task/configured-delay"),
         ("TASK/CONFIGURED-DELAY", "task/configured-delay"),
         ("ripulisci riga log", "text/cleanup"),
         ("typed json", "json/typed-round-trip"),
+        (
+            "decodifica e codifica json tipizzato",
+            "json/typed-round-trip",
+        ),
         ("http timeout", "http/get-timeout"),
+        ("invia una richiesta https con timeout", "http/get-timeout"),
+        (
+            "scrivi e interroga sqlite con parametri",
+            "sqlite/parameterized-query",
+        ),
         ("parameterized sqlite query", "sqlite/parameterized-query"),
     ] {
         let report = project.command_at(

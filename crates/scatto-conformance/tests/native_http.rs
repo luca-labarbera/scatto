@@ -928,8 +928,7 @@ async fn fetch(url: String) -> Result<Unit, HttpError> effects [Console, Network
     using session = (http.session(options))?
     using stream = (await http.session_stream(session, url, http.defaults()))?
     io.print_int(http.stream_status(stream))
-    let headers = http.stream_header_values(stream, "x-stream")
-    let _header = match array.get(headers, 0) {{
+    let _header = match array.get(http.stream_header_values(stream, "x-stream"), 0) {{
         Some(value) => io.print(value),
         None => io.print("missing"),
     }}
@@ -1364,8 +1363,7 @@ import std.io
 
 async fn fetch(url: String) -> Result<Unit, HttpError> effects [Console, Network, Task] {{
     let response = (await http.get(url, http.defaults()))?
-    let values = http.response_header_values(response, \"x-multi\")
-    let _count = io.print_int(array.len(values))
+    let _count = io.print_int(array.len(http.response_header_values(response, \"x-multi\")))
     let body = (await http.body_text(response, 1024))?
     let _body = io.print(body)
     return Ok(())

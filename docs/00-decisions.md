@@ -232,6 +232,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D240 | IMPLEMENTED | [ADR 0204](../adr/0204-verified-recipes-in-search-and-ask.md) adds target-verified bundled recipes to shared CLI and MCP search and ask. Search v1 exposes source, effects and fixture evidence. Ask directs users to the exact read-only recipe lookup. |
 | D241 | IMPLEMENTED | [ADR 0205](../adr/0205-local-framed-process-bridge.md) adds `std.process.call` with typed task outcomes, versioned framed JSON, approved executable digests, bounded I/O, deadlines and owned process-group cleanup. Runtime ABI 0.63.0 adds one entry. |
 | D244 | IMPLEMENTED | [ADR 0208](../adr/0208-bundled-json-http-sqlite-recipes.md) adds bundled typed JSON, HTTPS timeout and parameterized SQLite recipes with native fixture evidence and invocation arguments. |
+| D245 | IMPLEMENTED | [ADR 0209](../adr/0209-cli-arguments-and-temporary-arrays.md) adds the CLI arguments recipe and collects native layouts for temporary argument and HTTP header arrays. |
 
 D064 implementation note: the first slice now also rejects live `using`
 resources across `await`, rejects resource-bearing async payloads, validates

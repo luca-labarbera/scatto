@@ -206,6 +206,10 @@ impl Layouts {
             for block in &function.blocks {
                 for instruction in &block.instructions {
                     match instruction {
+                        crate::Inst::EnvArgs { .. }
+                        | crate::Inst::HttpResponseHeaderValues { .. } => {
+                            roots.insert(Type::StringArray);
+                        }
                         crate::Inst::ArrayEmpty { element, .. } => {
                             roots.insert(*element);
                         }
@@ -238,8 +242,10 @@ impl Layouts {
                             roots.insert(*payload);
                             roots.insert(crate::Type::ResponseStream);
                         }
+                        crate::Inst::HttpStreamHeaderValues { .. } => {
+                            roots.extend([Type::ResponseStream, Type::StringArray]);
+                        }
                         crate::Inst::HttpStreamStatus { .. }
-                        | crate::Inst::HttpStreamHeaderValues { .. }
                         | crate::Inst::HttpStreamClose { .. } => {
                             roots.insert(crate::Type::ResponseStream);
                         }

@@ -1,0 +1,11 @@
+import std.array
+import std.env
+import std.io
+
+fn main() -> Unit effects [Console, Env] {
+    let name = match array.get(env.args(), 0) {
+        Some(value) => value,
+        None => "world",
+    }
+    io.print(name)
+}

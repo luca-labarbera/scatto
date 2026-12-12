@@ -143,6 +143,9 @@ variable returns `Ok(None)`, and an unauthorized name returns
 after the operator grant; direct execution denies lookup. ADR 0029 implements
 `std.env.args()` under `[permissions] args = true`; the result contains the
 arguments after the executable path in order, with empty arguments preserved.
+The [CLI arguments recipe](../examples/extensions/cli-arguments/src/main.sctt)
+uses `array.get(env.args(), 0)` to distinguish an empty argument from an
+absent one. Retrieve the full project with `scatto recipes show cli/arguments`.
 Arguments must be UTF-8, at most 4,096 in number and at most 64 MiB in total.
 The runner adds the internal `SCATTO_ENV_ARGS_ALLOWED` marker only after the
 request and operator grant; `std.env.get` cannot see it. Direct execution

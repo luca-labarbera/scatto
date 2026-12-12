@@ -22,6 +22,18 @@ fn parameter(program: &scatto_mir::Program, name: &str, index: usize) -> Type {
 }
 
 #[test]
+fn temporary_arguments_have_a_native_array_layout() {
+    let program = program(include_str!(
+        "../../../examples/extensions/cli-arguments/src/main.sctt"
+    ));
+    let layouts = Layouts::new(&program).expect("argument layouts");
+    let array = layouts
+        .layout(Type::StringArray)
+        .expect("temporary env.args()");
+    assert_eq!((array.size(), array.align()), (8, 8));
+}
+
+#[test]
 fn map_children_get_native_layouts_without_unrelated_type_roots() {
     let program = program(
         "\
