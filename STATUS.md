@@ -128,6 +128,62 @@ The same two tests passed with Cargo in the SSD-backed OrbStack
 `linux/amd64` container using Rust 1.97.1 and no external network. Direct
 Map iteration and integer ranges remain open in BE-03.
 
+## Fixed-size edit batches in the Scatto formatter prototype
+
+The [Scatto renderer](tools/scatto-formatter/src/main.sctt) now packs 16
+edit words into a tuple before appending to an immutable array. It queues
+up to 16 batches per JSON line and keeps a wide range and its layout
+together. The existing applier accepts the stream. The Rust helper compares
+long indentation with its space buffer and checks mixed gaps byte by byte.
+
+Nine interleaved release runs on Apple M4 Pro compared the prototype with
+`409ba93` and packaged Scatto 0.3.0's Rust formatter. Both prototype builds
+used ABI 0.63.0. CPU includes the launcher and its workers. RSS is the
+median of six renderer peaks measured separately. The [raw samples](benches/raw/formatter-tuple-batches-2026-12-12.json)
+also include launcher and Rust worker peaks, the [benchmark](tools/scatto-formatter/README.md)
+replay and two additional latency checks. Each timed file matched Rust.
+
+| Input | Previous CPU, ms | Updated CPU, ms | Rust CPU, ms | Previous renderer, MiB | Updated renderer, MiB |
+|---|---:|---:|---:|---:|---:|
+| Dense, 1.96 MB | 54.50 | 48.12 | 58.82 | 7.91 | 7.06 |
+| Long dense, 4.43 MB | 63.76 | 57.22 | 63.18 | 8.36 | 7.35 |
+| Nested dense, 1.27 MB | 47.61 | 40.11 | 46.27 | 8.23 | 7.34 |
+| Canonical, 1.59 MB | 26.48 | 25.96 | 46.43 | 6.59 | 6.63 |
+| Nested canonical, 2.33 MB | 29.61 | 29.35 | 47.43 | 6.73 | 6.69 |
+| Long comment, 8.71 MB | 24.26 | 22.75 | 53.10 | 6.32 | 4.53 |
+| Expanding comments, 3.15 MB | 19.50 | 19.55 | 20.50 | 4.41 | 4.42 |
+| Mixed formatter, 1.31 MB | 31.64 | 28.39 | 39.85 | 7.42 | 6.95 |
+| Wide spacing, 5.12 MB | 25.97 | 19.00 | 21.31 | 8.21 | 7.16 |
+
+Median elapsed time on the two already formatted files moved from 22.15 to
+21.86 ms and from 25.33 to 24.99 ms. In the independent replay the smaller
+case moved from 24.11 to 24.93 ms. The 16-pair check writing to `/dev/null`
+measured 21.32 to 20.59 ms and 24.39 to 24.06 ms. An additional 32 pairs
+with the inputs rewritten before each run measured 21.84 to 21.39 ms and
+25.09 to 24.91 ms.
+
+All 13 prototype tests passed on macOS arm64 and OrbStack Linux x86_64.
+The release build matched 119 tracked sources and rejected the same two
+invalid inputs as Rust. Forty generated cases covered mixed gaps, wide
+edits, UTF-8 and CRLF, including a second pass, token stream equivalence
+and compatibility with the earlier applier. Three also ran under GC stress.
+
+The initial workspace run found one failure in the M4 task symbol list.
+It also reproduced on the unmodified upstream revision. The process
+bridge symbol belongs in the complete ABI inventory. Restoring the M4
+task subset fixed the existing assertion. All nine ABI tests and all
+five process bridge tests passed after integration with `a1fdf0a`.
+
+```sh
+./scripts/cargo fmt --all -- --check
+./scripts/cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+./scripts/cargo test --workspace --all-targets --locked --offline --no-fail-fast
+./scripts/cargo test --locked --offline -p scatto-abi --lib
+./scripts/cargo test --locked --offline -p scatto-cli --test process_bridge
+python3 -B tools/scatto-formatter/test_parity.py -v
+python3 scripts/check_markdown_links.py
+```
+
 ## Stack-buffer integer formatting in the JSON runtime
 
 The Scatto JSON encoder formats signed and unsigned integers into a stack
