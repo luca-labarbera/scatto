@@ -9036,6 +9036,38 @@ cargo test --locked --offline -p scatto-build --test native_adapter_abi -- --noc
 Scatto source wrappers and richer types in the binding plan remain
 separate X3.11 stages.
 
+## X3.3 typed Scatto client and Go worker (D246 / ADR 0210)
+
+`b7e3b5f` adds [local IDL tooling](adr/0210-typed-local-bridge-bindings.md).
+The CLI validates the interface, checks the generated Scatto module in
+memory, emits typed clients or Go dispatchers and compares existing files
+with a fresh generation. The [example](examples/extensions/go-worker/README.md)
+exercises two methods using the X3.12 permission and transport contracts.
+
+On macOS arm64 with Rust 1.97.1 and Go 1.26.1, eleven focused Rust tests
+passed. The generated-worker fixture ran two Go tests with local toolchains
+and module downloads disabled. Checks covered I64 extrema and decimal
+encoding, Unicode and byte limits, undeclared and duplicate fields, method
+dispatch, application errors, denied execution, digest mismatch, stale
+output and preserving edits. Scoped Clippy, formatting and links passed.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-cli --test process_bridge
+./scripts/cargo test --locked --offline -p scatto-cli --lib discovery::tests
+./scripts/cargo test --locked --offline -p scatto-contracts --test contracts publishes_
+./scripts/cargo test --locked --offline -p scatto-cli --test cli unified_search_passes_the_60_query_relevance_gate -- --exact
+./scripts/cargo clippy --locked --offline -p scatto-build -p scatto-cli -p scatto-contracts --all-targets -- -D warnings
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+```
+
+In an offline OrbStack Linux x86_64 container on the Mac, the Linux CLI
+checked the Go source emitted on macOS and generated and checked the Scatto
+client. The worker was cross-compiled on macOS with `GOOS=linux`,
+`GOARCH=amd64`, `CGO_ENABLED=0`. The offline build and run printed
+`ready`, `9007199254740993` and `caffè` exactly. Go-hosted Scatto workers
+and richer wire types remain separate X3.3 work.
+
 ## X3.12 bounded local process bridge (D241 / ADR 0205)
 
 `81704ed` adds [`std.process.call`](adr/0205-local-framed-process-bridge.md)
