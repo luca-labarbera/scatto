@@ -8,6 +8,7 @@ use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -19,6 +20,7 @@ const EXAMPLE_SOURCE: &str =
 const MANIFEST: &str = include_str!("../../../examples/extensions/process-bridge/scatto.toml");
 const IDL: &[u8] = include_bytes!("../../../examples/extensions/process-bridge/bridge.idl.json");
 const ERROR_SOURCE: &str = include_str!("fixtures/process-bridge/src/main.sctt");
+static NEXT_PROJECT_ID: AtomicU64 = AtomicU64::new(0);
 
 fn target_root() -> PathBuf {
     std::env::current_exe()
@@ -42,9 +44,11 @@ impl TempProject {
             .duration_since(UNIX_EPOCH)
             .expect("system clock is after Unix epoch")
             .as_nanos();
-        let root = target_root()
-            .join("tmp")
-            .join(format!("cli-process-bridge-{}-{nonce}", std::process::id()));
+        let project_id = NEXT_PROJECT_ID.fetch_add(1, Ordering::Relaxed);
+        let root = target_root().join("tmp").join(format!(
+            "cli-process-bridge-{}-{nonce}-{project_id}",
+            std::process::id()
+        ));
         fs::create_dir_all(root.join("src")).expect("creates project source directory");
         fs::create_dir(root.join("tmp")).expect("creates project temporary directory");
         let manifest = if with_permission {
