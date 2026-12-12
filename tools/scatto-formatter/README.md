@@ -48,9 +48,25 @@ limits. Token frames hold at most 1,536 tokens and 64 KiB each. The renderer
 accumulates 16 edit words in a tuple before appending it to an immutable
 array. Each output line holds at most 16 such batches. Unused leading slots
 are zero-length edits, and each wide range stays with its layout word.
-The apply helper checks every edit's UTF-8
-boundaries and range in order, including each member of a repeated run.
-It allows removal of whitespace only and caps formatted output at 64 MiB.
-Consume its output only after successful exit, which requires the edit
-stream's completion marker. The production formatter uses its in-process
-Rust implementation.
+The apply helper checks UTF-8 boundaries and ranges in order for every
+edit, including each member of a repeated run. It allows removal of
+whitespace only and caps formatted output at 64 MiB. Consume its output
+only after successful exit, which requires the edit stream's completion
+marker. The production formatter uses its in-process Rust implementation.
+
+## Reproducing the comparison
+
+Build both release pairs as above using the same compiler and runtime.
+Save each pair of binaries in a separate directory. From the repository
+root, supply the baseline Git revision and both pairs to the benchmark.
+
+```sh
+python3 -B tools/scatto-formatter/benchmark.py --base-revision 409ba93 \
+  --base before/fmt_tokens before/program --updated after/fmt_tokens after/program
+```
+
+The runner uses `scatto fmt` on PATH as the reference and checks every
+output byte for byte. It writes JSON to stdout. Elapsed and CPU samples
+include the workers and the already-loaded launcher. The separate peak RSS
+samples use `/usr/bin/time` on macOS or GNU time on Linux. The revision
+selects the formatter source used for the mixed workload.
