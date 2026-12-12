@@ -1,5 +1,35 @@
 # Implementation status
 
+## X2.3 CLI arguments and temporary string arrays (D245 / ADR 0209)
+
+`8a75660` adds [cli/arguments](examples/extensions/cli-arguments/src/main.sctt)
+and Italian aliases for all seven recipes. The MIR collector now roots
+temporary string arrays produced by `env.args()` and both HTTP header
+accessors. Before the fix, the CLI example passed `check`, failed native
+code generation with exit 70 and failed the new MIR layout test.
+
+On macOS arm64 with Rust 1.97.1, the 13 layout tests, 12 CLI checks and
+two loopback HTTPS tests passed. After refining the Italian aliases, the
+nine search and MCP checks passed, including 60/60 relevance queries.
+The catalog replay covered a UTF-8 argument, an absent argument and an
+empty first argument followed by another value. Targeted Clippy, Rust
+and Scatto formatting, and Markdown link checks passed.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-mir --test layout
+./scripts/cargo test --locked --offline -p scatto-cli --test cli -- --test-threads=2 --show-output bundled_recipe_programs_compile_and_run_offline unified_search mcp_stdio_exposes_only_implemented_read_only_tools native_environment_args environment_names_do_not_authorize_arguments
+./scripts/cargo test --locked --offline -p scatto-cli -p scatto-conformance --test cli --test native_http --no-fail-fast -- --show-output --test-threads=2 unified_search_and_ask_cite_only_matching_verified_recipes unified_search_passes_the_60_query_relevance_gate native_http_response_stream_pulls_chunks_and_repeats_eof native_response_header_values_preserve_repeated_fields_under_gc_stress
+./scripts/cargo test --locked --offline -p scatto-cli --test cli -- --show-output --test-threads=2 unified_search mcp_stdio_exposes_only_implemented_read_only_tools
+./scripts/cargo clippy --locked --offline -p scatto-cli -p scatto-mir -p scatto-conformance --all-targets -- -D warnings
+```
+
+The HTTP fixtures used the local test-support adapter. On emulated
+Linux amd64 in OrbStack with networking disabled, both the search/ask
+recipe test and native argument ordering test passed. A separate replay
+reconstructed the project from `scatto recipes show cli/arguments --json`
+on the SSD, ran `fmt --check` and `check --offline`, then confirmed all
+three outputs with GC stress enabled.
+
 ## X2.3 bundled JSON, HTTPS and SQLite recipes (D244 / ADR 0208)
 
 `5cbcdb6` adds [three projects](adr/0208-bundled-json-http-sqlite-recipes.md)
