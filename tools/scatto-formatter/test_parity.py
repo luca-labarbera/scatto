@@ -165,6 +165,17 @@ class FormatterParityTests(unittest.TestCase):
             b"x" * 300 + b"\n\n" + b" " * 8500 + b"y",
         )
 
+    def test_padding_checks_the_entire_gap(self):
+        for size in (16, 4096, 4097):
+            gap = b"\n" + b" " * size
+            plan = f"[[{-1 - len(gap)},17]]\ntrue\n".encode()
+            with self.subTest(size=size):
+                self.source.write_bytes(gap + b"tail")
+                self.assertEqual(run([TOKEN_EXPORTER, "--apply", self.source], ROOT, plan), b"\n    tail")
+                self.source.write_bytes(gap[:-1] + b"xtail")
+                with self.assertRaisesRegex(RuntimeError, "format edit changes source tokens"):
+                    run([TOKEN_EXPORTER, "--apply", self.source], ROOT, plan)
+
     def test_grouped_edits_keep_order_and_validate_each_range(self):
         self.source.write_bytes(b"a\tb c\nd e f")
 
@@ -212,6 +223,17 @@ class FormatterParityTests(unittest.TestCase):
         ):
             with self.subTest(edits=edits), self.assertRaisesRegex(RuntimeError, message):
                 run([TOKEN_EXPORTER, "--apply", self.source], ROOT, edits)
+
+    def test_renderer_keeps_wide_pairs_together_at_batch_boundaries(self):
+        # Alternating widths keep the preceding edits in distinct words. The
+        # first wide range arrives with one slot left, the second on a full batch.
+        ordinary = [b"    // a\n", b"    // longer\n"] * 8
+        wide = b" " * 300 + b"// wide\n"
+        source = b"".join(ordinary[:15]) + wide + b"".join(ordinary[:14]) + wide
+        source += (b"    // repeat\n" * 5 + b"  // short\n" + wide) * 100
+        self.source.write_bytes(source)
+        expected = b"".join(line.lstrip(b" ") for line in source.splitlines(keepends=True))
+        self.assertEqual(self.render(), expected)
 
     def test_pipeline_shares_one_source_snapshot(self):
         run([SCATTO, "build"], ROOT)

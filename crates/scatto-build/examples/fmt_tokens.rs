@@ -158,6 +158,12 @@ fn export(source: &str, out: impl Write) -> Result<(), Box<dyn std::error::Error
     Ok(write_tokens(source, validate(source)?, out)?)
 }
 
+// A single newline followed by spaces, or just spaces. Longer or mixed
+// gaps use the full scan so tabs and extra line breaks are still accounted for.
+fn is_padding(gap: &[u8]) -> bool {
+    PADDING[2..].starts_with(gap.strip_prefix(b"\n").unwrap_or(gap))
+}
+
 fn write_tokens(source: &str, checked: Vec<LexToken>, mut out: impl Write) -> io::Result<()> {
     write!(out, "{:>8}", source.len())?;
     let mut words = Vec::with_capacity(TOKENS_PER_FRAME * 2);
@@ -177,6 +183,7 @@ fn write_tokens(source: &str, checked: Vec<LexToken>, mut out: impl Write) -> io
             [b'\n'] | [b'\n', b' '] => (1, true),
             [b'\t'] => (0, false),
             [b'\n', b'\t'] => (1, false),
+            _ if is_padding(gap) => (usize::from(gap.starts_with(b"\n")), true),
             _ => {
                 let newlines = gap.iter().filter(|&&byte| byte == b'\n').count();
                 let canonical = gap[..newlines].iter().all(|&byte| byte == b'\n')
@@ -328,10 +335,9 @@ fn apply(
                 {
                     return Err("invalid format edit range".into());
                 }
-                if !source.as_bytes()[start..end]
-                    .iter()
-                    .all(|byte| matches!(byte, b' ' | b'\t' | b'\n'))
-                {
+                let gap = &source.as_bytes()[start..end];
+                let padding = gap.len() >= 16 && is_padding(gap);
+                if !padding && !gap.iter().all(|byte| matches!(byte, b' ' | b'\t' | b'\n')) {
                     return Err("format edit changes source tokens".into());
                 }
                 written = written
@@ -340,7 +346,6 @@ fn apply(
                     .filter(|&length| length <= MAX_FORMAT_BYTES)
                     .ok_or("format output exceeds 64 MiB")?;
                 if let Some(path) = stage_changes {
-                    let gap = &source.as_bytes()[start..end];
                     if gap.len() == lines + spaces
                         && gap[..lines] == b"\n\n"[..lines]
                         && gap[lines..].iter().all(|&byte| byte == b' ')

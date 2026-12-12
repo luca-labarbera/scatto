@@ -31,13 +31,14 @@ fn binary(kind: Int) -> Bool {
 }
 
 fn needs_space(last: Int, last_unary: Bool, kind: Int) -> Bool {
-    if last == 0 || (last_unary && can_start_expression(kind)) {
+    // Closing delimiters and the punctuation through the question mark.
+    if kind >= 5 && kind <= 10 {
         return false
     }
-    if closing(kind) || kind == 8 || kind == 9 || kind == 10 {
+    if last == 0 || opening(last) || last == 9 {
         return false
     }
-    if opening(last) || last == 9 {
+    if last_unary && can_start_expression(kind) {
         return false
     }
     // A closing brace before else, a typed hole, or a bang after a word.
@@ -64,19 +65,19 @@ fn edit_word(gap: Int, width: Int, layout: Int) -> Int {
     return -1 - (gap * 33554432 + width)
 }
 
-fn append_edit(edits: Array < Int >, gap: Int, width: Int, layout: Int) -> Array < Int > {
-    let word = edit_word(gap, width, layout)
-    let extended = array.push(edits, word)
-    if word >= 0 {
-        return extended
-    }
-    return array.push(extended, layout)
+// Appending to the immutable array once per tuple keeps intermediate words
+// on the stack. A zero in a leading slot is a zero-length, no-op edit.
+type EditBatch = (Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int)
+
+fn empty_batch() -> EditBatch {
+    return (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
 }
 
-fn append_group(edits: Array < Int >, group: Int) -> Array < Int > {
-    if group == 1 {
-        return edits
-    }
+fn push_word(batch: EditBatch, word: Int) -> EditBatch {
+    return (batch.1, batch.2, batch.3, batch.4, batch.5, batch.6, batch.7, batch.8, batch.9, batch.10, batch.11, batch.12, batch.13, batch.14, batch.15, word)
+}
+
+fn group_word(group: Int) -> Int {
     if group < 16777216 {
         let short = group - 4096
         let code = short % 8
@@ -84,23 +85,25 @@ fn append_group(edits: Array < Int >, group: Int) -> Array < Int > {
             true => code * 4,
             false => (code - 2) / 2 * 16 + (code - 2) % 2 + 1,
         }
-        return array.push(edits, (short / 32 * 256 + short / 8 % 4) * 256 + layout)
+        return (short / 32 * 256 + short / 8 % 4) * 256 + layout
     }
     if group < 68719476736 {
         // The pair is tagged above the single-edit words.
-        return array.push(edits, group + 16777216)
+        return group + 16777216
     }
-    return array.push(edits, group)
+    return group
 }
 
-fn append_run(edits: Array < Int >, word: Int, count: Int) -> Array < Int > {
-    if count == 0 {
-        return edits
+// A short group and a run are mutually exclusive.
+fn pending_word(group: Int, repeated: Int, run_count: Int) -> Int {
+    if group > 1 {
+        return group_word(group)
     }
-    if count == 1 {
-        return array.push(edits, word)
+    return match run_count {
+        0 => 0,
+        1 => repeated,
+        _ => 1099511627776 + run_count * 16777216 + repeated,
     }
-    return array.push(edits, 1099511627776 + count * 16777216 + word)
 }
 
 struct Layout {
@@ -118,14 +121,28 @@ fn print_encoded(output: String) -> Result < Unit, String > effects [Console] {
     return Ok(())
 }
 
-fn emit(batches: Array < Array < Int > >) -> Result < Unit, String > effects [Console] {
-    if array.is_empty(batches) {
-        return Ok(())
-    }
+fn emit < T > (batches: T) -> Result < Unit, String > effects [Console] {
     return match json.encode(batches) {
         Ok(output) => print_encoded(output),
         Err(_) => Err("cannot encode edit batches"),
     }
+}
+
+fn emit_single(word: Int, layout: Int) -> Result < Unit, String > effects [Console] {
+    let mut edits = array.push(array.empty < Int > (), word)
+    if word < 0 {
+        edits = array.push(edits, layout)
+    }
+    return emit(array.push(array.empty < Array < Int > > (), edits))
+}
+
+fn queue_batch(batches: Array < EditBatch >, batch: EditBatch) -> Result < Array < EditBatch >, String > effects [Console] {
+    let next = array.push(batches, batch)
+    if array.len(next) < 16 {
+        return Ok(next)
+    }
+    let _flushed = emit(next)?
+    return Ok(array.empty < EditBatch > ())
 }
 
 fn format_frame(state: Layout, words: Array < Int >, compact: Bool, source_bytes: Int) -> Result < Layout, String > effects [Console] {
@@ -135,8 +152,8 @@ fn format_frame(state: Layout, words: Array < Int >, compact: Bool, source_bytes
     (!compact && (word_count > token_limit * 2 || word_count % 2 != 0)) {
         return Err("invalid token count in frame")
     }
-    let mut batches: Array < Array < Int > > = array.empty()
-    let mut edits: Array < Int > = array.empty()
+    let mut batches: Array < EditBatch > = array.empty()
+    let mut pending = empty_batch()
     let mut depth = state.depth
     let mut last_kind = state.last_kind
     let mut last_unary = state.last_unary
@@ -150,9 +167,10 @@ fn format_frame(state: Layout, words: Array < Int >, compact: Bool, source_bytes
     let mut reading_widths = true
     // The leading bit preserves leading zeros in a group of short edits.
     let mut group = 1
+    let batch_size = 16
     let mut edit_words = 0
     // Runs group only ordinary edits that would otherwise each need a word.
-    let mut run_word = -1
+    let mut repeated = 0
     let mut run_count = 0
 
     let mut decoded_tokens = 0
@@ -238,41 +256,53 @@ fn format_frame(state: Layout, words: Array < Int >, compact: Bool, source_bytes
                     0 => spaces,
                     _ => 1 + depth * 2 + lines,
                 }
+                let mut ready = 0
+                let mut wide_range = 0
                 if gap < 128 && gap_bytes < 4 && code < 8 {
                     if run_count > 0 {
-                        edits = append_run(edits, run_word, run_count)
-                        edit_words = array.len(edits)
+                        ready = pending_word(group, repeated, run_count)
                         run_count = 0
                     }
                     // A short edit stores skip (7 bits), width (2) and layout (3).
                     group = group * 4096 + (gap * 4 + gap_bytes) * 8 + code
                     if group >= 1152921504606846976 {
-                        edits = array.push(edits, group)
-                        edit_words = edit_words + 1
+                        ready = group
                         group = 1
                     }
                 } else {
-                    let layout = spaces * 4 + lines
-                    let encoded_edit = edit_word(gap, gap_bytes, layout)
-                    if run_count > 0 && encoded_edit == run_word {
+                    let encoded_edit = edit_word(gap, gap_bytes, spaces * 4 + lines)
+                    if run_count > 0 && encoded_edit == repeated {
                         run_count = run_count + 1
                     } else {
-                        edits = append_run(append_group(edits, group), run_word, run_count)
+                        ready = pending_word(group, repeated, run_count)
                         group = 1
-                        run_word = encoded_edit
-                        run_count = 0
                         if encoded_edit >= 0 {
                             run_count = 1
+                            repeated = encoded_edit
                         } else {
-                            edits = array.push(array.push(edits, encoded_edit), layout)
+                            run_count = 0
+                            wide_range = encoded_edit
                         }
-                        edit_words = array.len(edits)
                     }
                 }
                 edit_end = start
-                if edit_words >= 24 {
-                    batches = array.push(batches, edits)
-                    edits = array.empty()
+                if ready != 0 {
+                    pending = push_word(pending, ready)
+                    edit_words = edit_words + 1
+                }
+                // Keep both words of a wide edit in the same batch.
+                if wide_range < 0 {
+                    if edit_words + 2 > batch_size {
+                        batches = queue_batch(batches, pending)?
+                        pending = empty_batch()
+                        edit_words = 0
+                    }
+                    pending = push_word(push_word(pending, wide_range), spaces * 4 + lines)
+                    edit_words = edit_words + 2
+                }
+                if edit_words == batch_size {
+                    batches = queue_batch(batches, pending)?
+                    pending = empty_batch()
                     edit_words = 0
                 }
             }
@@ -290,11 +320,21 @@ fn format_frame(state: Layout, words: Array < Int >, compact: Bool, source_bytes
         }
     }
 
-    edits = append_run(append_group(edits, group), run_word, run_count)
-    if !array.is_empty(edits) {
-        batches = array.push(batches, edits)
+    let last_word = pending_word(group, repeated, run_count)
+    if edit_words == 0 && array.is_empty(batches) {
+        if last_word != 0 {
+            let _single = emit_single(last_word, 0)?
+        }
+    } else {
+        if last_word != 0 {
+            pending = push_word(pending, last_word)
+            edit_words = edit_words + 1
+        }
+        if edit_words > 0 {
+            batches = array.push(batches, pending)
+        }
+        let _flushed = emit(batches)?
     }
-    let _flushed = emit(batches)?
     return Ok(Layout {
             depth: depth,
             last_kind: last_kind,
@@ -344,11 +384,13 @@ fn process_frame(state: Result < Layout, String >, bytes: Bytes, header: Int, so
 fn finish(progress: Result < Layout, String >, source_bytes: Int) -> Result < Unit, String > effects [Console] {
     let state = progress?
     if source_bytes > 0 {
-        let edits = match state.previous_end > 0 {
-            true => append_edit(array.empty < Int > (), state.previous_end - state.previous_tail - state.edit_end, source_bytes - state.previous_end + state.previous_tail, 1),
-            false => append_edit(array.empty < Int > (), 0, source_bytes, 0),
+        let end = state.previous_end - state.previous_tail
+        let layout = match state.previous_end > 0 {
+            true => 1,
+            false => 0,
         }
-        let _flushed = emit(array.push(array.empty < Array < Int > > (), edits))?
+        let range_word = edit_word(end - state.edit_end, source_bytes - end, layout)
+        let _flushed = emit_single(range_word, layout)?
     }
     return print_encoded("true")
 }
