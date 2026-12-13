@@ -1,5 +1,24 @@
 # Implementation status
 
+## X3.3 — Local bridge timing baseline
+
+The [local bridge benchmark](benches/opt/local_bridge/README.md) runs the
+same checked compound echo through both profiles. It records startup,
+round-trip and codec batches, including raw samples and artifact identity.
+The debug runs completed on macOS arm64 and OrbStack Linux x86_64 with Rust
+1.97.1 and Go 1.26.1. On macOS, the bidirectional compound conformance test
+also passed independently.
+
+```sh
+./scripts/cargo build --locked --offline -p scatto-cli -p scatto-runtime
+./scripts/cargo test --locked --offline -p scatto-cli --test process_bridge bridge_compounds_round_trip_in_both_directions_offline -- --exact
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+```
+
+A quiet-host release baseline, native Linux timings and the pinned Temporal
+fixture for X3.4 are still pending.
+
 ## X3.3 — Composite fields in the local bridge (D249 / ADR 0213)
 
 `ece60f6` combines the [composite IDL](adr/0213-composite-local-bridge-fields.md)

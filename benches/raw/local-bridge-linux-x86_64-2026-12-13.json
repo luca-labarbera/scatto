@@ -1,0 +1,268 @@
+{
+  "schema_version": 1,
+  "source_revision": "8b1a5da00433d15dde3d5d9a508178be14c6eb21",
+  "system": "Linux",
+  "system_release": "7.2.12-orbstack-00394-gbecdd6130068",
+  "machine": "x86_64",
+  "physical_cpu": "Apple M4 Pro",
+  "load_average": {
+    "before": [
+      1.40625,
+      0.94482421875,
+      0.50634765625
+    ],
+    "after": [
+      0.72412109375,
+      0.755859375,
+      0.49072265625
+    ]
+  },
+  "target_context": "emulated",
+  "toolchains": {
+    "scatto": "scatto 0.3.0",
+    "go": "go version go1.26.1 linux/amd64",
+    "cc": "cc (Debian 12.2.0-14+deb12u1) 12.2.0",
+    "python": "3.11.2",
+    "runtime_archive_sha256": "b54cc783c7a799274b94d8fc9538e777fede7663248689cebdd28fdb7873fb6b",
+    "scatto_cli_sha256": "6d282bd0ffa6556f5c31b2f2898c0cf875e8be0b1ef39477626e14b44c6ab17d"
+  },
+  "fixture_sha256": "19421899090f3b00f863e10c3229e63c91e7d0b3b4aac6b20d605c49804093ce",
+  "run": {
+    "runtime_profile": "debug",
+    "samples": 8,
+    "warmups": 2,
+    "calls_per_batch": 3,
+    "codec_iterations_per_batch": 1500,
+    "timeout_ms": 30000,
+    "rss": null,
+    "rss_reason": "process tree RSS was not sampled"
+  },
+  "binaries": {
+    "scatto_ready": {
+      "bytes": 44618800,
+      "sha256": "7404719b1bb2b2c17491c3162ddfff4f1cde5bfd2c8648453740b7d0e0ba19eb"
+    },
+    "go_ready": {
+      "bytes": 2387814,
+      "sha256": "e075c5220c6a8dcbd0443bee163906455a9b30aa7a08aed8fcb72b57e50d8aee"
+    },
+    "scatto_caller": {
+      "bytes": 47212632,
+      "sha256": "ba762b9305fc040a3e670fa80d9e52fba35804a54023770361625c9eaccd019c"
+    },
+    "go_worker": {
+      "bytes": 3323720,
+      "sha256": "08accd594d5e45a98554c4f3252d9690d8aa39781ac6d32e668e01b6ec359be1"
+    },
+    "go_host": {
+      "bytes": 3846702,
+      "sha256": "04aff5390ceb3dab93ac9bb6bc41fcff39e306507651011974aa235af04d98ec"
+    },
+    "scatto_worker": {
+      "bytes": 45529080,
+      "sha256": "5bf98d9fbdc8404adeca6ba4c0bd4c57b9d41d802a84c963b81bc32396ab541b"
+    }
+  },
+  "cases": {
+    "scatto_ready_process": {
+      "first": {
+        "wall_ns": 17713659
+      },
+      "samples": [
+        {
+          "wall_ns": 17264032
+        },
+        {
+          "wall_ns": 16313737
+        },
+        {
+          "wall_ns": 17251783
+        },
+        {
+          "wall_ns": 14464646
+        },
+        {
+          "wall_ns": 17909410
+        },
+        {
+          "wall_ns": 17008281
+        },
+        {
+          "wall_ns": 17539992
+        },
+        {
+          "wall_ns": 17220116
+        }
+      ],
+      "summary": {
+        "wall_ns": {
+          "median": 17235949.5,
+          "p95": 17909410
+        }
+      }
+    },
+    "go_ready_process": {
+      "first": {
+        "wall_ns": 19926335
+      },
+      "samples": [
+        {
+          "wall_ns": 18672164
+        },
+        {
+          "wall_ns": 18556913
+        },
+        {
+          "wall_ns": 14280228
+        },
+        {
+          "wall_ns": 18969207
+        },
+        {
+          "wall_ns": 15343608
+        },
+        {
+          "wall_ns": 15286441
+        },
+        {
+          "wall_ns": 17423408
+        },
+        {
+          "wall_ns": 18093161
+        }
+      ],
+      "summary": {
+        "wall_ns": {
+          "median": 17758284.5,
+          "p95": 18969207
+        }
+      }
+    },
+    "scatto_to_go": {
+      "first": {
+        "wall_ns": 1950787381,
+        "codec_ns_per_iteration": 168666.66666666666,
+        "round_trip_ns_per_call": 214666666.66666666
+      },
+      "samples": [
+        {
+          "wall_ns": 2043091277,
+          "codec_ns_per_iteration": 166000.0,
+          "round_trip_ns_per_call": 251333333.33333334
+        },
+        {
+          "wall_ns": 1892511089,
+          "codec_ns_per_iteration": 166666.66666666666,
+          "round_trip_ns_per_call": 208000000.0
+        },
+        {
+          "wall_ns": 1895488477,
+          "codec_ns_per_iteration": 166000.0,
+          "round_trip_ns_per_call": 215000000.0
+        },
+        {
+          "wall_ns": 1965019900,
+          "codec_ns_per_iteration": 168000.0,
+          "round_trip_ns_per_call": 229333333.33333334
+        },
+        {
+          "wall_ns": 1882154086,
+          "codec_ns_per_iteration": 165333.33333333334,
+          "round_trip_ns_per_call": 207333333.33333334
+        },
+        {
+          "wall_ns": 1926128525,
+          "codec_ns_per_iteration": 168000.0,
+          "round_trip_ns_per_call": 221666666.66666666
+        },
+        {
+          "wall_ns": 1931376298,
+          "codec_ns_per_iteration": 170666.66666666666,
+          "round_trip_ns_per_call": 214333333.33333334
+        },
+        {
+          "wall_ns": 1888318904,
+          "codec_ns_per_iteration": 164666.66666666666,
+          "round_trip_ns_per_call": 212666666.66666666
+        }
+      ],
+      "summary": {
+        "wall_ns": {
+          "median": 1910808501.0,
+          "p95": 2043091277
+        },
+        "codec_ns_per_iteration": {
+          "median": 166333.3333333333,
+          "p95": 170666.66666666666
+        },
+        "round_trip_ns_per_call": {
+          "median": 214666666.6666667,
+          "p95": 251333333.33333334
+        }
+      }
+    },
+    "go_to_scatto": {
+      "first": {
+        "wall_ns": 890846452,
+        "codec_ns_per_iteration": 37843.774,
+        "round_trip_ns_per_call": 269652103.0
+      },
+      "samples": [
+        {
+          "wall_ns": 825110212,
+          "codec_ns_per_iteration": 38013.69066666667,
+          "round_trip_ns_per_call": 248064482.33333334
+        },
+        {
+          "wall_ns": 855599551,
+          "codec_ns_per_iteration": 43652.687333333335,
+          "round_trip_ns_per_call": 256932520.33333334
+        },
+        {
+          "wall_ns": 835170630,
+          "codec_ns_per_iteration": 38416.38733333333,
+          "round_trip_ns_per_call": 251736748.33333334
+        },
+        {
+          "wall_ns": 891903998,
+          "codec_ns_per_iteration": 42843.26733333334,
+          "round_trip_ns_per_call": 267251620.33333334
+        },
+        {
+          "wall_ns": 879356278,
+          "codec_ns_per_iteration": 39668.004,
+          "round_trip_ns_per_call": 265718016.66666666
+        },
+        {
+          "wall_ns": 952648176,
+          "codec_ns_per_iteration": 40802.42533333333,
+          "round_trip_ns_per_call": 288996644.3333333
+        },
+        {
+          "wall_ns": 852412912,
+          "codec_ns_per_iteration": 45576.64,
+          "round_trip_ns_per_call": 253246157.33333334
+        },
+        {
+          "wall_ns": 3539273789,
+          "codec_ns_per_iteration": 44352.94066666667,
+          "round_trip_ns_per_call": 1149884717.6666667
+        }
+      ],
+      "summary": {
+        "wall_ns": {
+          "median": 867477914.5,
+          "p95": 3539273789
+        },
+        "codec_ns_per_iteration": {
+          "median": 41822.846333333335,
+          "p95": 45576.64
+        },
+        "round_trip_ns_per_call": {
+          "median": 261325268.5,
+          "p95": 1149884717.6666667
+        }
+      }
+    }
+  }
+}

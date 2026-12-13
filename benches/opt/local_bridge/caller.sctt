@@ -7,15 +7,15 @@ import std.map
 import std.time
 
 fn sample() -> bridge.Payload {
-    let empty_items = array.empty<Option<bridge.Item>>()
+    let empty_items = array.empty < Option < bridge.Item > > ()
     let items = array.push(array.push(empty_items, Some(bridge.Item {
-        wide: 9007199254740993,
-        small: -2147483648,
-        label: "è",
-        mark: bridge.Mark.Named(bridge.Details {title: Some("è")}),
-    })), None)
-    let buckets = map.insert(map.empty<String, Array<Option<bridge.Item>>>(), "è", items)
-    return bridge.Payload {buckets: buckets, note: None, empty: array.empty<Bool>(), labels: map.empty<String, String>()}
+                    wide: 9007199254740993,
+                    small: -2147483648,
+                    label: "è",
+                    mark: bridge.Mark.Named(bridge.Details {title: Some("è")}),
+                })), None)
+    let buckets = map.insert(map.empty < String, Array < Option < bridge.Item > > > (), "è", items)
+    return bridge.Payload {buckets: buckets, note: None, empty: array.empty < Bool > (), labels: map.empty < String, String > ()}
 }
 
 fn valid_mark(mark: bridge.Mark) -> Bool {
@@ -42,7 +42,7 @@ fn valid(value: bridge.Payload) -> Bool {
     }
 }
 
-fn valid_items(items: Array<Option<bridge.Item>>) -> Bool {
+fn valid_items(items: Array < Option < bridge.Item > >) -> Bool {
     let tail = match array.get(items, 1) {
         Some(None) => array.len(items) == 2,
         _ => false,
@@ -58,7 +58,7 @@ fn codec_round_trip(value: bridge.Payload) -> Bool {
         Ok(body) => body,
         Err(_) => "",
     }
-    return match json.decode_service_request<bridge.Payload>(encoded) {
+    return match json.decode_service_request < bridge.Payload > (encoded) {
         Ok(decoded) => valid(decoded),
         Err(_) => false,
     }
