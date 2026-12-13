@@ -1,0 +1,45 @@
+import std.array
+import std.io
+import std.sql
+import std.sqlite
+
+fn parameters(id: Int, score: Int) -> Array < SqlValue > {
+    let empty: Array < SqlValue > = array.empty()
+    let key = array.push(empty, sql.int_value(id))
+    return array.push(key, sql.int_value(score))
+}
+
+fn demo() -> Result < Unit, DbError > effects [Console, Database, FileRead, FileWrite] {
+    using database = sqlite.open_readwrite("./data/prepared-demo.sqlite")?
+    let empty: Array < SqlValue > = array.empty()
+    let _created = sqlite.execute(database, "CREATE TABLE IF NOT EXISTS scores (id INTEGER PRIMARY KEY, score INTEGER NOT NULL)", empty)?
+    using insert = sqlite.prepare(database, "INSERT OR REPLACE INTO scores (id, score) VALUES (?1, ?2)")?
+
+    let first = parameters(1, 41)
+    let _written = sqlite.statement_execute(insert, first)?
+    let invalid = sqlite.statement_execute(insert, empty)
+    let rejected = match invalid {
+        Err(DbError.Limit) => true,
+        _ => false,
+    }
+    if !rejected {
+        return Err(DbError.TypeMismatch)
+    }
+    io.print("wrong parameter count")
+
+    let second = parameters(2, 42)
+    let _written_again = sqlite.statement_execute(insert, second)?
+    using query = sqlite.prepare(database, "SELECT score FROM scores WHERE id = ?1 AND score >= ?2")?
+    let first_score = sqlite.statement_query_int2(query, 1, 0)?
+    let second_score = sqlite.statement_query_int2(query, 2, 0)?
+    io.print_int(first_score)
+    io.print_int(second_score)
+    return Ok(())
+}
+
+fn main() -> Unit effects [Console, Database, FileRead, FileWrite] {
+    let _reported = match demo() {
+        Ok(_) => (),
+        Err(_) => io.print("statement-error"),
+    }
+}

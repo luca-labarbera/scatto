@@ -177,6 +177,29 @@ const CATALOG: &[Recipe] = &[
         }
     ),
     example!(
+        "http/post-json",
+        "http-post-json",
+        "Send JSON with an HTTPS POST and decode the reply",
+        "invia una richiesta json con post https",
+        "Encode a typed request, send it with Content-Type application/json, and decode the bounded reply. Supply your HTTPS endpoint and declare its origin in the manifest.",
+        "http https post json request requests content reply serialize encode decode api typed body bounded richiesta richieste inviare invio tipizzata tipizzato serializza rispondi risposta corpo",
+        &["Console", "Env", "Network", "Task"],
+        "caffè \"speciale\"\n\n3\n",
+        Invocation {
+            dependencies: &["scatto-net-adapter"],
+            arguments: &[
+                "run",
+                "--allow",
+                "network",
+                "--allow",
+                "env",
+                "--",
+                "https://example.invalid/json/round-trip"
+            ],
+            fixture: "crates/scatto-conformance/tests/native_http.rs#native_typed_json_post_round_trips_under_gc_stress",
+        }
+    ),
+    example!(
         "json/typed-round-trip",
         "typed-json",
         "Decode and encode typed JSON records",
@@ -205,6 +228,17 @@ const CATALOG: &[Recipe] = &[
         "sqlite sql database local create table insert read write parameter parameters parameterized bind bound query queries select prepared locale dati tabella inserisci leggi scrivi parametri interroga",
         &["Console", "Database", "FileRead", "FileWrite"],
         "42\n",
+        SQLITE_RUN
+    ),
+    example!(
+        "sqlite/prepared-statements",
+        "sqlite-prepared",
+        "Reuse SQLite prepared statements",
+        "riusa statement preparati in sqlite",
+        "Create the data directory first. Prepare the write and read once, bind new values on each call, and reuse the write after a parameter-count error.",
+        "sqlite sql database prepared statement statements prepare prepared-statement reuse reused rebind bind bound parameter parameters query write read insert upsert execute statement_execute statement_query_int2 parametri bindati riutilizza riutilizzare query preparate preparato preparata riuso",
+        &["Console", "Database", "FileRead", "FileWrite"],
+        "wrong parameter count\n41\n42\n",
         SQLITE_RUN
     ),
     example!(
@@ -237,6 +271,16 @@ const CATALOG: &[Recipe] = &[
         "task timeout deadline deadlines async await sleep timer clock cancel cancelled cancellation invalid limite scadenze attesa asincrono asincrona annulla annullare cancellazione gestisci",
         &["Clock", "Console", "Task"],
         "started\nready\ndeadline reached\ninvalid deadline\n"
+    ),
+    example!(
+        "task/try-join",
+        "task-try-join",
+        "Combine two fallible tasks with try_join2",
+        "unisci due task con errore",
+        "Collect two successful values and handle an application error separately from TaskError. A failed child cancels the unfinished sibling.",
+        "task async await join try join2 try_join2 combine fallible tasks children sibling cancel cancellation error result valori risultati combinare combina asincroni asincrone unire unisci annullamento",
+        &["Clock", "Console", "Task"],
+        "42\nlookup missing\n"
     ),
     example!(
         "text/cleanup",

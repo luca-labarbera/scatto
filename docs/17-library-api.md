@@ -462,8 +462,8 @@ the String with `text.to_utf8` and pass those bytes to `http.post` with
 `Content-Type: application/json`. Read the status while the response handle
 is live. `http.body_text` consumes the handle and enforces a response limit
 before `json.decode<Reply>` checks the reply type. The
-[native loopback fixture](../crates/scatto-conformance/tests/fixtures/http-json-post.sctt)
-shows the success path and an invalid reply field.
+[catalog recipe](../examples/extensions/http-post-json/src/main.sctt)
+is tested over native loopback TLS with a valid reply and an invalid field.
 
 Requests dispatch on first poll. Queue wait counts against the timeout.
 Redirects preserve or discard method and body according to status. 301 or

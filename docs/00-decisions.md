@@ -240,6 +240,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D253 | IMPLEMENTED | [ADR 0217](../adr/0217-bundled-html-gzip-and-file-recipes.md) bundles verified projects for CSS selectors, bounded gzip and atomic file replacement. |
 | D254 | IMPLEMENTED | [ADR 0218](../adr/0218-bridge-options-and-nested-enums.md) adds nullable record fields and nested enum payloads to both X3.3 binding profiles. |
 | D260 | IMPLEMENTED | [ADR 0224](../adr/0224-bundled-task-map-and-transaction-recipes.md) bundles verified projects for task deadlines, Map iteration, and SQLite commit and rollback. |
+| D263 | IMPLEMENTED | [ADR 0227](../adr/0227-bundled-post-statement-and-try-join-recipes.md) bundles verified projects for typed HTTPS POST, reusable SQLite statements and fail-fast task joins. |
 
 D064 implementation note: the first slice now also rejects live `using`
 resources across `await`, rejects resource-bearing async payloads, validates

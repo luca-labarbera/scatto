@@ -841,7 +841,7 @@ fn native_typed_json_post_round_trips_under_gc_stress() {
         return;
     };
     assert!(adapter.is_file(), "missing archive {}", adapter.display());
-    let source_template = include_str!("fixtures/http-json-post.sctt");
+    let source = include_str!("../../../examples/extensions/http-post-json/src/main.sctt");
 
     for (label, profile) in [
         ("typed-json-post-debug", CodegenProfile::Debug),
@@ -853,25 +853,23 @@ fn native_typed_json_post_round_trips_under_gc_stress() {
             .url
             .strip_suffix("/ok")
             .expect("test server URL ends with /ok");
-        let source = source_template.replace("__BASE_URL__", origin);
-        let output = compile_and_run_with_profile(
-            &source,
-            &directory,
-            &adapter,
-            &server.ca_path,
-            &[("SCATTO_GC_STRESS", "1")],
-            profile,
-        );
-
-        assert!(
-            output.status.success(),
-            "{label} failed with status {:?}: stdout={:?} stderr={:?}",
-            output.status.code(),
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert_eq!(output.stdout, b"json-post-ok\njson-post-wrong-type-ok\n");
-        assert!(output.stderr.is_empty(), "{label}: {:?}", output.stderr);
+        let executable = compile_http_program(source, &directory, &adapter, profile);
+        for (path, expected) in [
+            ("/json/round-trip", "caffè \"speciale\"\n\n3\n"),
+            ("/json/wrong-type", "/summary/quantity\n"),
+        ] {
+            let mut command = Command::new(&executable);
+            command
+                .env("SCATTO_NET_TEST_CA", &server.ca_path)
+                .env_remove("SCATTO_NET_TEST_TIMEOUT_MS")
+                .env("SCATTO_ENV_ARGS_ALLOWED", "1")
+                .env("SCATTO_GC_STRESS", "1")
+                .arg(format!("{origin}{path}"));
+            let output = run_with_deadline(command, Duration::from_secs(10));
+            assert!(output.status.success(), "{label} {path}: {output:?}");
+            assert_eq!(output.stdout, expected.as_bytes(), "{label} {path}");
+            assert!(output.stderr.is_empty(), "{label} {path}: {output:?}");
+        }
 
         server.stop();
         let requests = server.requests();

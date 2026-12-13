@@ -1,0 +1,50 @@
+import std.io
+import std.task
+import std.time
+
+enum LookupError {
+    Missing,
+    Unavailable,
+}
+
+async fn ready(value: Int) -> Result < Int, LookupError > {
+    return Ok(value)
+}
+
+async fn missing() -> Result < Int, LookupError > {
+    return Err(LookupError.Missing)
+}
+
+async fn delayed() -> Result < Int, LookupError > effects [Clock, Console, Task] {
+    let waited = await time.sleep(5000)
+    let completed = match waited {
+        Ok(_) => true,
+        Err(_) => false,
+    }
+    if !completed {
+        return Err(LookupError.Unavailable)
+    }
+    io.print("late lookup completed")
+    return Ok(1)
+}
+
+fn report(result: Result < Result < (Int, Int), LookupError >, TaskError >) -> Unit effects [Console] {
+    let _reported = match result {
+        Ok(Ok(pair)) => io.print_int(pair.0 + pair.1),
+        Ok(Err(LookupError.Missing)) => io.print("lookup missing"),
+        Ok(Err(LookupError.Unavailable)) => io.print("lookup unavailable"),
+        Err(_) => io.print("task error"),
+    }
+}
+
+async fn main() -> Unit effects [Clock, Console, Task] {
+    let left = ready(20)
+    let right = ready(22)
+    let combined = await task.try_join2(left, right)
+    report(combined)
+
+    let failure = missing()
+    let slow = delayed()
+    let cancelled = await task.try_join2(failure, slow)
+    report(cancelled)
+}

@@ -1,0 +1,132 @@
+import std.array as array
+import std.env as env
+import std.http as http
+import std.io as io
+import std.json as json
+import std.text as text
+
+pub struct RequestItem {
+    pub name: String,
+    pub quantity: Int,
+}
+
+pub struct RequestPayload {
+    pub order_id: U64,
+    pub item: RequestItem,
+    pub note: Option < String >,
+}
+
+pub struct ReplyItem {
+    pub name: String,
+    pub quantity: Int,
+}
+
+pub struct ReplyPayload {
+    pub order_id: U64,
+    pub summary: ReplyItem,
+    pub confirmed: Bool,
+}
+
+enum PostError {
+    Json(JsonError),
+    Http(HttpError),
+}
+
+fn encode_request() -> Result < Bytes, JsonError > {
+    let order_id: U64 = 18446744073709551615
+    let note: Option < String > = None
+    let payload: RequestPayload = RequestPayload {
+        order_id: order_id,
+        item: RequestItem {
+            name: "caffè \"speciale\"\n",
+            quantity: 2,
+        },
+        note: note,
+    }
+    let encoded = json.encode < RequestPayload > (payload)?
+    return Ok(text.to_utf8(encoded))
+}
+
+async fn post_and_decode(
+    url: String,
+    body: Bytes,
+) -> Result < ReplyPayload, PostError > effects [Network, Task] {
+    let content_type = http.header("Content-Type", "application/json")
+    let options = http.with_header(http.options(5000, 0, 4096), content_type)
+    let response_result = await http.post(url, body, options)
+    let response = wrap_response(response_result)?
+    if http.response_status(response) != 200 {
+        http.close(response)
+        return Err(PostError.Http(HttpError.Protocol))
+    }
+
+    let content_types = http.response_header_values(response, "content-type")
+    let response_content_type = match array.get(content_types, 0) {
+        Some(value) => value,
+        None => "",
+    }
+    if response_content_type != "application/json" {
+        http.close(response)
+        return Err(PostError.Http(HttpError.Protocol))
+    }
+
+    let response_body_result = await http.body_text(response, 4096)
+    let response_body = wrap_http(response_body_result)?
+    return decode_reply(json.decode < ReplyPayload > (response_body))
+}
+
+fn wrap_response(result: Result < Response, HttpError >) -> Result < Response, PostError > {
+    return match result {
+        Ok(response) => Ok(response),
+        Err(error) => Err(PostError.Http(error)),
+    }
+}
+
+fn wrap_http(result: Result < String, HttpError >) -> Result < String, PostError > {
+    return match result {
+        Ok(value) => Ok(value),
+        Err(error) => Err(PostError.Http(error)),
+    }
+}
+
+fn decode_reply(result: Result < ReplyPayload, JsonError >) -> Result < ReplyPayload, PostError > {
+    return match result {
+        Ok(reply) => Ok(reply),
+        Err(error) => Err(PostError.Json(error)),
+    }
+}
+
+async fn run(url: String) -> Result < ReplyPayload, PostError > effects [Network, Task] {
+    return match encode_request() {
+        Ok(body) => await post_and_decode(url, body),
+        Err(error) => Err(PostError.Json(error)),
+    }
+}
+
+fn report_reply(reply: ReplyPayload) -> Unit effects [Console] {
+    if reply.order_id != 18446744073709551615 || !reply.confirmed {
+        io.print("unexpected reply")
+        return
+    }
+    io.print(reply.summary.name)
+    io.print_int(reply.summary.quantity)
+}
+
+async fn main() -> Unit effects [Console, Env, Network, Task] {
+    let arguments: Array < String > = env.args()
+    let url = match array.get(arguments, 0) {
+        Some(value) => value,
+        None => "",
+    }
+    if url == "" {
+        io.print("usage: pass an HTTPS URL")
+        return
+    }
+    let outcome = await run(url)
+    let _reported = match outcome {
+        Ok(reply) => report_reply(reply),
+        Err(PostError.Json(JsonError.WrongType(path))) => io.print(path),
+        Err(PostError.Json(_)) => io.print("json-error"),
+        Err(PostError.Http(_)) => io.print("http-error"),
+    }
+}

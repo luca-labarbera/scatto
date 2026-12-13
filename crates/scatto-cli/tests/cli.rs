@@ -3591,9 +3591,12 @@ fn bundled_recipe_programs_compile_and_run_offline() {
         "map/insertion-order",
         "json/typed-round-trip",
         "http/get-timeout",
+        "http/post-json",
         "sqlite/parameterized-query",
+        "sqlite/prepared-statements",
         "sqlite/transactions",
         "task/deadline",
+        "task/try-join",
     ] {
         assert!(entries.iter().any(|entry| entry["id"] == id), "{id}");
     }
@@ -3632,26 +3635,26 @@ fn bundled_recipe_programs_compile_and_run_offline() {
             "{id}: {}",
             String::from_utf8_lossy(&checked.stderr)
         );
-        if id == "http/get-timeout" {
+        let network_recipe = match id {
+            "http/get-timeout" => Some((
+                "crates/scatto-conformance/tests/native_http.rs#bundled_http_recipe_handles_success_and_timeout",
+                "https://example.com/",
+            )),
+            "http/post-json" => Some((
+                "crates/scatto-conformance/tests/native_http.rs#native_typed_json_post_round_trips_under_gc_stress",
+                "https://example.invalid/json/round-trip",
+            )),
+            _ => None,
+        };
+        if let Some((fixture, url)) = network_recipe {
             assert_eq!(
                 row["dependencies"],
                 serde_json::json!(["scatto-net-adapter"])
             );
-            assert_eq!(
-                row["verification"]["fixture"],
-                "crates/scatto-conformance/tests/native_http.rs#bundled_http_recipe_handles_success_and_timeout"
-            );
+            assert_eq!(row["verification"]["fixture"], fixture);
             assert_eq!(
                 arguments,
-                [
-                    "run",
-                    "--allow",
-                    "network",
-                    "--allow",
-                    "env",
-                    "--",
-                    "https://example.com/"
-                ]
+                ["run", "--allow", "network", "--allow", "env", "--", url]
             );
             if let Some(adapter) = std::env::var_os("SCATTO_NET_ADAPTER_ARCHIVE") {
                 let run = project.command_with_os_env(
@@ -3671,7 +3674,7 @@ fn bundled_recipe_programs_compile_and_run_offline() {
         let mut environment = vec![("SCATTO_GC_STRESS", "1".into())];
         let mut runs = 1;
         let expected_dependencies: &[&str] = match id {
-            "sqlite/parameterized-query" | "sqlite/transactions" => {
+            "sqlite/parameterized-query" | "sqlite/prepared-statements" | "sqlite/transactions" => {
                 fs::create_dir(project.root.join("data")).unwrap();
                 environment.push((
                     "SCATTO_SQLITE_ADAPTER_ARCHIVE",
@@ -3761,6 +3764,9 @@ fn bundled_recipe_programs_compile_and_run_offline() {
             }
             "sqlite/parameterized-query" => {
                 assert!(project.root.join("data/scores.sqlite").is_file());
+            }
+            "sqlite/prepared-statements" => {
+                assert!(project.root.join("data/prepared-demo.sqlite").is_file());
             }
             "sqlite/transactions" => {
                 assert!(project.root.join("data/transaction-demo.sqlite").is_file());
@@ -4112,6 +4118,12 @@ fn mcp_stdio_exposes_only_implemented_read_only_tools() {
                 serde_json::json!({"id": "sqlite/transactions"}),
                 &["recipes", "show", "sqlite/transactions", "--json"][..],
                 Some("sqlite/transactions"),
+                true,
+            ),
+            (
+                serde_json::json!({"id": "http/post-json"}),
+                &["recipes", "show", "http/post-json", "--json"][..],
+                Some("http/post-json"),
                 true,
             ),
             (
@@ -6521,6 +6533,7 @@ fn unified_search_and_ask_cite_only_matching_verified_recipes() {
         ("TASK/CONFIGURED-DELAY", "task/configured-delay"),
         ("ripulisci riga log", "text/cleanup"),
         ("typed json", "json/typed-round-trip"),
+        ("json tipizzato", "json/typed-round-trip"),
         (
             "decodifica e codifica json tipizzato",
             "json/typed-round-trip",
@@ -6543,6 +6556,15 @@ fn unified_search_and_ask_cite_only_matching_verified_recipes() {
             "sqlite/transactions",
         ),
         ("task timeout", "task/deadline"),
+        ("http typed json post", "http/post-json"),
+        ("invia json tipizzato con post https", "http/post-json"),
+        ("sqlite prepared statements", "sqlite/prepared-statements"),
+        (
+            "riusa statement preparati in sqlite",
+            "sqlite/prepared-statements",
+        ),
+        ("task try join", "task/try-join"),
+        ("unisci due task con errore", "task/try-join"),
         ("imposta una scadenza per un task", "task/deadline"),
     ] {
         let report = project.command_at(
@@ -6569,7 +6591,7 @@ fn unified_search_and_ask_cite_only_matching_verified_recipes() {
             let shown: Value = serde_json::from_slice(&shown.stdout).unwrap();
             let recipe = &shown["recipes"][0];
             assert_eq!(report["status"], "ok");
-            assert_eq!(result["id"], format!("recipe:{id}"));
+            assert_eq!(result["id"], format!("recipe:{id}"), "query {query:?}");
             assert_eq!(result["kind"], "recipe");
             assert_eq!(result["availability"], "available");
             assert_eq!(result["version"], shown["compiler_version"]);

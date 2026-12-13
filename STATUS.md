@@ -1405,7 +1405,7 @@ for both supported targets and runs their smoke checks from each extracted toolc
 ## X3.13 typed JSON POST over loopback HTTPS
 
 `6d240d5` closes the X3.13 application gate. The
-[source fixture](crates/scatto-conformance/tests/fixtures/http-json-post.sctt)
+[source fixture](examples/extensions/http-post-json/src/main.sctt)
 builds the request as a typed record, sends `text.to_utf8(json.encode<T>(...))`
 as the POST body, consumes the bounded HTTPS response and calls
 `json.decode<ReplyPayload>`. The Rust TLS fixture checks the method, path,
