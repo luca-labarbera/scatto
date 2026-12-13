@@ -185,6 +185,49 @@ python3 -B tools/scatto-formatter/test_parity.py -v
 python3 scripts/check_markdown_links.py
 ```
 
+### Start token export during renderer launch
+
+`b89f8b0` opens both ends of the private FIFO before launching the
+renderer. The token producer can start immediately. The CLI keeps the
+FIFO open until the renderer replies `ready`. The output reader requires
+the same completion markers and successful exit before publishing changes.
+
+Twenty-four interleaved warm `fmt --check` invocations per engine on
+Apple M4 Pro used the same project files and compared exit status, stdout
+and stderr with Rust. Both write engines produced identical source bytes.
+The elapsed medians are below. [Raw timing, CPU and peak RSS samples](benches/raw/formatter-fifo-startup-2026-12-13.json)
+
+| Project | Rust | Previous Scatto | Updated Scatto |
+|---|---:|---:|---:|
+| 1 clean file, 1,020 B | 3.68 ms | 5.88 ms | 5.68 ms |
+| 32 clean files, 32,640 B | 5.56 ms | 7.94 ms | 6.95 ms |
+| Dense, 1.96 MB | 58.25 ms | 41.22 ms | 37.91 ms |
+| Long dense, 4.43 MB | 64.71 ms | 51.70 ms | 48.50 ms |
+| Canonical, 1.59 MB | 46.91 ms | 27.68 ms | 24.93 ms |
+
+The 4.43 MB case used 60.17 ms and 60.20 ms of CPU before and after the
+change, including the renderer. Its median CLI peak RSS was 63.05 MiB
+before and 61.23 MiB after. The renderer peak was 7.34 MiB in both samples.
+The automatic choice still uses Rust below 512 KiB. At 520 small clean
+files Scatto saves elapsed time and uses approximately 16% more CPU
+than Rust.
+
+On macOS arm64, the workspace passed 1,514 tests with 45 ignored.
+The 5 project tests and 13 standalone tests passed on macOS and OrbStack
+Linux amd64. A macOS project of 120 tracked sources under renderer GC
+stress returned the same check output and formatted bytes as Rust.
+Both engines rejected the same two malformed inputs separately.
+Extracted-toolchain smoke passed on both platforms. The Linux smoke
+package used the debug host compiler.
+
+```sh
+./scripts/cargo fmt --all -- --check
+./scripts/cargo clippy --locked --offline --workspace --all-targets -- -D warnings
+./scripts/cargo test --locked --offline --workspace --all-targets --no-fail-fast
+python3 -B tools/scatto-formatter/test_project.py
+python3 -B tools/scatto-formatter/test_parity.py
+```
+
 ## Fixed-size edit batches in the Scatto formatter prototype
 
 The [Scatto renderer](tools/scatto-formatter/src/main.sctt) now packs 16
