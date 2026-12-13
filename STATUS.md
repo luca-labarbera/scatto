@@ -128,6 +128,63 @@ The same two tests passed with Cargo in the SSD-backed OrbStack
 `linux/amd64` container using Rust 1.97.1 and no external network. Direct
 Map iteration and integer ranges remain open in BE-03.
 
+## Native project formatting with Scatto
+
+`5fe1568` integrates the [Scatto renderer](tools/scatto-formatter/README.md)
+with the existing project formatter. The CLI runs one renderer for the
+project and keeps source discovery, parsing, diagnostics and replacement in
+Rust. A private FIFO carries bounded token frames. The CLI verifies each
+edit and requires the project terminator, EOF and successful process exit
+before writing. The release workflow builds the renderer with the host
+compiler, packages it beside the CLI and checks the extracted formatter
+against the built-in engine.
+
+The default uses the bundled renderer from 512 KiB of normalized project
+sources. Smaller projects and installations without the renderer use Rust.
+The explicit `--engine scatto` and `--engine rust` options select a layout
+engine at any size. If the 64 MiB output bound is exceeded the CLI discards
+staged changes and replays the original VFS snapshots through Rust.
+
+Twelve warm rotating `fmt --check` invocations per engine on Apple M4 Pro,
+with a fresh CLI process per invocation, produced the following median
+elapsed times. [Raw CPU, elapsed and memory samples](benches/raw/formatter-native-cli-2026-12-13.json)
+
+| Project | Forced Rust | Forced Scatto | Default |
+|---|---:|---:|---:|
+| 1 clean file, 1,020 B | 4.39 ms | 7.41 ms | 4.40 ms |
+| 32 clean files, 32,640 B | 6.03 ms | 8.80 ms | 5.90 ms |
+| 128 clean files, 130,560 B | 11.21 ms | 13.54 ms | 11.52 ms |
+| Dense, 1.96 MB | 59.54 ms | 41.56 ms | 41.65 ms |
+| Long dense, 4.43 MB | 64.58 ms | 51.75 ms | 52.37 ms |
+| Nested dense, 1.27 MB | 44.45 ms | 34.61 ms | 34.75 ms |
+| Canonical, 1.59 MB | 46.95 ms | 28.00 ms | 28.06 ms |
+| Nested canonical, 2.33 MB | 46.56 ms | 31.45 ms | 32.11 ms |
+
+All four project tests and 13 standalone tests passed on macOS arm64 and
+OrbStack Linux x86_64. The project tests cover one renderer for 32 files,
+ordered check output, permissions, symlink rejection, syntax diagnostics,
+incomplete streams, missing renderers and an 840,899-byte input expanding
+to 68,906,902 bytes. Both engines produced the same hash on that input.
+The existing loader rejects files larger than 16 MiB on a subsequent run.
+Both engines in the extracted macOS toolchain agreed across 120 tracked
+sources and rejected the same two malformed inputs. A separate run
+formatted the same 120 files as one project using one renderer with GC
+stress, including 52 files with changes. Both `--check` and write output
+matched Rust. Extracted toolchain smoke tests passed on macOS and Linux
+(the Linux package used a debug host compiler). The macOS workspace run
+passed 1,514 tests with 45 ignored. Clippy, release asset staging, installer
+tests and Markdown links passed.
+
+```sh
+./scripts/cargo fmt --all -- --check
+./scripts/cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+./scripts/cargo test --locked --offline -p scatto-release
+./scripts/cargo test --workspace --all-targets --locked --offline --no-fail-fast
+python3 -B tools/scatto-formatter/test_project.py -v
+python3 -B tools/scatto-formatter/test_parity.py -v
+python3 scripts/check_markdown_links.py
+```
+
 ## Fixed-size edit batches in the Scatto formatter prototype
 
 The [Scatto renderer](tools/scatto-formatter/src/main.sctt) now packs 16
