@@ -1,5 +1,41 @@
 # Implementation status
 
+## X2.3 POST, prepared statement and task join recipes (D263 / ADR 0227)
+
+`7d73629` takes the verified catalog to sixteen projects with
+[typed HTTPS POST](examples/extensions/http-post-json/src/main.sctt),
+[prepared SQLite statements](examples/extensions/sqlite-prepared/src/main.sctt),
+and [fail-fast task joins](examples/extensions/task-try-join/src/main.sctt).
+The HTTPS fixture now compiles and runs the same source the catalog returns.
+It checks the serialized request bytes and the reply in Debug and Release,
+including the wrong field type at `/summary/quantity`.
+
+On emulated Linux amd64 with Rust 1.97.1, the three projects were restored
+from `scatto recipes show ID --json` on the SSD. They passed Scatto format
+checks, `check --offline`, native execution under GC stress, and English
+and Italian search and ask. Native linking used GNU gold. The OrbStack
+container ran with networking disabled and the HTTPS fixture used loopback
+TLS. The SQLite project ran twice against the same database. A separate
+read-only query found exactly `(1, 41)` and `(2, 42)`. The task output
+contained the successful sum and the application error for the failed child.
+
+On macOS arm64, the workspace run on base `c1cf9d4` passed the catalog
+replay, the Debug and Release TLS fixture, and all test targets except
+one CLI relevance assertion. The generic typed JSON query tied with the
+new POST recipe and ranked it first. The revised POST title and alias
+made the HTTPS use case explicit. A Linux replay of the rankings and the
+nine macOS search and MCP tests then passed, with 60/60 on the existing
+relevance fixture. Workspace Clippy, Rust formatting, Scatto formatting
+of the three projects and Markdown link checks passed.
+
+```sh
+./scripts/cargo fmt --all -- --check
+./scripts/cargo clippy --locked --offline --workspace --all-targets -- -D warnings
+./scripts/cargo test --locked --offline --workspace --all-targets --no-fail-fast -- --test-threads=3
+./scripts/cargo test --locked --offline -p scatto-cli --test cli -- --test-threads=2 --show-output unified_search mcp_stdio_exposes_only_implemented_read_only_tools
+python3 scripts/check_markdown_links.py
+```
+
 ## X3.3 — Local bridge timing baseline
 
 The [local bridge benchmark](benches/opt/local_bridge/README.md) runs the
@@ -1412,8 +1448,8 @@ as the POST body, consumes the bounded HTTPS response and calls
 Content-Type, framing and exact UTF-8 bytes for both requests. The payload
 includes a `U64` maximum value, an escaped Unicode string and an explicit
 `null`. The success reply has a different shape and a different quantity.
-The negative reply carries a string in `/summary/quantity`. The Scatto
-program requires `JsonError.WrongType` at that exact path.
+The negative reply carries a string in `/summary/quantity`. The conformance
+check requires `JsonError.WrongType` at that exact path.
 
 `native_typed_json_post_round_trips_under_gc_stress` passed in Debug and
 Release with `SCATTO_GC_STRESS=1` on macOS arm64 and on Linux x86_64 emulated
