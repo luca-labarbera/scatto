@@ -83,12 +83,16 @@ Try `scatto ask "come leggo gli argomenti da riga di comando?"`.
 | `html/css-select` | `scatto run` prints the text and URLs of matching links from an embedded page and reports the byte offset of an unsupported selector. |
 | `json/typed-round-trip` | `scatto run` decodes and encodes a typed record and checks a wrong-type error at `/id`. |
 | `http/get-timeout` | Install the Scatto network adapter, then run `scatto run --allow network --allow env -- https://example.com/`. Use a reachable HTTPS endpoint and update the manifest's network declaration for another origin. The local fixture tests HTTP 200 and a stalled response over TLS. |
+| `map/insertion-order` | `scatto run` prints the original iteration snapshot in insertion order, then lists the keys after removal. |
 | `sqlite/parameterized-query` | Install the Scatto SQLite adapter and create `data/` in the project. Run `scatto run --allow filesystem_read --allow filesystem_write` to write and read a bound score in `data/scores.sqlite`. |
+| `sqlite/transactions` | Install the Scatto SQLite adapter and create `data/`. Run `scatto run --allow filesystem_read --allow filesystem_write` to observe which row persists after commit and scope rollback in `data/transaction-demo.sqlite`. |
+| `task/deadline` | `scatto run` handles successful completion, an expired deadline and an invalid timeout. |
 
 Use `scatto recipes show ID --json` or MCP `scatto_recipe` with the exact ID
 to retrieve the project, adapter requirements and arguments. For local fixture
-details, see the [JSON, HTTPS and SQLite checks](../../adr/0208-bundled-json-http-sqlite-recipes.md)
-and the [HTML, gzip and file checks](../../adr/0217-bundled-html-gzip-and-file-recipes.md).
+details, see the [JSON, HTTPS and SQLite checks](../../adr/0208-bundled-json-http-sqlite-recipes.md),
+the [HTML, gzip and file checks](../../adr/0217-bundled-html-gzip-and-file-recipes.md),
+and the [task, map and transaction checks](../../adr/0224-bundled-task-map-and-transaction-recipes.md).
 
 ## Acceptance
 

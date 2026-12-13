@@ -3588,9 +3588,12 @@ fn bundled_recipe_programs_compile_and_run_offline() {
         "compress/gzip-round-trip",
         "files/atomic-write",
         "html/css-select",
+        "map/insertion-order",
         "json/typed-round-trip",
         "http/get-timeout",
         "sqlite/parameterized-query",
+        "sqlite/transactions",
+        "task/deadline",
     ] {
         assert!(entries.iter().any(|entry| entry["id"] == id), "{id}");
     }
@@ -3668,7 +3671,7 @@ fn bundled_recipe_programs_compile_and_run_offline() {
         let mut environment = vec![("SCATTO_GC_STRESS", "1".into())];
         let mut runs = 1;
         let expected_dependencies: &[&str] = match id {
-            "sqlite/parameterized-query" => {
+            "sqlite/parameterized-query" | "sqlite/transactions" => {
                 fs::create_dir(project.root.join("data")).unwrap();
                 environment.push((
                     "SCATTO_SQLITE_ADAPTER_ARCHIVE",
@@ -3758,6 +3761,9 @@ fn bundled_recipe_programs_compile_and_run_offline() {
             }
             "sqlite/parameterized-query" => {
                 assert!(project.root.join("data/scores.sqlite").is_file());
+            }
+            "sqlite/transactions" => {
+                assert!(project.root.join("data/transaction-demo.sqlite").is_file());
             }
             _ => {}
         }
@@ -4100,6 +4106,12 @@ fn mcp_stdio_exposes_only_implemented_read_only_tools() {
                 serde_json::json!({"id": "text/cleanup"}),
                 &["recipes", "show", "text/cleanup", "--json"][..],
                 Some("text/cleanup"),
+                true,
+            ),
+            (
+                serde_json::json!({"id": "sqlite/transactions"}),
+                &["recipes", "show", "sqlite/transactions", "--json"][..],
+                Some("sqlite/transactions"),
                 true,
             ),
             (
@@ -6520,6 +6532,18 @@ fn unified_search_and_ask_cite_only_matching_verified_recipes() {
             "sqlite/parameterized-query",
         ),
         ("parameterized sqlite query", "sqlite/parameterized-query"),
+        ("map insertion order", "map/insertion-order"),
+        (
+            "itera una mappa in ordine di inserimento",
+            "map/insertion-order",
+        ),
+        ("sqlite commit rollback", "sqlite/transactions"),
+        (
+            "gestisci commit e rollback delle transazioni sqlite",
+            "sqlite/transactions",
+        ),
+        ("task timeout", "task/deadline"),
+        ("imposta una scadenza per un task", "task/deadline"),
     ] {
         let report = project.command_at(
             &outside,

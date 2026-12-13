@@ -35,6 +35,18 @@ const LOCAL_RUN: Invocation = Invocation {
     fixture: LOCAL_FIXTURE,
 };
 
+const SQLITE_RUN: Invocation = Invocation {
+    dependencies: &["scatto-sqlite-adapter"],
+    arguments: &[
+        "run",
+        "--allow",
+        "filesystem_read",
+        "--allow",
+        "filesystem_write",
+    ],
+    ..LOCAL_RUN
+};
+
 impl Recipe {
     pub(crate) fn verification_fixture(&self) -> &'static str {
         self.invocation.fixture
@@ -175,6 +187,16 @@ const CATALOG: &[Recipe] = &[
         "typed-json-ok\n"
     ),
     example!(
+        "map/insertion-order",
+        "map-insertion-order",
+        "Iterate a map in insertion order",
+        "itera una mappa in ordine di inserimento",
+        "Iterate key/value pairs in insertion order. Replacing a key preserves its position, and rebinding the map keeps the current loop on its original snapshot.",
+        "map maps dictionary hashmap insertion order iterate iteration loop key keys value values pairs replacement snapshot mappa dizionario chiave chiavi valori iterare scorrere ordinare aggiornare sostituire",
+        &["Console"],
+        "Roma\n9\nMilano\n2\nTorino\n3\nkeys after removal\nRoma\nMilano\n"
+    ),
+    example!(
         "sqlite/parameterized-query",
         "sqlite-parameterized",
         "Write and query SQLite with bound parameters",
@@ -183,17 +205,18 @@ const CATALOG: &[Recipe] = &[
         "sqlite sql database local create table insert read write parameter parameters parameterized bind bound query queries select prepared locale dati tabella inserisci leggi scrivi parametri interroga",
         &["Console", "Database", "FileRead", "FileWrite"],
         "42\n",
-        Invocation {
-            dependencies: &["scatto-sqlite-adapter"],
-            arguments: &[
-                "run",
-                "--allow",
-                "filesystem_read",
-                "--allow",
-                "filesystem_write"
-            ],
-            fixture: LOCAL_FIXTURE,
-        }
+        SQLITE_RUN
+    ),
+    example!(
+        "sqlite/transactions",
+        "sqlite-transaction",
+        "Commit and roll back a SQLite transaction",
+        "gestisci commit e rollback delle transazioni sqlite",
+        "Create the data directory first. Commit one insert, roll back another on scope exit, and reopen the database to confirm what persisted.",
+        "sqlite database sql transaction transactions commit committed rollback back begin scope persistence atomic transazione transazioni conferma annulla annullamento persistente",
+        &["Console", "Database", "FileRead", "FileWrite"],
+        "committed\n1\nrolled back\n0\n",
+        SQLITE_RUN
     ),
     example!(
         "task/configured-delay",
@@ -204,6 +227,16 @@ const CATALOG: &[Recipe] = &[
         "sleep wait delay timer monotonic async task await timeout toml configured aspetta attendi attesa asincrona configurata ritardo orologio",
         &["Clock", "Console", "Task"],
         "configured-delay-ok\n"
+    ),
+    example!(
+        "task/deadline",
+        "task-deadline",
+        "Set a deadline and handle a task timeout",
+        "imposta una scadenza per un task",
+        "Await a result with a deadline, handle timeout for a sleeping child, and check that an invalid deadline leaves its child unstarted.",
+        "task timeout deadline deadlines async await sleep timer clock cancel cancelled cancellation invalid limite scadenze attesa asincrono asincrona annulla annullare cancellazione gestisci",
+        &["Clock", "Console", "Task"],
+        "started\nready\ndeadline reached\ninvalid deadline\n"
     ),
     example!(
         "text/cleanup",

@@ -1,0 +1,23 @@
+import std.io
+import std.map
+
+fn main() -> Unit effects [Console] {
+    let empty: Map < String, Int > = map.empty()
+    let first = map.insert(empty, "Roma", 1)
+    let second = map.insert(first, "Milano", 2)
+    let mut scores = map.insert(second, "Torino", 3)
+    scores = map.insert(scores, "Roma", 9)
+
+    for entry in scores {
+        if entry.0 == "Roma" {
+            scores = map.remove(scores, "Torino")
+        }
+        io.print(entry.0)
+        io.print_int(entry.1)
+    }
+
+    io.print("keys after removal")
+    for entry in scores {
+        io.print(entry.0)
+    }
+}

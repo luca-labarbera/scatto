@@ -1,0 +1,41 @@
+import std.io
+import std.task
+import std.time
+
+async fn ready() -> String effects [Console] {
+    io.print("started")
+    return "ready"
+}
+
+async fn delayed() -> String effects [Clock, Task] {
+    let slept = await time.sleep(5000)
+    return match slept {
+        Ok(_) => "finished late",
+        Err(_) => "sleep failed",
+    }
+}
+
+fn report(result: Result < String, TaskError >) -> Unit effects [Console] {
+    let message = match result {
+        Ok(value) => value,
+        Err(TaskError.Timeout) => "deadline reached",
+        Err(TaskError.InvalidTimeout) => "invalid deadline",
+        Err(TaskError.Cancelled) => "cancelled",
+        Err(TaskError.Limit) => "task limit",
+    }
+    io.print(message)
+}
+
+async fn main() -> Unit effects [Clock, Console, Task] {
+    let ready_task = ready()
+    let completed = await task.timeout(ready_task, 5000)
+    report(completed)
+
+    let delayed_task = delayed()
+    let expired = await task.timeout(delayed_task, 20)
+    report(expired)
+
+    let invalid_task = ready()
+    let invalid = await task.timeout(invalid_task, -1)
+    report(invalid)
+}

@@ -1,0 +1,58 @@
+import std.array
+import std.io
+import std.sql
+import std.sqlite
+
+fn id_parameters(id: Int) -> Array < SqlValue > {
+    let empty: Array < SqlValue > = array.empty()
+    return array.push(empty, sql.int_value(id))
+}
+
+fn rollback_with_error(transaction: Transaction, error: DbError) -> Result < Unit, DbError > effects [Database, FileRead, FileWrite] {
+    let _rolled_back = sqlite.rollback(transaction)?
+    return Err(error)
+}
+
+fn write_committed(path: String) -> Result < Unit, DbError > effects [Database, FileRead, FileWrite] {
+    using database = sqlite.open_readwrite(path)?
+    let empty: Array < SqlValue > = array.empty()
+    let _created = sqlite.execute(database, "CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY)", empty)?
+    let transaction = sqlite.begin(database)?
+    let written = sqlite.execute(database, "INSERT OR REPLACE INTO events (id) VALUES (?1)", id_parameters(1))
+    return match written {
+        Ok(_) => sqlite.commit(transaction),
+        Err(error) => rollback_with_error(transaction, error),
+    }
+}
+
+fn write_then_rollback(path: String) -> Result < Unit, DbError > effects [Database, FileRead, FileWrite] {
+    using database = sqlite.open_readwrite(path)?
+    using _transaction = sqlite.begin(database)?
+    let parameters = id_parameters(2)
+    let _written = sqlite.execute(database, "INSERT OR REPLACE INTO events (id) VALUES (?1)", parameters)?
+    let visible = sqlite.query_int(database, "SELECT count(*) FROM events WHERE id = ?1", parameters)?
+    if visible != 1 {
+        return Err(DbError.TypeMismatch)
+    }
+    return Ok(())
+}
+
+fn demo(path: String) -> Result < Unit, DbError > effects [Console, Database, FileRead, FileWrite] {
+    let _committed = write_committed(path)?
+    let _rolled_back = write_then_rollback(path)?
+    using database = sqlite.open_readonly(path)?
+    let committed = sqlite.query_int(database, "SELECT count(*) FROM events WHERE id = ?1", id_parameters(1))?
+    let rolled_back = sqlite.query_int(database, "SELECT count(*) FROM events WHERE id = ?1", id_parameters(2))?
+    io.print("committed")
+    io.print_int(committed)
+    io.print("rolled back")
+    io.print_int(rolled_back)
+    return Ok(())
+}
+
+fn main() -> Unit effects [Console, Database, FileRead, FileWrite] {
+    let _reported = match demo("./data/transaction-demo.sqlite") {
+        Ok(_) => (),
+        Err(_) => io.print("transaction-error"),
+    }
+}
