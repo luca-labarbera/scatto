@@ -1,5 +1,36 @@
 # Implementation status
 
+## X3.3 — Composite fields in the local bridge (D249 / ADR 0213)
+
+`ece60f6` combines the [composite IDL](adr/0213-composite-local-bridge-fields.md)
+with the nullable fields and nested enums already on `main`. Arrays,
+String-keyed maps and named inline records compose in the four binding
+outputs, including inside enum payloads. Go rejects malformed nested shapes,
+duplicate object keys and invalid scalar values before dispatch. Existing
+framing and runtime ABI are unchanged.
+
+The bidirectional fixture includes explicit nulls, empty collections, an
+optional UTF-8 field, tagged enum payloads and exact I32 and I64 values. It
+also checks nested declaration conflicts, reserved names and payload limits.
+On macOS arm64 with Rust 1.97.1 and Go 1.26.1, the seven existing
+process-bridge checks passed on the combined implementation. The updated
+composite fixture passed separately at `200568f`. On Linux x86_64 emulated
+by OrbStack with networking disabled, the same committed fixture passed
+with the same toolchains. Targeted Clippy, Rust and Go format checks,
+Markdown links and Git whitespace checks passed.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-cli --test process_bridge bridge_ -- --test-threads=1
+./scripts/cargo test --locked --offline -p scatto-cli --test process_bridge bridge_compounds_round_trip_in_both_directions_offline -- --exact
+./scripts/cargo clippy --locked --offline -p scatto-contracts --lib -- -D warnings
+./scripts/cargo fmt --all -- --check
+gofmt -l crates/scatto-cli/tests/fixtures/bridge-compound/*.go
+python3 scripts/check_markdown_links.py
+cargo test --locked --offline -p scatto-cli --test process_bridge bridge_compounds_round_trip_in_both_directions_offline -- --exact
+```
+
+Recursive references and performance evidence remain open.
+
 ## X2.3 HTML, gzip and file recipes (D253 / ADR 0217)
 
 `ccd3a86` brings the verified catalog to ten recipes. The new projects
