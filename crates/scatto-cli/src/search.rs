@@ -337,7 +337,7 @@ impl RetrievalReport {
     pub(crate) fn into_bounded_json(mut self) -> Result<String, String> {
         let mut json = serde_json::to_string(&self.to_json())
             .map_err(|error| format!("cannot serialize search report: {error}"))?;
-        while json.len() > crate::semantic::MAX_SEMANTIC_BYTES && !self.results.is_empty() {
+        while json.len() > crate::semantic::MAX_SEMANTIC_BYTES && self.results.len() > 1 {
             self.results.pop();
             self.truncated = true;
             json = serde_json::to_string(&self.to_json())
@@ -1026,6 +1026,38 @@ mod tests {
         assert!(!results.is_empty());
         assert!(results.len() < 50);
     }
+
+    #[test]
+    fn bounded_json_rejects_a_page_when_the_first_result_cannot_fit() {
+        let report = RetrievalReport {
+            query: "ledger".to_owned(),
+            revision: Some("revision".to_owned()),
+            status: "ok",
+            results: vec![SearchItem {
+                id: "math::math.lib::fn::ledger".to_owned(),
+                kind: "api",
+                title: "math.lib::ledger".to_owned(),
+                summary: "Read a ledger.".to_owned(),
+                source_ref: "package:scatto-labs/math@0.2.3/src/lib.sctt:2".to_owned(),
+                version: "0.2.3".to_owned(),
+                availability: "available".to_owned(),
+                signature: Some("x".repeat(crate::semantic::MAX_SEMANTIC_BYTES)),
+                effects: Vec::new(),
+                verified_fixture: None,
+                score: 160,
+            }],
+            truncated: false,
+            offset: 0,
+            cursor_fingerprint: 0,
+            emit_next_cursor: false,
+            warnings: Vec::new(),
+        };
+        assert_eq!(
+            report.into_bounded_json().unwrap_err(),
+            "search report exceeds the 65536-byte response limit"
+        );
+    }
+
     #[test]
     fn bounded_ask_truncates_and_preserves_a_truthful_status() {
         let mut report = RetrievalReport {
