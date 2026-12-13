@@ -1,5 +1,29 @@
 # Implementation status
 
+## X3.3 exact I32 bridge fields (D247 / ADR 0211)
+
+`63765c0` adds [I32 fields](adr/0211-bridge-i32-fields.md) to generated
+Scatto clients and Go workers. The Go worker accepts exact integral JSON
+numbers within the signed 32-bit range, including decimal and exponent
+forms, and rejects invalid values before dispatch. The offline example
+returns the minimum signed I32 and an I64 beyond the exact JavaScript
+integer range in the same record.
+
+On macOS arm64 with Rust 1.97.1 and Go 1.26.1, the five process bridge
+integration tests and targeted Clippy passed. Rust formatting, Go fixture
+formatting and Markdown links passed. On emulated Linux x86_64 via
+OrbStack with the same toolchains, the two binding tests passed offline
+from the committed SSD snapshot.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-cli --test process_bridge bridge_ -- --test-threads=1
+./scripts/cargo clippy --locked --offline -p scatto-contracts --lib -- -D warnings
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+cargo test --locked --offline -p scatto-cli --test process_bridge bridge_idl_regeneration_is_deterministic_and_preserves_edits -- --exact
+cargo test --locked --offline -p scatto-cli --test process_bridge bridge_generated_scatto_client_calls_the_go_worker_offline -- --exact
+```
+
 ## X2.3 CLI arguments and temporary string arrays (D245 / ADR 0209)
 
 `8a75660` adds [cli/arguments](examples/extensions/cli-arguments/src/main.sctt)
