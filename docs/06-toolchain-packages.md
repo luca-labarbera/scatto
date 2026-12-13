@@ -311,8 +311,8 @@ the shared diagnostic registry, and the verified recipe catalog under ADRs
 API results use the checked revision of the project and its installed locked
 dependencies. Without a project the revision is `null`. Dependency matches
 include the locked version and a package-relative source reference.
-Search reports an incomplete snapshot on cache errors and leaves the cache
-available for explicit inspection or repair.
+Search reports an incomplete snapshot on cache errors. Use the explicit
+`scatto fetch` workflow to restore missing or corrupt package entries.
 JSON pagination uses a bounded cursor tied to the query, limit, compiler
 version, checked API revision and full ordered result projection; human search,
 `ask` and MCP keep first-page behavior.

@@ -1,5 +1,48 @@
 # Implementation status
 
+## M5.2 and X2.1–X2.3 — Locked dependency API discovery (D255 / ADR 0219)
+
+At `1f09fa9`, CLI and MCP search and ask include public functions and types
+from the installed lock graph. They reuse the checked workspace revision and
+cite the exact package version and source line. The semantic ID resolves in
+`scatto inspect`. When a package leaves the locked graph, the next search
+omits its hits and MCP rejects the previous revision. The
+[decision](adr/0219-locked-dependency-api-discovery.md) also covers read-only
+cache verification and the MCP response bound.
+
+The CLI and MCP fixtures check a nested package type, private visibility,
+local and dependency modules sharing a namespace, and corrupt and missing
+package cache entries. A separate local macOS smoke fetched
+`scatto-crawler-store`, made the registry unavailable and resolved
+`scatto_crawler.lib::retry_defaults` from its installed transitive dependency.
+Search and check reported the same revision.
+
+On macOS arm64 with Rust 1.97.1 and the debug native adapters, the workspace
+all-targets suite passed 1,535 tests, including all 148 CLI tests and the
+60-query relevance gate. The suite ignored 45 tests. The serial runtime run
+passed 336 tests with 34 ignored. Clippy, formatting and Markdown link checks
+passed.
+
+```sh
+./scripts/cargo test --offline --locked --workspace --all-targets --no-fail-fast -- --test-threads=4
+./scripts/cargo test --offline --locked -p scatto-runtime --lib -- --test-threads=1
+./scripts/cargo clippy --offline --locked --workspace --all-targets -- -D warnings
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+```
+
+On OrbStack Linux x86_64 with Rust 1.97.1, GNU gold and networking disabled,
+the dependency fixture, all nine unified-search tests and both MCP search
+size tests passed.
+
+```sh
+cargo test --offline --locked -p scatto-cli --test cli discovery_cites_the_checked_installed_dependency_in_cli_and_mcp -- --exact
+cargo test --offline --locked -p scatto-cli --test cli unified_search -- --test-threads=2
+cargo test --offline --locked -p scatto-cli --lib search::tests::bounded_json
+```
+
+Private symbols, standalone Markdown and broader relevance evidence remain open.
+
 ## X3.3 — Local bridge timing baseline
 
 The [local bridge benchmark](benches/opt/local_bridge/README.md) runs the
