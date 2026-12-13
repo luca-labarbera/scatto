@@ -1,4 +1,34 @@
-# Formatter prototype
+# Scatto formatter
+
+The packaged CLI chooses the native Scatto renderer for projects with at
+least 512 KiB of normalized source across `src/` and `tests/`. Smaller
+projects use the built-in Rust formatter to avoid process startup.
+
+```sh
+scatto fmt --check
+scatto fmt --engine scatto
+scatto fmt --engine rust --check
+```
+
+The CLI starts one renderer per project and uses the same source snapshots,
+diagnostics, file permissions and atomic replacement code for both engines.
+It waits for all edit batches, the project terminator and a successful exit
+before writing. If a file exceeds the 64 MiB edit output limit, the CLI
+discards the plan and replays the original snapshots through Rust.
+The 16 MiB source loader limit still applies on subsequent invocations.
+
+For a source build, place the renderer beside the CLI.
+
+```sh
+./scripts/cargo build --locked --release -p scatto-cli -p scatto-runtime
+(cd tools/scatto-formatter && ../../target/release/scatto build --release --locked --offline)
+cp tools/scatto-formatter/dist/program target/release/scatto-fmt
+```
+
+The default uses Rust when the renderer is absent. Explicit Scatto selection
+requires a regular `scatto-fmt` executable beside the running CLI.
+
+## Standalone transport and tests
 
 The Rust parser checks syntax and exports packed relative token
 descriptors against the CRLF-normalized source. Each descriptor keeps a token's
@@ -20,8 +50,10 @@ idempotence.
 From the repository root, using Scatto 0.3.0:
 
 ```sh
+./scripts/cargo build --locked -p scatto-cli -p scatto-runtime
 ./scripts/cargo build --locked -p scatto-build --example fmt_tokens
-python3 -B tools/scatto-formatter/test_parity.py
+SCATTO_BIN="$PWD/target/debug/scatto" python3 -B tools/scatto-formatter/test_parity.py
+python3 -B tools/scatto-formatter/test_project.py
 ```
 
 For an optimized run, build both stages in release and invoke the pipe driver
@@ -52,7 +84,8 @@ The apply helper checks UTF-8 boundaries and ranges in order for every
 edit, including each member of a repeated run. It allows removal of
 whitespace only and caps formatted output at 64 MiB. Consume its output
 only after successful exit, which requires the edit stream's completion
-marker. The production formatter uses its in-process Rust implementation.
+marker. The CLI uses this transport directly, with a file count before the
+first document and a final `done` line after all documents.
 
 ## Reproducing the comparison
 

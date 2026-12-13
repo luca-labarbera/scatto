@@ -395,42 +395,63 @@ fn finish(progress: Result < Layout, String >, source_bytes: Int) -> Result < Un
     return print_encoded("true")
 }
 
-fn stream(path: String) -> Result < Result < Unit, String >, FsError > effects [FileRead, Console] {
+fn stream(path: String, project: Bool) -> Result < Result < Unit, String >, FsError > effects [FileRead, Console] {
     using file = fs.open(path)?
-    let source_bytes = read_size(fs.read_chunk(file, 8)?)
-    if source_bytes < 0 || source_bytes > 16777216 {
-        return Ok(Err("invalid source byte length"))
+    let mut remaining = 1
+    if project {
+        remaining = read_size(fs.read_chunk(file, 8)?)
+        if remaining <= 0 {
+            return Ok(Err("invalid project file count"))
+        }
     }
-    let mut progress: Result < Layout, String > = Ok(Layout {
-            depth: 0,
-            last_kind: 0,
-            last_unary: false,
-            after_comment: false,
-            previous_end: 0,
-            previous_tail: 0,
-            edit_end: 0,
-        })
-    let mut header = read_size(fs.read_chunk(file, 8)?)
-    while header >= 2 && header / 2 <= 65536 {
-        let frame = fs.read_chunk(file, header / 2)?
-        progress = process_frame(progress, frame, header, source_bytes)
-        let failed = match progress {
+    while remaining > 0 {
+        let source_bytes = read_size(fs.read_chunk(file, 8)?)
+        if source_bytes < 0 || source_bytes > 16777216 {
+            return Ok(Err("invalid source byte length"))
+        }
+        let mut progress: Result < Layout, String > = Ok(Layout {
+                depth: 0,
+                last_kind: 0,
+                last_unary: false,
+                after_comment: false,
+                previous_end: 0,
+                previous_tail: 0,
+                edit_end: 0,
+            })
+        let mut header = read_size(fs.read_chunk(file, 8)?)
+        while header >= 2 && header / 2 <= 65536 {
+            let frame = fs.read_chunk(file, header / 2)?
+            progress = process_frame(progress, frame, header, source_bytes)
+            let failed = match progress {
+                Ok(_) => false,
+                Err(_) => true,
+            }
+            if failed {
+                return Ok(finish(progress, source_bytes))
+            }
+            header = read_size(fs.read_chunk(file, 8)?)
+        }
+        remaining = remaining - 1
+        if header != 0 || (remaining == 0 && fs.read_chunk(file, 1)? != text.to_utf8("")) {
+            return Ok(Err("invalid token stream terminator"))
+        }
+        let result = finish(progress, source_bytes)
+        let failed_finish = match result {
             Ok(_) => false,
             Err(_) => true,
         }
-        if failed {
-            return Ok(finish(progress, source_bytes))
+        if failed_finish {
+            return Ok(result)
         }
-        header = read_size(fs.read_chunk(file, 8)?)
     }
-    if header != 0 || fs.read_chunk(file, 1)? != text.to_utf8("") {
-        return Ok(Err("invalid token stream terminator"))
+    if project {
+        io.print("done")
     }
-    return Ok(finish(progress, source_bytes))
+    return Ok(Ok(()))
 }
 
-fn print_plan(path: String) -> Unit effects [Console, FileRead] {
-    let _ = match stream(path) {
+fn print_plan(path: String, project: Bool) -> Unit effects [Console, FileRead] {
+    let _ = match stream(path, project) {
         Ok(Ok(_)) => (),
         Ok(Err(message)) => io.print(message),
         Err(_) => io.print("cannot read token stream"),
@@ -439,8 +460,12 @@ fn print_plan(path: String) -> Unit effects [Console, FileRead] {
 
 fn main() -> Unit effects [Console, Env, FileRead] {
     let args: Array < String > = env.args()
+    let project = match array.get(args, 1) {
+        Some(flag) => flag == "--project",
+        None => false,
+    }
     let _ = match array.get(args, 0) {
-        Some(path) => print_plan(path),
+        Some(path) => print_plan(path, project),
         None => io.print("expected a token snapshot path"),
     }
 }

@@ -9,7 +9,7 @@
 | `scatto build [--release] [--offline] [--locked]` | native artifact, no user code execution |
 | `scatto run [--restricted] [--allow ...] -- ARGS` | build then execute current artifact only |
 | `scatto test [--affected] [--json]` | isolated test subprocesses; no network unless approved |
-| `scatto fmt [--check]` | canonical formatter, no semantics changes |
+| `scatto fmt [--check] [--engine ENGINE]` | canonical formatter, no semantics changes |
 | `scatto doc [--json] [--format markdown\|html\|json] [--output DIR]` / `scatto doc --check [--json] [--strict]` | deterministic public API docs and local search index, or read-only public documentation coverage |
 | `scatto search QUERY [--json] [--limit N] [--cursor TOKEN]` | unified search over live CLI commands and checked local public APIs |
 | `scatto ask QUERY` | deterministic human answer over the same verified search evidence; no model, execution or writes |
@@ -333,7 +333,12 @@ remain open for owner review; model-assisted ask is X2.4.
 Production analysis loads every regular `.sctt` file below `src/` in sorted
 order and requires `src/main.sctt`. Test analysis adds regular files below
 `tests/`, maps them to the reserved `tests.*` namespace and rejects symlinks.
-`fmt` validates all inputs before atomically replacing changed files; `test`
+The [project formatter](../tools/scatto-formatter/README.md) runs one native
+Scatto layout process for projects of at least 512 KiB with a bundled
+renderer. Smaller projects and bootstrap toolchains use the built-in Rust
+engine. Use `--engine scatto` or `--engine rust` to select explicitly.
+The CLI replays snapshots through Rust if the renderer's 64 MiB output
+bound is exceeded. `fmt` validates all inputs before atomically replacing changed files; `test`
 builds one isolated native process per discovered `test_*() -> Unit`; `new`
 creates a complete M1.6 project without future syntax. The build lock is
 `.scatto/build.lock`, the stable production artifact is `dist/program`, and

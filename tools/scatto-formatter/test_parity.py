@@ -17,6 +17,9 @@ ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parent.parent
 SCATTO = os.environ.get("SCATTO_BIN", "scatto")
 TOKEN_EXPORTER = TARGET_DIR / "debug/examples/fmt_tokens"
+REFERENCE = [SCATTO, "fmt"]
+if b"--engine" in subprocess.check_output([SCATTO, "fmt", "--help"]):
+    REFERENCE.extend(["--engine", "rust"])
 
 
 def run(command, cwd, input_data=None):
@@ -100,7 +103,7 @@ class FormatterParityTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.source.write_bytes(source)
                 actual = self.render()
-                run([SCATTO, "fmt"], self.workspace)
+                run(REFERENCE, self.workspace)
                 expected = self.source.read_bytes()
                 self.assertEqual(actual, expected)
                 self.assertEqual(self.render(), expected)
@@ -240,7 +243,7 @@ class FormatterParityTests(unittest.TestCase):
         renderer = ROOT / "dist" / "program"
         source = b"fn main()->Unit {\r\n" + "\t// caffè  \r\n".encode() * 1100 + b"}"
         self.source.write_bytes(source)
-        run([SCATTO, "fmt"], self.workspace)
+        run(REFERENCE, self.workspace)
         expected = self.source.read_bytes()
         self.source.write_bytes(source)
 

@@ -38,7 +38,7 @@ pub use documentation::{
     PublicType, PublicVariant,
 };
 pub use error::{BuildError, ProjectError};
-pub use format::FormatOutput;
+pub use format::{FormatEngine, FormatOutput};
 pub use manifest::{
     DEFAULT_TEST_TIMEOUT_MS, MANIFEST_FILE_NAME, MAX_TEST_TIMEOUT_MS, MIN_TEST_TIMEOUT_MS,
     Manifest, ManifestError, PackageManifest, validate_name,

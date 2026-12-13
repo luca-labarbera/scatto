@@ -30,3 +30,6 @@ scatto-source.workspace = true
 scatto-syntax.workspace = true
 scatto-types.workspace = true
 toml.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "=0.31.4", features = ["fs"] }

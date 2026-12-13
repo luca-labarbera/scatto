@@ -69,6 +69,7 @@ pub struct CompilerMetadata {
 #[derive(Debug, Clone)]
 pub struct PackageOptions {
     pub compiler: PathBuf,
+    pub formatter: Option<PathBuf>,
     pub runtime: PathBuf,
     pub net_adapter: Option<PathBuf>,
     pub http_server_adapter: Option<PathBuf>,
@@ -214,6 +215,7 @@ struct ArchiveEntry {
 
 struct ArchivePayloads<'a> {
     compiler: &'a [u8],
+    formatter: Option<&'a [u8]>,
     runtime: &'a [u8],
     net_adapter: Option<&'a [u8]>,
     http_server_adapter: Option<&'a [u8]>,
@@ -405,6 +407,14 @@ fn package_into(options: &PackageOptions) -> Result<PackageOutcome, ReleaseError
     let target = metadata.target.clone();
     let abi = metadata.abi.clone();
     let compiler_bytes = read_component(&options.compiler)?;
+    let formatter = options
+        .formatter
+        .as_deref()
+        .map(|path| {
+            require_regular_file(path, "Scatto formatter")?;
+            read_component(path)
+        })
+        .transpose()?;
     let runtime_bytes = read_component(&options.runtime)?;
     let net_adapter = read_optional_adapter(
         options.net_adapter.as_deref(),
@@ -546,6 +556,7 @@ fn package_into(options: &PackageOptions) -> Result<PackageOutcome, ReleaseError
 
     let payloads = ArchivePayloads {
         compiler: &compiler_bytes,
+        formatter: formatter.as_deref(),
         runtime: &runtime_bytes,
         net_adapter: net_adapter.as_deref(),
         http_server_adapter: http_server_adapter.as_deref(),
@@ -660,6 +671,22 @@ fn main() -> Unit effects [Console] {
     create_directory(&work_dir.join("home"))?;
     create_directory(&work_dir.join("tmp"))?;
 
+    if root.join("bin/scatto-fmt").exists() {
+        let format = run_clean(
+            &compiler,
+            &project,
+            work_dir,
+            &["fmt", "--engine", "scatto"],
+        )?;
+        require_success(&format, "packaged Scatto formatter")?;
+        let verify = run_clean(
+            &compiler,
+            &project,
+            work_dir,
+            &["fmt", "--engine", "rust", "--check"],
+        )?;
+        require_success(&verify, "packaged formatter parity")?;
+    }
     let check = run_clean(&compiler, &project, work_dir, &["check", "--json"])?;
     require_success(&check, "packaged check")?;
     let report: serde_json::Value = serde_json::from_slice(&check.stdout).map_err(|error| {
@@ -1466,6 +1493,15 @@ fn toolchain_entries(
         payloads.runtime.to_vec(),
         0o644,
     );
+    if let Some(formatter) = payloads.formatter {
+        add_bytes(
+            &mut entries,
+            root,
+            "bin/scatto-fmt",
+            formatter.to_vec(),
+            0o755,
+        );
+    }
     if let Some(adapter) = payloads.net_adapter {
         add_bytes(
             &mut entries,
@@ -2487,6 +2523,7 @@ mod tests {
         )
         .expect("write bad metadata");
         let failed = package(&PackageOptions {
+            formatter: None,
             compiler: compiler.clone(),
             runtime: runtime.clone(),
             net_adapter: Some(net_adapter.clone()),
@@ -2508,7 +2545,10 @@ mod tests {
             serde_json::to_vec(&good_metadata).expect("serialize corrected metadata"),
         )
         .expect("restore valid metadata");
+        let formatter = directory.join("scatto-fmt");
+        fs::write(&formatter, b"renderer payload").expect("formatter fixture");
         let outcome = package(&PackageOptions {
+            formatter: Some(formatter),
             compiler: compiler.clone(),
             runtime: runtime.clone(),
             net_adapter: Some(net_adapter.clone()),
@@ -2677,6 +2717,16 @@ mod tests {
         fs::create_dir_all(&extract_root).expect("create extraction root");
         let extracted = extract_archive(&output.join(&outcome.archives[0].file), &extract_root)
             .expect("extract toolchain");
+        let packaged_formatter = extracted.join("bin/scatto-fmt");
+        assert_eq!(fs::read(&packaged_formatter).unwrap(), b"renderer payload");
+        assert_eq!(
+            fs::metadata(&packaged_formatter)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o755
+        );
         assert!(
             extracted
                 .join("bin")
@@ -2789,6 +2839,7 @@ mod tests {
 
         let without_sqlite = directory.join("dist-without-sqlite");
         let no_sqlite_outcome = package(&PackageOptions {
+            formatter: None,
             compiler,
             runtime,
             net_adapter: Some(net_adapter),

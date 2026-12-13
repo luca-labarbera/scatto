@@ -4,7 +4,13 @@ use std::path::{Path, PathBuf};
 
 use scatto_diagnostics::{Diagnostic, DiagnosticCode, DiagnosticReport};
 use scatto_fmt::format as format_source;
-use scatto_source::{SourceLimits, Vfs};
+use scatto_source::{SourceFile, SourceLimits, Vfs};
+use scatto_syntax::SyntaxDiagnostic;
+
+#[cfg(unix)]
+mod renderer;
+#[cfg(unix)]
+mod wire;
 
 use crate::project::Project;
 use crate::{BuildError, ProjectError};
@@ -21,38 +27,83 @@ impl FormatOutput {
     }
 }
 
+pub enum FormatEngine<'a> {
+    Rust,
+    Scatto(&'a Path),
+    Auto(&'a Path),
+}
+
 impl Project {
     pub fn format(&self, check_only: bool) -> Result<FormatOutput, BuildError> {
+        self.format_with_engine(check_only, FormatEngine::Rust)
+    }
+
+    pub fn format_with_engine(
+        &self,
+        check_only: bool,
+        engine: FormatEngine<'_>,
+    ) -> Result<FormatOutput, BuildError> {
         let mut vfs =
             Vfs::new(self.root(), SourceLimits::default()).map_err(ProjectError::Source)?;
-        let paths = self.source_paths(true)?;
+        for path in self.source_paths(true)? {
+            vfs.load(path).map_err(ProjectError::Source)?;
+        }
+        // Below the measured crossover, starting a renderer costs more than
+        // formatting in process. Select once for the complete project.
+        let renderer = match engine {
+            FormatEngine::Rust => None,
+            FormatEngine::Scatto(path) => Some(path),
+            FormatEngine::Auto(path) => {
+                let bytes = vfs.files().map(|file| file.text().len()).sum::<usize>();
+                (bytes >= 512 * 1024).then_some(path)
+            }
+        };
         let mut diagnostics = Vec::new();
         let mut formatted = Vec::new();
-        for path in paths {
-            let source = vfs.load(&path).map_err(ProjectError::Source)?;
-            match format_source(source.text()) {
-                Ok(text) => {
-                    if text != source.original_text() {
-                        formatted.push(FormattedFile {
-                            relative: path,
-                            absolute: self.root().join(source.path()),
-                            text,
-                            permissions: source_permissions(&self.root().join(source.path()))?,
-                        });
-                    }
+        let collect = |formatted: &mut Vec<FormattedFile>,
+                       source: &SourceFile,
+                       text: String|
+         -> Result<(), BuildError> {
+            if text != source.original_text() {
+                let absolute = self.root().join(source.path());
+                formatted.push(FormattedFile {
+                    relative: source.path().to_owned(),
+                    permissions: source_permissions(&absolute)?,
+                    absolute,
+                    text,
+                });
+            }
+            Ok(())
+        };
+        let use_rust = match renderer {
+            #[cfg(unix)]
+            Some(path) => match renderer::render(path, &vfs, &mut |source, text| {
+                collect(&mut formatted, source, text)
+            })? {
+                renderer::Outcome::Complete(errors) => {
+                    diagnostics = errors;
+                    false
                 }
-                Err(error) => {
-                    for diagnostic in error.diagnostics() {
-                        diagnostics.push(diagnostic.to_diagnostic(source.path()).unwrap_or_else(
-                            |_| {
-                                Diagnostic::error(
-                                    DiagnosticCode::E0001,
-                                    "format diagnostic span cannot be represented",
-                                    None,
-                                )
-                            },
-                        ));
-                    }
+                renderer::Outcome::OutputLimit => {
+                    formatted.clear();
+                    true
+                }
+            },
+            #[cfg(not(unix))]
+            Some(path) => {
+                return Err(BuildError::Io {
+                    operation: "run Scatto formatter",
+                    path: path.to_owned(),
+                    source: io::Error::other("unsupported platform"),
+                });
+            }
+            None => true,
+        };
+        if use_rust {
+            for source in vfs.files() {
+                match format_source(source.text()) {
+                    Ok(text) => collect(&mut formatted, source, text)?,
+                    Err(error) => add_diagnostics(&mut diagnostics, source, error.diagnostics()),
                 }
             }
         }
@@ -78,6 +129,18 @@ impl Project {
             changed,
             check_only,
         })
+    }
+}
+
+fn add_diagnostics(output: &mut Vec<Diagnostic>, source: &SourceFile, errors: &[SyntaxDiagnostic]) {
+    for diagnostic in errors {
+        output.push(diagnostic.to_diagnostic(source.path()).unwrap_or_else(|_| {
+            Diagnostic::error(
+                DiagnosticCode::E0001,
+                "format diagnostic span cannot be represented",
+                None,
+            )
+        }));
     }
 }
 

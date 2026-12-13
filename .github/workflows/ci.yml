@@ -98,6 +98,7 @@ jobs:
           (cd tools/scatto-formatter && "$SCATTO_BIN" fmt --check)
           python3 -B tools/scatto-check-diff/test_cli.py
           python3 -B tools/scatto-formatter/test_parity.py
+          python3 -B tools/scatto-formatter/test_project.py
       - name: Release build
         if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
         run: cargo build --release --workspace --locked

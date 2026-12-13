@@ -20,6 +20,13 @@ fn main() -> ExitCode {
                         .value_parser(value_parser!(PathBuf)),
                 )
                 .arg(
+                    Arg::new("formatter")
+                        .long("formatter")
+                        .value_name("PATH")
+                        .help("Native Scatto layout renderer for the host toolchain")
+                        .value_parser(value_parser!(PathBuf)),
+                )
+                .arg(
                     Arg::new("runtime")
                         .long("runtime")
                         .value_name("PATH")
@@ -111,6 +118,7 @@ fn main() -> ExitCode {
 
     let result = match matches.subcommand() {
         Some(("package", values)) => package(&PackageOptions {
+            formatter: values.get_one::<PathBuf>("formatter").cloned(),
             compiler: values
                 .get_one::<PathBuf>("compiler")
                 .expect("required compiler")

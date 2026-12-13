@@ -129,7 +129,7 @@ def measure(work, data, pairs, rust):
     result = work / "result"
 
     def run_rust(directory):
-        subprocess.run([rust, "fmt"], cwd=directory, stdout=subprocess.DEVNULL, check=True)
+        subprocess.run(rust, cwd=directory, stdout=subprocess.DEVNULL, check=True)
 
     source.write_bytes(data)
     run_rust(work)
@@ -222,11 +222,14 @@ def main():
         "peak_columns": ["launcher", "worker", "renderer"],
         "cases": {},
     }
+    reference = [rust, "fmt"]
+    if b"--engine" in subprocess.check_output([*reference, "--help"]):
+        reference.extend(["--engine", "rust"])
     inputs = ROOT / ".scatto/inputs"
     inputs.mkdir(parents=True, exist_ok=True)
     for name, data in workloads(revision):
         with tempfile.TemporaryDirectory(dir=inputs) as directory:
-            case = measure(Path(directory), data, pairs, rust)
+            case = measure(Path(directory), data, pairs, reference)
             if name.startswith("canonical-") and "fresh_source_samples" not in case:
                 raise RuntimeError(f"reference reformatted the canonical case {name}")
             report["cases"][name] = case

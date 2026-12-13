@@ -23,8 +23,8 @@ use std::time::Duration;
 
 use clap::{Arg, ArgAction, Command, error::ErrorKind};
 use scatto_build::{
-    BuildError, BuildOptions, BuildProfile, Project, ProjectError, RunPolicy, TestReport,
-    add_dependency, context as semantic_context, create_project, fetch_dependencies,
+    BuildError, BuildOptions, BuildProfile, FormatEngine, Project, ProjectError, RunPolicy,
+    TestReport, add_dependency, context as semantic_context, create_project, fetch_dependencies,
     impact as semantic_impact, inspect as semantic_inspect, parse_add_argument, propose_fix,
     references as semantic_references, remove_dependency, resolve_compress_adapter_archive,
     resolve_http_server_adapter_archive, resolve_net_adapter_archive, resolve_runtime_archive,
@@ -51,6 +51,7 @@ const ARG_VERSION: &str = "version";
 const ARG_JSON: &str = "json";
 const ARG_RELEASE: &str = "release";
 const ARG_CHECK: &str = "check";
+const ARG_ENGINE: &str = "engine";
 const ARG_NAME: &str = "name";
 const ARG_RESTRICTED: &str = "restricted";
 const ARG_ALLOW: &str = "allow";
@@ -494,6 +495,12 @@ pub fn command() -> Command {
         .subcommand(
             Command::new(COMMAND_FMT)
                 .about("Format project Scatto sources")
+                .arg(
+                    Arg::new(ARG_ENGINE)
+                        .long(ARG_ENGINE)
+                        .value_parser(["scatto", "rust"])
+                        .help("Force a layout engine (default: automatic by project size)"),
+                )
                 .arg(
                     Arg::new(ARG_CHECK)
                         .long("check")
@@ -1284,7 +1291,12 @@ where
         Some((COMMAND_TEST_PLAN, matches)) => run_test_plan(matches, stdout, stderr),
         Some((COMMAND_BUILD, matches)) => run_build(matches.get_flag(ARG_RELEASE), stdout, stderr),
         Some((COMMAND_RUN, matches)) => run_program(matches, stdout, stderr),
-        Some((COMMAND_FMT, matches)) => run_format(matches.get_flag(ARG_CHECK), stdout, stderr),
+        Some((COMMAND_FMT, matches)) => run_format(
+            matches.get_flag(ARG_CHECK),
+            matches.get_one::<String>(ARG_ENGINE).map(String::as_str),
+            stdout,
+            stderr,
+        ),
         Some((COMMAND_TEST, matches)) => run_tests(matches, stdout, stderr),
         Some((COMMAND_DOCTOR, matches)) => doctor::run(
             matches.get_flag(ARG_JSON),
@@ -2250,13 +2262,36 @@ fn run_program(
 
 fn run_format(
     check_only: bool,
+    engine: Option<&str>,
     stdout: &mut impl Write,
     stderr: &mut impl Write,
 ) -> io::Result<u8> {
     let Some(project) = open_project(stderr)? else {
         return Ok(EXIT_USAGE);
     };
-    match project.format(check_only) {
+    let renderer = if engine == Some("rust") {
+        None
+    } else {
+        let path = env::current_exe()?.with_file_name("scatto-fmt");
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_file() => Some(path),
+            Err(error) if error.kind() == io::ErrorKind::NotFound && engine.is_none() => None,
+            _ => {
+                writeln!(
+                    stderr,
+                    "scatto: expected a regular renderer at {} (use --engine rust for the built-in formatter)",
+                    path.display()
+                )?;
+                return Ok(EXIT_INTERNAL);
+            }
+        }
+    };
+    let selected = match renderer.as_deref() {
+        Some(path) if engine.is_some() => FormatEngine::Scatto(path),
+        Some(path) => FormatEngine::Auto(path),
+        None => FormatEngine::Rust,
+    };
+    match project.format_with_engine(check_only, selected) {
         Ok(output) => {
             if check_only && !output.clean() {
                 for path in output.changed {

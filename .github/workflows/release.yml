@@ -65,6 +65,9 @@ jobs:
           cargo test -p scatto-conformance --test native_mir --release --locked
       - name: Build release toolchain
         run: cargo build --release -p scatto-cli -p scatto-runtime -p scatto-release --locked
+      - name: Build native Scatto formatter
+        working-directory: tools/scatto-formatter
+        run: "$CARGO_TARGET_DIR/release/scatto build --release --locked --offline"
       - name: Build production HTTP adapter
         run: cargo build --release --locked --offline --target "${{ matrix.target }}" -p scatto-net-adapter
       - name: Build compression adapter
@@ -85,6 +88,7 @@ jobs:
         run: |
           "$CARGO_TARGET_DIR/release/scatto-release" package \
             --compiler "$CARGO_TARGET_DIR/release/scatto" \
+            --formatter tools/scatto-formatter/dist/program \
             --runtime "$CARGO_TARGET_DIR/release/libscatto_runtime.a" \
             --sqlite-adapter "$CARGO_TARGET_DIR/${{ matrix.target }}/release/libscatto_sqlite_adapter.a" \
             --net-adapter "$CARGO_TARGET_DIR/${{ matrix.target }}/release/libscatto_net_adapter.a" \

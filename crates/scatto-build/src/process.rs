@@ -163,7 +163,7 @@ fn capture_process(
     })
 }
 
-fn wait_bounded(
+pub(crate) fn wait_bounded(
     child: &mut Child,
     started: Instant,
     timeout: Duration,
