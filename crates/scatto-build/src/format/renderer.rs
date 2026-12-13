@@ -5,22 +5,23 @@ use std::{
     io::{self, BufReader, BufWriter, Read, Write},
     os::unix::{fs::OpenOptionsExt, process::CommandExt},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Command, Stdio},
+    sync::mpsc::{self, RecvTimeoutError},
     thread,
     time::{Duration, Instant},
 };
 
-use nix::{
-    fcntl::{FcntlArg, OFlag, fcntl},
-    sys::stat::Mode,
-    unistd::mkfifo,
-};
+use nix::{sys::stat::Mode, unistd::mkfifo};
 use scatto_diagnostics::Diagnostic;
 use scatto_source::{SourceFile, Vfs};
 use scatto_syntax::checked_tokens;
 
 use super::{add_diagnostics, wire};
-use crate::{BuildError, process::wait_bounded, project::create_private_directory};
+use crate::{
+    BuildError,
+    process::{kill_process_group, wait_bounded},
+    project::create_private_directory,
+};
 
 struct Pipe(PathBuf);
 
@@ -44,27 +45,17 @@ impl Pipe {
         ))
     }
 
-    fn connect(&self, child: &mut Child) -> io::Result<File> {
-        let start = Instant::now();
-        loop {
-            match File::options()
-                .write(true)
-                .custom_flags(libc::O_NONBLOCK)
-                .open(&self.0)
-            {
-                Ok(file) => {
-                    fcntl(&file, FcntlArg::F_SETFL(OFlag::empty()))?;
-                    return Ok(file);
-                }
-                Err(error) if error.raw_os_error() == Some(libc::ENXIO) => {
-                    if child.try_wait()?.is_some() || start.elapsed() >= Duration::from_secs(10) {
-                        return Err(io::Error::other("renderer failed to open the token stream"));
-                    }
-                    thread::sleep(Duration::from_millis(1));
-                }
-                Err(error) => return Err(error),
-            }
-        }
+    fn open(&self) -> io::Result<(File, [File; 2])> {
+        // Keep both ends open until the renderer has its own reader. This
+        // lets the producer start immediately, even if it finishes before
+        // the renderer opens the FIFO.
+        let reader = File::options()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&self.0)?;
+        let writer = File::options().write(true).open(&self.0)?;
+        let keep_open = [reader, writer.try_clone()?];
+        Ok((writer, keep_open))
     }
 }
 
@@ -120,6 +111,7 @@ pub(super) fn render(
         source,
     };
     let pipe = Pipe::new().map_err(failure)?;
+    let (writer, keep_open) = pipe.open().map_err(failure)?;
     let mut child = Command::new(path)
         .arg(&pipe.0)
         .arg("--project")
@@ -134,20 +126,23 @@ pub(super) fn render(
         .process_group(0)
         .spawn()
         .map_err(failure)?;
-    let writer = pipe.connect(&mut child).map_err(|error| {
-        let _ = child.kill();
-        let _ = child.wait();
-        failure(error)
-    })?;
     let mut reader = BufReader::new(child.stdout.take().expect("piped renderer output"));
     thread::scope(|scope| {
         let producer = scope.spawn(move || send(writer, vfs));
-        let (finished, completion) = std::sync::mpsc::channel::<()>();
+        let (progress, events) = mpsc::channel();
         let started = Instant::now();
         let timeout = Duration::from_secs(120);
         let consumer = scope.spawn(move || {
-            // Closing the channel wakes the supervisor on EOF or any read failure.
-            let _finished = finished;
+            let mut ready = [0; 6];
+            reader.read_exact(&mut ready).map_err(failure)?;
+            drop(keep_open);
+            if &ready != b"ready\n" {
+                return Err(failure(io::Error::other(
+                    "invalid renderer startup response",
+                )));
+            }
+            // Keep the sender alive until the output closes or a read fails.
+            let _ = progress.send(());
             for source in vfs.files() {
                 let text = layout_text(source);
                 let mut bytes = Vec::with_capacity(text.len());
@@ -172,7 +167,14 @@ pub(super) fn render(
             }
             Ok(Outcome::Complete(Vec::new()))
         });
-        let _ = completion.recv_timeout(timeout);
+        let ready = events.recv_timeout(Duration::from_secs(10)).is_ok();
+        let stalled = ready
+            && events.recv_timeout(timeout.saturating_sub(started.elapsed()))
+                == Err(RecvTimeoutError::Timeout);
+        if !ready || stalled {
+            // Close any inherited pipe ends before joining either worker.
+            kill_process_group(&mut child).map_err(BuildError::Process)?;
+        }
         let (status, timed_out) = wait_bounded(&mut child, started, timeout).map_err(|error| {
             let _ = child.kill();
             let _ = child.wait();
@@ -184,7 +186,12 @@ pub(super) fn render(
         let result = consumer
             .join()
             .map_err(|_| failure(io::Error::other("edit reader failed")))?;
-        if timed_out {
+        if !ready {
+            return Err(failure(io::Error::other(
+                "renderer failed to open the token stream",
+            )));
+        }
+        if stalled || timed_out {
             return Err(failure(io::Error::other("renderer timed out")));
         }
         // A bounded applier can close stdout early. The producer may then see

@@ -84,8 +84,9 @@ The apply helper checks UTF-8 boundaries and ranges in order for every
 edit, including each member of a repeated run. It allows removal of
 whitespace only and caps formatted output at 64 MiB. Consume its output
 only after successful exit, which requires the edit stream's completion
-marker. The CLI uses this transport directly, with a file count before the
-first document and a final `done` line after all documents.
+marker. The CLI starts exporting tokens as the renderer launches. The
+renderer emits `ready` after opening the FIFO, then reads the file count and
+each document. It emits `done` after the last document.
 
 ## Reproducing the comparison
 

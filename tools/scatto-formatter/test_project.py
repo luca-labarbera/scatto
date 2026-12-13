@@ -79,6 +79,12 @@ class ProjectFormatting(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(self.main.stat().st_mode), 0o640)
         self.assertEqual(self.fmt("--engine", "scatto", "--check"), (0, b"", b""))
 
+    def test_renderer_can_open_after_a_short_token_stream_is_written(self):
+        self.wrapper(f'/bin/sleep 0.05\nexec {shlex.quote(str(self.native))} "$@"\n')
+        expected = self.fmt("--engine", "rust", "--check")
+        self.assertEqual(expected, (1, b"src/main.sctt\n", b""))
+        self.assertEqual(self.fmt("--engine", "scatto", "--check"), expected)
+
     def test_diagnostics_and_symlinks_abort_every_write(self):
         original = self.main.read_bytes()
         bad = self.project / "tests/broken.sctt"
@@ -122,8 +128,8 @@ class ProjectFormatting(unittest.TestCase):
         self.main.write_bytes(b"fn main()->Unit{\n" + b"// abcdefgh\n" * 50000 + b"}\n")
         original = self.main.read_bytes()
         self.assertEqual(self.fmt()[0], 70)
-        for response in ("true", "true\\ndone\\nextra"):
-            self.wrapper(f'/bin/cat "$1" > /dev/null\nprintf "{response}\\n"\n')
+        for response in ("invalid", "ready\\ntrue", "ready\\ntrue\\ndone\\nextra"):
+            self.wrapper(f'(exec 3< "$1"; printf "{response}\\n"; /bin/cat <&3 > /dev/null)\n')
             self.assertEqual(self.fmt()[0], 70)
             self.assertEqual(self.main.read_bytes(), original)
         self.renderer.unlink()

@@ -399,6 +399,7 @@ fn stream(path: String, project: Bool) -> Result < Result < Unit, String >, FsEr
     using file = fs.open(path)?
     let mut remaining = 1
     if project {
+        io.print("ready")
         remaining = read_size(fs.read_chunk(file, 8)?)
         if remaining <= 0 {
             return Ok(Err("invalid project file count"))

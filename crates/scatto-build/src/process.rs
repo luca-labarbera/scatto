@@ -200,7 +200,7 @@ fn read_bounded(mut pipe: impl Read, limit: usize) -> io::Result<(Vec<u8>, bool)
     Ok((retained, truncated))
 }
 
-fn kill_process_group(child: &mut Child) -> Result<(), ProcessError> {
+pub(crate) fn kill_process_group(child: &mut Child) -> Result<(), ProcessError> {
     #[cfg(unix)]
     {
         let process_group = -(child.id() as i32);
