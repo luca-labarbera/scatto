@@ -2,7 +2,9 @@ use std::env;
 use std::io::{self, Write};
 use std::path::Path;
 
-use scatto_build::{MANIFEST_FILE_NAME, Project, PublicApi, PublicFunction, PublicType};
+use scatto_build::{
+    DependencyApi, MANIFEST_FILE_NAME, Project, PublicApi, PublicFunction, PublicModule, PublicType,
+};
 use scatto_diagnostics::DIAGNOSTIC_REGISTRY;
 use serde_json::{Value, json};
 
@@ -16,7 +18,7 @@ const SEARCH_STOP_WORDS: &[&str] = &[
 ];
 
 const NO_PROJECT_WARNING: &str = "workspace public APIs and symbols are omitted because the current directory is not a Scatto project root";
-const PUBLIC_SCOPE_WARNING: &str = "workspace search covers local public API declarations and their attached docs; private symbols and standalone Markdown are omitted";
+const PUBLIC_SCOPE_WARNING: &str = "workspace search covers checked public APIs and attached docs from the project and its installed locked dependencies";
 
 struct SearchItem {
     id: String,
@@ -38,7 +40,29 @@ enum WorkspaceApi {
         revision: Option<String>,
         warning: String,
     },
-    Ready(PublicApi),
+    Ready(PublicApi, Vec<DependencyApi>),
+}
+
+#[derive(Clone, Copy)]
+struct ApiSource<'a> {
+    package: &'a str,
+    version: &'a str,
+    dependency: bool,
+}
+
+impl ApiSource<'_> {
+    fn reference(self, path: &str, line: usize) -> String {
+        if self.dependency {
+            // The checked path is src/<alias>/<path below the package's src/>.
+            let relative = path.splitn(3, '/').nth(2).unwrap_or(path);
+            format!(
+                "package:{}@{}/src/{relative}:{line}",
+                self.package, self.version
+            )
+        } else {
+            format!("{path}:{line}")
+        }
+    }
 }
 
 enum SearchFailure {
@@ -218,10 +242,23 @@ fn retrieve_page(
             warnings.push(warning);
             incomplete = true;
         }
-        WorkspaceApi::Ready(api) => {
-            revision = Some(api.revision.clone());
+        WorkspaceApi::Ready(api, dependencies) => {
+            revision = Some(api.revision);
             warnings.push(PUBLIC_SCOPE_WARNING.to_owned());
-            results.extend(api_results(&api, query));
+            let source = ApiSource {
+                package: &api.package,
+                version: &api.version,
+                dependency: false,
+            };
+            api_results(source, &api.modules, query, &mut results);
+            for dependency in dependencies {
+                let source = ApiSource {
+                    package: &dependency.package.to_string(),
+                    version: &dependency.version,
+                    dependency: true,
+                };
+                api_results(source, &dependency.modules, query, &mut results);
+            }
         }
     }
 
@@ -300,7 +337,7 @@ impl RetrievalReport {
     pub(crate) fn into_bounded_json(mut self) -> Result<String, String> {
         let mut json = serde_json::to_string(&self.to_json())
             .map_err(|error| format!("cannot serialize search report: {error}"))?;
-        while json.len() > crate::semantic::MAX_SEMANTIC_BYTES && !self.results.is_empty() {
+        while json.len() > crate::semantic::MAX_SEMANTIC_BYTES && self.results.len() > 1 {
             self.results.pop();
             self.truncated = true;
             json = serde_json::to_string(&self.to_json())
@@ -478,7 +515,7 @@ fn current_workspace_api(root: Option<&Path>) -> WorkspaceApi {
             };
         }
     };
-    let documentation = match project.documentation() {
+    let documentation = match project.workspace_documentation() {
         Ok(documentation) => documentation,
         Err(error) => {
             return WorkspaceApi::Failed {
@@ -501,36 +538,40 @@ fn current_workspace_api(root: Option<&Path>) -> WorkspaceApi {
             ),
         };
     }
-    match documentation.api() {
-        Some(api) if api.revision == documentation.report().revision() => {
-            WorkspaceApi::Ready(api.clone())
+    let checked_revision = documentation.report().revision().to_owned();
+    match documentation.into_apis() {
+        Some((api, dependencies)) if api.revision == checked_revision => {
+            WorkspaceApi::Ready(api, dependencies)
         }
         Some(_) => WorkspaceApi::Failed {
-            revision: Some(documentation.report().revision().to_owned()),
+            revision: Some(checked_revision),
             warning: "workspace public APIs are omitted because their revision does not match the checked diagnostic snapshot".to_owned(),
         },
         None => WorkspaceApi::Failed {
-            revision: Some(documentation.report().revision().to_owned()),
+            revision: Some(checked_revision),
             warning: "workspace public APIs are omitted because documentation produced no API index".to_owned(),
         },
     }
 }
 
-fn api_results(api: &PublicApi, query: &str) -> Vec<SearchItem> {
-    let mut results = Vec::new();
-    for module in &api.modules {
+fn api_results(
+    source: ApiSource<'_>,
+    modules: &[PublicModule],
+    query: &str,
+    results: &mut Vec<SearchItem>,
+) {
+    for module in modules {
         for function in &module.functions {
-            if let Some(result) = function_result(api, module, function, query) {
+            if let Some(result) = function_result(source, module, function, query) {
                 results.push(result);
             }
         }
         for declaration in &module.types {
-            if let Some(result) = type_result(api, module, declaration, query) {
+            if let Some(result) = type_result(source, module, declaration, query) {
                 results.push(result);
             }
         }
     }
-    results
 }
 
 fn diagnostic_results(query: &str) -> Vec<SearchItem> {
@@ -586,8 +627,8 @@ fn recipe_results(query: &str) -> impl Iterator<Item = SearchItem> {
 }
 
 fn function_result(
-    api: &PublicApi,
-    module: &scatto_build::PublicModule,
+    source: ApiSource<'_>,
+    module: &PublicModule,
     function: &PublicFunction,
     query: &str,
 ) -> Option<SearchItem> {
@@ -598,7 +639,7 @@ fn function_result(
     );
     let summary = summary_text(function.docs.as_deref(), &fallback);
     let effects = function.effects.join(" ");
-    let keywords = [api.package.as_str(), module.path.as_str()];
+    let keywords = [source.package, module.path.as_str()];
     let details = [
         function.signature.as_str(),
         function.docs.as_deref().unwrap_or_default(),
@@ -611,8 +652,8 @@ fn function_result(
         kind: "api",
         title,
         summary,
-        source_ref: source_ref(&function.source_path, function.line),
-        version: api.version.clone(),
+        source_ref: source.reference(&function.source_path, function.line),
+        version: source.version.to_owned(),
         availability: "available".to_owned(),
         signature: Some(function.signature.clone()),
         effects: function.effects.clone(),
@@ -622,8 +663,8 @@ fn function_result(
 }
 
 fn type_result(
-    api: &PublicApi,
-    module: &scatto_build::PublicModule,
+    source: ApiSource<'_>,
+    module: &PublicModule,
     declaration: &PublicType,
     query: &str,
 ) -> Option<SearchItem> {
@@ -634,7 +675,7 @@ fn type_result(
     );
     let summary = summary_text(declaration.docs.as_deref(), &fallback);
     let keywords = [
-        api.package.as_str(),
+        source.package,
         module.path.as_str(),
         declaration.kind.as_str(),
     ];
@@ -649,8 +690,8 @@ fn type_result(
         kind: "api",
         title,
         summary,
-        source_ref: source_ref(&declaration.source_path, declaration.line),
-        version: api.version.clone(),
+        source_ref: source.reference(&declaration.source_path, declaration.line),
+        version: source.version.to_owned(),
         availability: "available".to_owned(),
         signature: Some(declaration.signature.clone()),
         effects: Vec::new(),
@@ -758,10 +799,6 @@ fn relevance_terms(value: &str) -> std::collections::BTreeSet<String> {
         .filter(|term| !term.is_empty())
         .map(str::to_owned)
         .collect()
-}
-
-fn source_ref(path: &str, line: usize) -> String {
-    format!("{path}:{line}")
 }
 
 fn write_human(
@@ -989,6 +1026,38 @@ mod tests {
         assert!(!results.is_empty());
         assert!(results.len() < 50);
     }
+
+    #[test]
+    fn bounded_json_rejects_a_page_when_the_first_result_cannot_fit() {
+        let report = RetrievalReport {
+            query: "ledger".to_owned(),
+            revision: Some("revision".to_owned()),
+            status: "ok",
+            results: vec![SearchItem {
+                id: "math::math.lib::fn::ledger".to_owned(),
+                kind: "api",
+                title: "math.lib::ledger".to_owned(),
+                summary: "Read a ledger.".to_owned(),
+                source_ref: "package:scatto-labs/math@0.2.3/src/lib.sctt:2".to_owned(),
+                version: "0.2.3".to_owned(),
+                availability: "available".to_owned(),
+                signature: Some("x".repeat(crate::semantic::MAX_SEMANTIC_BYTES)),
+                effects: Vec::new(),
+                verified_fixture: None,
+                score: 160,
+            }],
+            truncated: false,
+            offset: 0,
+            cursor_fingerprint: 0,
+            emit_next_cursor: false,
+            warnings: Vec::new(),
+        };
+        assert_eq!(
+            report.into_bounded_json().unwrap_err(),
+            "search report exceeds the 65536-byte response limit"
+        );
+    }
+
     #[test]
     fn bounded_ask_truncates_and_preserves_a_truthful_status() {
         let mut report = RetrievalReport {

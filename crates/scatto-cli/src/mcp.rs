@@ -278,7 +278,9 @@ impl ScattoMcpServer {
     ) -> Result<Json<Value>, String> {
         let params = params.0;
         let project = self.project(params.root.as_deref())?;
-        let checked = project.check().map_err(|error| error.to_string())?;
+        let checked = project
+            .check_read_only()
+            .map_err(|error| error.to_string())?;
         let json = semantic::inspect_hole_json(
             &checked,
             &params.hole,
@@ -295,7 +297,9 @@ impl ScattoMcpServer {
     ) -> Result<Json<Value>, String> {
         let params = params.0;
         let project = self.project(params.root.as_deref())?;
-        let checked = project.check().map_err(|error| error.to_string())?;
+        let checked = project
+            .check_read_only()
+            .map_err(|error| error.to_string())?;
         if let Some(expected) = params.revision.as_deref()
             && expected != checked.revision()
         {
@@ -540,7 +544,7 @@ impl ScattoMcpServer {
 
     #[tool(
         name = "scatto_check",
-        description = "Run the normal project check and return diagnostics schema v1 or v2. Does not build or execute code."
+        description = "Check the project without building or executing it and return diagnostics schema v1 or v2. Read-only."
     )]
     async fn scatto_check(&self, params: Parameters<CheckInput>) -> Result<Json<Value>, String> {
         self.scatto_check_json(params).await
@@ -570,7 +574,7 @@ impl ScattoMcpServer {
 
     #[tool(
         name = "scatto_search",
-        description = "Search live CLI commands, checked local public APIs/docs, diagnostics and bundled verified recipes. Read-only: never executes matches."
+        description = "Search live CLI commands, checked project and dependency public APIs/docs, diagnostics and bundled verified recipes. Read-only: never executes matches."
     )]
     async fn scatto_search(&self, params: Parameters<SearchInput>) -> Result<Json<Value>, String> {
         self.scatto_search_json(params).await

@@ -304,27 +304,27 @@ a broken local reference. The report marks stale examples as
 `not_implemented`. Doctest execution, API diffing and richer metadata still
 need explicit source contracts.
 
-X2.1's initial slice is
-`scatto search QUERY [--json] [--limit N] [--cursor TOKEN]` under provisional
-ADR 0070 and ADR 0123/D161. It combines live Clap command results with the checked
-local public API index and attached `///` documentation. API results carry
-the exact `PublicApi.revision`; without a project, `revision` is `null`. Results
-currently use only `availability: "available"`. Diagnostic results come from
-the shared `scatto_diagnostics::DIAGNOSTIC_REGISTRY`; verified task recipes
-remain omitted with an explicit warning because no verified recipe catalog
-exists.
+X2.1 implements `scatto search QUERY [--json] [--limit N] [--cursor TOKEN]`
+over live Clap commands, checked public APIs and their attached `///` docs,
+the shared diagnostic registry, and the verified recipe catalog under ADRs
+0070, 0123, 0204 and [0219](../adr/0219-locked-dependency-api-discovery.md).
+API results use the checked revision of the project and its installed locked
+dependencies. Without a project the revision is `null`. Dependency matches
+include the locked version and a package-relative source reference.
+Search reports an incomplete snapshot on cache errors. Use the explicit
+`scatto fetch` workflow to restore missing or corrupt package entries.
 JSON pagination uses a bounded cursor tied to the query, limit, compiler
 version, checked API revision and full ordered result projection; human search,
 `ask` and MCP keep first-page behavior.
-Private symbols, standalone Markdown, dependency API indexes, scope flags and
-planned results are not part of this slice. The 60-query
-development/held-out evaluation remains an open X2.1 gate.
+Private symbols, standalone Markdown, scope flags, planned results and
+broader relevance evaluation remain open X2.1 work.
 
 X2.2 adds retrieval-only `scatto ask QUERY` under provisional ADR 0073. It calls
 the same internal unified-search routine and prints a concise human answer over
-at most five verified command, local public API or diagnostic matches, each with
-its real source reference and a read-only `schema`, `inspect` or `explain`
-follow-up. A no-match result explicitly reports `no_match` or `incomplete`,
+at most five verified matches with source references and read-only follow-ups.
+These include `schema` for commands, `inspect` for APIs, `explain` for
+diagnostics and `recipes show` for recipes. A no-match result explicitly
+reports `no_match` or `incomplete`,
 related matches: none, and the retrieval warnings. The command adds no JSON
 contract, model, network, shell, package operation, automatic edit or source
 execution, and preserves the 4096 UTF-8 byte query bound. X2.2 and decision D110

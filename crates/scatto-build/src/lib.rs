@@ -34,8 +34,8 @@ pub use c_binding::{
     analyze_c_binding, process_c_binding_bundle, verify_c_binding_probe,
 };
 pub use documentation::{
-    DocumentationOutput, PublicApi, PublicField, PublicFunction, PublicModule, PublicParameter,
-    PublicType, PublicVariant,
+    DependencyApi, DocumentationOutput, PublicApi, PublicField, PublicFunction, PublicModule,
+    PublicParameter, PublicType, PublicVariant,
 };
 pub use error::{BuildError, ProjectError};
 pub use format::{FormatEngine, FormatOutput};

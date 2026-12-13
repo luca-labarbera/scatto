@@ -103,6 +103,7 @@
         },
         "source_ref": {
           "type": "string",
+          "description": "Dependency API results cite package:<scope>/<name>@<version>/src/<path>:<line> using the package version in the checked lock.",
           "minLength": 1
         },
         "version": {

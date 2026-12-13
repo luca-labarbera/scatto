@@ -2,18 +2,21 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
 use scatto_diagnostics::DiagnosticReport;
-use scatto_hir::{Analysis, HirFunction, HirTypeDecl, Type, TypeDeclKind, Visibility};
+use scatto_hir::{Analysis, HirFunction, HirModule, HirTypeDecl, Type, TypeDeclKind, Visibility};
+use scatto_package::PackageId;
 use scatto_syntax::{SyntaxKind, lex};
 use scatto_types::check;
 
 use crate::Project;
 use crate::error::ProjectError;
+use crate::packages::PackageCacheMode;
 use crate::project::LoadedAnalysis;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocumentationOutput {
     report: DiagnosticReport,
     api: Option<PublicApi>,
+    dependency_apis: Vec<DependencyApi>,
 }
 
 impl DocumentationOutput {
@@ -24,6 +27,10 @@ impl DocumentationOutput {
     pub fn api(&self) -> Option<&PublicApi> {
         self.api.as_ref()
     }
+
+    pub fn into_apis(self) -> Option<(PublicApi, Vec<DependencyApi>)> {
+        self.api.map(|api| (api, self.dependency_apis))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +39,13 @@ pub struct PublicApi {
     pub version: String,
     pub edition: String,
     pub revision: String,
+    pub modules: Vec<PublicModule>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyApi {
+    pub package: PackageId,
+    pub version: String,
     pub modules: Vec<PublicModule>,
 }
 
@@ -97,10 +111,30 @@ pub struct PublicVariant {
 
 impl Project {
     pub fn documentation(&self) -> Result<DocumentationOutput, ProjectError> {
-        let loaded = self.load_analysis(false)?;
+        self.collect_documentation(false)
+    }
+
+    pub fn workspace_documentation(&self) -> Result<DocumentationOutput, ProjectError> {
+        self.collect_documentation(true)
+    }
+
+    fn collect_documentation(
+        &self,
+        include_dependencies: bool,
+    ) -> Result<DocumentationOutput, ProjectError> {
+        let loaded = self.load_analysis(false, PackageCacheMode::ReadOnly)?;
         let report = diagnostic_report(self, &loaded)?;
-        let api = report.success().then(|| build_api(self, &loaded));
-        Ok(DocumentationOutput { report, api })
+        let (api, dependency_apis) = if report.success() {
+            let (api, dependencies) = build_apis(self, &loaded, include_dependencies);
+            (Some(api), dependencies)
+        } else {
+            (None, Vec::new())
+        };
+        Ok(DocumentationOutput {
+            report,
+            api,
+            dependency_apis,
+        })
     }
 }
 
@@ -118,7 +152,11 @@ fn diagnostic_report(
     })
 }
 
-fn build_api(project: &Project, loaded: &LoadedAnalysis) -> PublicApi {
+fn build_apis(
+    project: &Project,
+    loaded: &LoadedAnalysis,
+    include_dependencies: bool,
+) -> (PublicApi, Vec<DependencyApi>) {
     let package = project.manifest().package();
     let local_paths = loaded
         .local_paths
@@ -130,81 +168,103 @@ fn build_api(project: &Project, loaded: &LoadedAnalysis) -> PublicApi {
         .iter()
         .map(|source| (source.path(), source.text()))
         .collect::<BTreeMap<_, _>>();
-    let mut documentation = BTreeMap::<String, BTreeMap<usize, String>>::new();
-    for source in &loaded.sources {
-        if local_paths.contains(source.path()) {
-            documentation.insert(source.path().to_owned(), documentation_map(source.text()));
+    let mut dependencies = BTreeMap::new();
+    if include_dependencies && let Some(lock) = &loaded.dependency_lock {
+        for dependency in lock.packages() {
+            dependencies.insert(
+                dependency.alias(),
+                DependencyApi {
+                    package: dependency.package().clone(),
+                    version: dependency.version().to_string(),
+                    modules: Vec::new(),
+                },
+            );
         }
     }
 
-    let mut modules = loaded
-        .analysis
-        .modules
-        .iter()
-        .filter(|module| local_paths.contains(module.source_path.as_str()))
-        .map(|module| {
-            let text = source_text
-                .get(module.source_path.as_str())
-                .copied()
-                .unwrap_or_default();
-            let docs = documentation
-                .get(module.source_path.as_str())
-                .cloned()
-                .unwrap_or_default();
-            let mut functions = module
-                .functions
-                .iter()
-                .filter(|function| function.visibility == Visibility::Public)
-                .map(|function| {
-                    public_function(
-                        package.name(),
-                        &loaded.analysis,
-                        &module.path.to_string(),
-                        &module.source_path,
-                        text,
-                        function,
-                        &docs,
-                    )
-                })
-                .collect::<Vec<_>>();
-            functions.sort_by(|left, right| left.name.cmp(&right.name));
-            let mut types = module
-                .types
-                .iter()
-                .filter(|declaration| declaration.visibility == Visibility::Public)
-                .map(|declaration| {
-                    public_type(
-                        package.name(),
-                        &loaded.analysis,
-                        &module.path.to_string(),
-                        &module.source_path,
-                        text,
-                        declaration,
-                        &docs,
-                    )
-                })
-                .collect::<Vec<_>>();
-            types.sort_by(|left, right| left.name.cmp(&right.name));
-            PublicModule {
-                path: module.path.to_string(),
-                source_path: module.source_path.clone(),
-                functions,
-                types,
-            }
-        })
-        .collect::<Vec<_>>();
+    let mut modules = Vec::new();
+    for module in &loaded.analysis.modules {
+        let path = module.source_path.as_str();
+        let text = source_text.get(path).copied().unwrap_or_default();
+        if local_paths.contains(path) {
+            modules.push(public_module(
+                package.name(),
+                &loaded.analysis,
+                module,
+                text,
+            ));
+        } else if let Some(alias) = module.path.segments().first()
+            && let Some(dependency) = dependencies.get_mut(alias.as_str())
+        {
+            dependency
+                .modules
+                .push(public_module(alias, &loaded.analysis, module, text));
+        }
+    }
+    sort_modules(&mut modules);
+    for dependency in dependencies.values_mut() {
+        sort_modules(&mut dependency.modules);
+    }
+    (
+        PublicApi {
+            package: package.name().to_owned(),
+            version: package.version().to_owned(),
+            edition: package.edition().to_owned(),
+            revision: loaded.revision.clone(),
+            modules,
+        },
+        dependencies.into_values().collect(),
+    )
+}
+
+fn sort_modules(modules: &mut [PublicModule]) {
     modules.sort_by(|left, right| {
         left.path
             .cmp(&right.path)
             .then_with(|| left.source_path.cmp(&right.source_path))
     });
+}
 
-    PublicApi {
-        package: package.name().to_owned(),
-        version: package.version().to_owned(),
-        edition: package.edition().to_owned(),
-        revision: loaded.revision.clone(),
-        modules,
+fn public_module(
+    package: &str,
+    analysis: &Analysis,
+    module: &HirModule,
+    text: &str,
+) -> PublicModule {
+    let path = module.path.to_string();
+    let source_path = &module.source_path;
+    let docs = documentation_map(text);
+    let mut functions = module
+        .functions
+        .iter()
+        .filter(|function| function.visibility == Visibility::Public)
+        .map(|function| {
+            public_function(package, analysis, &path, source_path, text, function, &docs)
+        })
+        .collect::<Vec<_>>();
+    functions.sort_by(|left, right| left.name.cmp(&right.name));
+    let mut types = module
+        .types
+        .iter()
+        .filter(|declaration| declaration.visibility == Visibility::Public)
+        .map(|declaration| {
+            public_type(
+                package,
+                analysis,
+                &path,
+                source_path,
+                text,
+                declaration,
+                &docs,
+            )
+        })
+        .collect::<Vec<_>>();
+    types.sort_by(|left, right| left.name.cmp(&right.name));
+    PublicModule {
+        path,
+        source_path: source_path.clone(),
+        functions,
+        types,
     }
 }
 

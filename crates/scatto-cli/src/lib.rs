@@ -801,7 +801,7 @@ pub fn command() -> Command {
         )
         .subcommand(
             Command::new(COMMAND_SEARCH)
-                .about("Search live CLI commands, local public APIs, diagnostics and verified recipes")
+                .about("Search live CLI commands, checked public APIs, diagnostics and verified recipes")
                 .arg(
                     Arg::new(ARG_QUERY)
                         .value_name("QUERY")
@@ -1971,7 +1971,7 @@ fn run_inspect_hole(
     let Some(project) = open_project(stderr)? else {
         return Ok(EXIT_USAGE);
     };
-    let checked = match project.check() {
+    let checked = match project.check_read_only() {
         Ok(checked) => checked,
         Err(error) => return write_project_error(&error, stderr),
     };
