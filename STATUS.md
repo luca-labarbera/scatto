@@ -323,6 +323,10 @@ and diagnostics for two malformed sources. The extracted-toolchain
 smoke passed on both platforms. The Linux package used the debug
 host compiler.
 
+The integration head `fae9388` also passed workspace Clippy, 47
+`scatto-build` library tests, all 7 process bridge tests run serially,
+the `scatto-contracts` suite, and all 5 formatter project tests.
+
 ```sh
 ./scripts/cargo fmt --all -- --check
 ./scripts/cargo clippy --locked --offline --workspace --all-targets -- -D warnings
