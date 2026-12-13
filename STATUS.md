@@ -252,6 +252,51 @@ python3 -B tools/scatto-formatter/test_project.py
 python3 -B tools/scatto-formatter/test_parity.py
 ```
 
+### Reuse snapshots for canonical formatter output
+
+`79b9d0f` marks a final LF in the token stream so the renderer can omit a
+redundant trailing edit. When a complete unchanged-document marker is
+already buffered and newline normalization left the input untouched, the
+CLI uses the source snapshot directly. Both paths still require project
+completion and successful renderer exit.
+
+Apple M4 Pro measurements used 24 interleaved warm `fmt --check`
+invocations per engine and verified check output and formatted bytes
+against Rust. Timings are medians. CPU includes the renderer process.
+[Raw timing, CPU and peak RSS samples](benches/raw/formatter-canonical-plans-2026-12-13.json)
+
+| Project | Scatto elapsed before → after | Scatto CPU before → after | Rust CPU |
+|---|---:|---:|---:|
+| 520 canonical files, 530,400 B | 32.77 → 32.12 ms | 39.89 → 38.42 ms | 34.41 ms |
+| 768 canonical files, 783,360 B | 46.04 → 44.84 ms | 56.98 → 54.49 ms | 49.76 ms |
+| One canonical file, 1.59 MB | 24.83 → 24.97 ms | 28.10 → 27.94 ms | 44.88 ms |
+| One dense file, 4.43 MB | 47.67 → 47.71 ms | 58.56 → 58.92 ms | 63.18 ms |
+
+The renderer's median peak RSS for the 520 small files decreased from
+5.27 to 5.03 MiB. On the 4.43 MB file it went from 7.36 to 7.26 MiB,
+with the CLI measuring 61.23 and 61.27 MiB, respectively. Scatto still
+uses more CPU than Rust on the many-small-files cases. Below 512 KiB the
+automatic engine is Rust as before.
+
+On `d7b4323` the macOS workspace suite passed 1,512 tests
+and ignored 45. Two process bridge tests reached their harness
+deadline on the first pass. Both passed on serial re-runs of the same
+test executable. The formatter's 14 standalone and 5 project tests
+passed on macOS and Linux amd64. With GC stress active, the engines
+agreed on 120 tracked sources, 336 whitespace and line-ending cases,
+and diagnostics for two malformed sources. The extracted-toolchain
+smoke passed on both platforms. The Linux package used the debug
+host compiler.
+
+```sh
+./scripts/cargo fmt --all -- --check
+./scripts/cargo clippy --locked --offline --workspace --all-targets -- -D warnings
+./scripts/cargo test --locked --offline --workspace --all-targets --no-fail-fast
+./scripts/cargo test --locked --offline -p scatto-cli --test process_bridge -- --test-threads=1
+python3 -B tools/scatto-formatter/test_project.py
+python3 -B tools/scatto-formatter/test_parity.py
+```
+
 ## Fixed-size edit batches in the Scatto formatter prototype
 
 The [Scatto renderer](tools/scatto-formatter/src/main.sctt) now packs 16
