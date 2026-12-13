@@ -381,7 +381,7 @@ fn process_frame(state: Result < Layout, String >, bytes: Bytes, header: Int, so
     return format_frame(state?, words?, header % 2 == 0, source_bytes)
 }
 
-fn finish(progress: Result < Layout, String >, source_bytes: Int) -> Result < Unit, String > effects [Console] {
+fn finish(progress: Result < Layout, String >, source_bytes: Int, trailing_newline: Bool) -> Result < Unit, String > effects [Console] {
     let state = progress?
     if source_bytes > 0 {
         let end = state.previous_end - state.previous_tail
@@ -389,8 +389,11 @@ fn finish(progress: Result < Layout, String >, source_bytes: Int) -> Result < Un
             true => 1,
             false => 0,
         }
-        let range_word = edit_word(end - state.edit_end, source_bytes - end, layout)
-        let _flushed = emit_single(range_word, layout)?
+        let tail_is_canonical = trailing_newline && layout == 1 && end == state.previous_end && source_bytes - end == 1
+        if !tail_is_canonical {
+            let range_word = edit_word(end - state.edit_end, source_bytes - end, layout)
+            let _flushed = emit_single(range_word, layout)?
+        }
     }
     return print_encoded("true")
 }
@@ -428,15 +431,15 @@ fn stream(path: String, project: Bool) -> Result < Result < Unit, String >, FsEr
                 Err(_) => true,
             }
             if failed {
-                return Ok(finish(progress, source_bytes))
+                return Ok(finish(progress, source_bytes, false))
             }
             header = read_size(fs.read_chunk(file, 8)?)
         }
         remaining = remaining - 1
-        if header != 0 || (remaining == 0 && fs.read_chunk(file, 1)? != text.to_utf8("")) {
+        if (header != 0 && header != 1) || (remaining == 0 && fs.read_chunk(file, 1)? != text.to_utf8("")) {
             return Ok(Err("invalid token stream terminator"))
         }
-        let result = finish(progress, source_bytes)
+        let result = finish(progress, source_bytes, header == 1)
         let failed_finish = match result {
             Ok(_) => false,
             Err(_) => true,

@@ -86,7 +86,12 @@ whitespace only and caps formatted output at 64 MiB. Consume its output
 only after successful exit, which requires the edit stream's completion
 marker. The CLI starts exporting tokens as the renderer launches. The
 renderer emits `ready` after opening the FIFO, then reads the file count and
-each document. It emits `done` after the last document.
+each document. A document terminator of one marks a source ending in LF and
+lets the renderer omit an edit when that LF is already in the right place.
+A terminator of zero carries no information about the last byte. The CLI
+can use the original snapshot when a document's plan contains only its
+completion marker and newline normalization left the bytes intact. The
+renderer emits `done` after the last document.
 
 ## Reproducing the comparison
 

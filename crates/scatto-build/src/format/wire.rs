@@ -197,7 +197,9 @@ pub(crate) fn write_tokens(
     if count > 0 {
         write_frame(&mut out, &mut buffer, &mut words, compact)?;
     }
-    write!(out, "{:>8}", 0)?;
+    // A one marks a terminator whose source ends in a newline.
+    let terminator = usize::from(source.ends_with('\n'));
+    write!(out, "{terminator:>8}")?;
     out.flush()?;
     Ok(())
 }

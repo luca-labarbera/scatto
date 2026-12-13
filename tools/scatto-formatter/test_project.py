@@ -64,6 +64,7 @@ class ProjectFormatting(unittest.TestCase):
             path.write_bytes(b"" if i == 0 else ("// caffè Ω\r\nfn f()->Int{\nreturn -1\n}\n" * 20).encode())
             paths.append(path)
         paths[2].write_bytes(b"fn f()->Unit{\r\r\n// mixed\r\r\n}\r\r\n")
+        paths[3].write_bytes(b"fn f() -> Unit {\r\n}\r\n")
         original = [p.read_bytes() for p in paths]
         expected = self.fmt("--engine", "rust", "--check")
         self.assertEqual(expected[0], 1)
