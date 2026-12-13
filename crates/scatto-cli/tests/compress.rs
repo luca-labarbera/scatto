@@ -2,6 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[path = "../../../scripts/test_support/native_runtime.rs"]
@@ -78,6 +79,7 @@ fn scatto(args: &[&str], project: &Path) -> Output {
 }
 
 struct TempProject(PathBuf);
+static NEXT_PROJECT_ID: AtomicU64 = AtomicU64::new(0);
 
 impl TempProject {
     fn new() -> Self {
@@ -85,9 +87,11 @@ impl TempProject {
             .duration_since(UNIX_EPOCH)
             .expect("clock is after Unix epoch")
             .as_nanos();
-        let root = target_root()
-            .join("tmp")
-            .join(format!("cli-compress-{}-{nonce}", std::process::id()));
+        let project_id = NEXT_PROJECT_ID.fetch_add(1, Ordering::Relaxed);
+        let root = target_root().join("tmp").join(format!(
+            "cli-compress-{}-{nonce}-{project_id}",
+            std::process::id()
+        ));
         fs::create_dir_all(root.join("src")).expect("source directory is created");
         fs::write(
             root.join("scatto.toml"),
