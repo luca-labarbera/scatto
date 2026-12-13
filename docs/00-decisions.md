@@ -239,6 +239,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D249 | IMPLEMENTED | [ADR 0213](../adr/0213-composite-local-bridge-fields.md) adds nested Arrays, String-keyed Maps, Options and public records to the typed local bridge IDL and all four generators. |
 | D253 | IMPLEMENTED | [ADR 0217](../adr/0217-bundled-html-gzip-and-file-recipes.md) bundles verified projects for CSS selectors, bounded gzip and atomic file replacement. |
 | D254 | IMPLEMENTED | [ADR 0218](../adr/0218-bridge-options-and-nested-enums.md) adds nullable record fields and nested enum payloads to both X3.3 binding profiles. |
+| D255 | IMPLEMENTED | [ADR 0219](../adr/0219-locked-dependency-api-discovery.md) exposes checked public APIs of installed locked dependencies in CLI and MCP search and ask. Discovery and read-only semantic tools verify package trees without writes. MCP search reports a size error when the first match exceeds its response limit. |
 | D260 | IMPLEMENTED | [ADR 0224](../adr/0224-bundled-task-map-and-transaction-recipes.md) bundles verified projects for task deadlines, Map iteration, and SQLite commit and rollback. |
 
 D064 implementation note: the first slice now also rejects live `using`

@@ -15,22 +15,20 @@ The compiler is the sole source of truth. No separate LLM parser, no regex symbo
 | `inspect-hole ID --json` | expected type, local bindings, effects allowed, resource/task obligations, candidate symbols |
 | `test --affected` | tests transitively depending on changed symbols; falls back full suite for unknown dependencies, manifest/runtime changes |
 | `doc --json` | public API index suitable for retrieval; not all source bodies |
-| `search QUERY --json` | live CLI commands and checked local public APIs, with the exact API snapshot revision |
+| `search QUERY --json` | live CLI commands and checked project and dependency public APIs, with the exact workspace snapshot revision |
 
 Default maximum result 200 symbols, 64 KiB JSON, page token opaque revision-bound; report truncation and continuation instead of cutting JSON. Stable ordering module/path/offset. No hidden source files beyond workspace. `--include-source` explicit, honors redaction and allowlist. Agent can request subset. Structured diagnostic spans are zero-based UTF-8 byte half-open intervals relative to normalized logical file, plus optional 1-based line and scalar column; preserve CRLF mapping. LSP converts to negotiated editor encoding. Fix edits sorted by path and offset, atomic apply only if hashes match, dry-run by default; no fix that introduces unsafe, broadens permissions or changes application behavior without explicit confirmation. Validate proposed edit by reparse/recheck, but passing type check does not prove equivalence. Machine-applicable repairs limited to unambiguous syntactic/import fixes; rename and behavior change review only.
 
-The initial X2.1 `search` slice combines the running Clap registry with
-local public functions and types from `Project::documentation()`. Attached
-`///` comments and signatures are searchable, and the report revision is the
-exact `PublicApi.revision`. Diagnostic code, condition and expected-repair
-search terms come from the shared `scatto_diagnostics::DIAGNOSTIC_REGISTRY`;
-results link to the diagnostic registry section in `docs/02-types-and-checks.md`.
-Without a project the revision is null. Only available results are emitted;
-warnings identify unverified task recipes. CLI JSON pagination uses a bounded
-cursor tied to query, limit, compiler version, checked API revision and the full
-ordered result projection; human search, `ask` and MCP retain first-page
-behavior. Private symbols, standalone Markdown, installed dependency APIs and
-planned entries remain outside this slice. Full X2.1 evaluation is still open.
+X2.1 `search` combines the running Clap registry with public functions and
+types from the checked project and its installed locked dependencies under
+[ADR 0219](../adr/0219-locked-dependency-api-discovery.md). Attached `///`
+comments and signatures are searchable. The result uses the exact checked
+revision, or null outside a project. Search includes the shared diagnostic
+registry and the bundled verified recipe catalog. CLI JSON pagination uses
+a bounded cursor tied to query, limit, compiler version, checked revision
+and full ordered result projection. Human search, `ask` and MCP use the
+first page. Private symbols, standalone Markdown and broader relevance
+evaluation remain open.
 
 ADR 0003 fixes the bootstrap interpretation: stored source is LF-normalized,
 diagnostic and parser spans use normalized UTF-8 bytes, and original ranges
@@ -80,15 +78,14 @@ ADR 0074 starts X2.3 with `scatto_search`, `scatto_explain` and
 registry and live Clap schema serializer respectively, returning the existing
 schema-v1 CLI objects. Search keeps the 4096-byte query bound, default limit
 10, maximum 50, fixed-root validation and exact revision check; MCP trims its
-ranked results to the 64 KiB response bound and reports `truncated`. No ask,
-recipe, doctor or audit tool is exposed in that slice. ADR 0075 adds
+ranked results to the 64 KiB response bound and reports `truncated`.
+ADR 0219 returns a size error when the first hit exceeds that bound. ADR 0075 adds
 `scatto_doctor` and `scatto_audit`, which validate the fixed root and call the
 same pure JSON functions as the CLI, returning doctor and audit schema-v1
 objects including unsupported checks, findings and incomplete coverage. A
-report with `overall = "error"` or `"fail"` remains a successful MCP call;
-the CLI exit mapping is unchanged. Neither tool executes SDKs, project code or
-package managers, fetches, repairs or writes. Ask and recipe remain outside
-this slice, and X2.3/X2.2 remain in progress.
+report with `overall = "error"` or `"fail"` is a successful MCP call. The CLI
+uses the documented exit code conventions. ADRs 0179 and 0183 expose the
+shared ask and recipe retrieval through MCP. X2.3 and X2.2 remain in progress.
 
 ## Agent evaluation
 

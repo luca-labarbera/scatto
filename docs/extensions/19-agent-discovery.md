@@ -8,7 +8,7 @@ An unfamiliar agent should learn Scatto without reading its whole repository, gu
 
 | Command | Contract |
 |---|---|
-| `scatto search "toml defaults"` | Unified search over live CLI commands, checked local public APIs/docs, diagnostics and bundled verified recipes |
+| `scatto search "toml defaults"` | Unified search over live CLI commands, checked project and dependency public APIs/docs, diagnostics and bundled verified recipes |
 | `scatto cli search "run only affected tests"` | Actual commands and flags from the running executable |
 | `scatto docs search "close a file on error"` | Version-matched sections and examples |
 | `scatto api search "parse a JSON response"` | Actual public symbols, signatures, effects and package/version |
@@ -111,8 +111,15 @@ Search includes diagnostic codes, condition and repair terms from the shared
 diagnostic registry section in `docs/02-types-and-checks.md`. ADR 0204 ranks
 recipes from the bundled catalog using the same matcher as `scatto recipes
 search`. Recipe hits include their verified fixture and source reference on
-the targets recorded in the catalog. Installed dependency indexes,
-private workspace symbols, standalone Markdown, scope/availability flags and
+the targets recorded in the catalog.
+[ADR 0219](../../adr/0219-locked-dependency-api-discovery.md) adds public
+functions and types from installed locked dependencies to the same checked
+snapshot. The dependency's version and package-relative source citation come
+from that snapshot. Search and ask preserve the source cache when a package
+is missing or corrupt. MCP search keeps a ranked prefix within 64 KiB and
+returns a size error if the first hit exceeds that limit.
+
+Private workspace symbols, standalone Markdown, scope/availability flags and
 planned entries remain deferred. CLI JSON pagination uses a bounded cursor
 tied to the query, limit, compiler version, checked API revision and full
 ordered result projection. The `ask` and MCP surfaces use the first page.
@@ -122,7 +129,7 @@ covers commands, public APIs and diagnostics.
 ## X2.2 retrieval-only ask status
 
 ADR 0073 implements `scatto ask QUERY` as deterministic retrieval and template
-assembly over the live CLI, checked local public API/docs, diagnostics and
+assembly over the live CLI, checked project and dependency public API/docs, diagnostics and
 verified recipes used by unified search.
 
 With verified matches, human stdout lists at most five results by kind, with
