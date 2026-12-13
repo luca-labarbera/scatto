@@ -490,6 +490,32 @@ fn bridge_compounds_round_trip_in_both_directions_offline() {
         assert_eq!(report["diagnostics"][0]["pointer"], pointer, "{report}");
     }
 
+    for (language, reserved) in [
+        ("go-host", "BridgeClient"),
+        ("scatto-worker", "BridgeOutcome"),
+    ] {
+        fs::write(
+            &idl_path,
+            idl.replace(r#""Item""#, &format!("\"{reserved}\"")),
+        )
+        .unwrap();
+        let report = bridge_command(
+            &client,
+            "generate",
+            &["--lang", language, "--output", "reserved"],
+            1,
+        );
+        assert_eq!(
+            report["diagnostics"][0]["code"], "bridge.record",
+            "{report}"
+        );
+        assert_eq!(
+            report["diagnostics"][0]["pointer"],
+            "/methods/0/params/record/fields/0/type/map/array/option/record/name",
+            "{report}"
+        );
+    }
+
     fs::write(&idl_path, idl).unwrap();
     for (language, directory) in [("scatto", "src"), ("go", "go")] {
         let options = ["--lang", language, "--output", directory];

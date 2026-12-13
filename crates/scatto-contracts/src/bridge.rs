@@ -131,7 +131,6 @@ pub fn parse(input: &[u8]) -> Result<Bridge, Diagnostic> {
     let interface: Interface = serde_json::from_value(value)
         .map_err(|error| Diagnostic::new("", "bridge.schema", error.to_string()))?;
     let mut names = BTreeSet::new();
-    let mut records = BTreeMap::new();
     for (index, method) in interface.methods.iter().enumerate() {
         let path = format!("/methods/{index}");
         if !names.insert(&method.name) {
@@ -141,24 +140,45 @@ pub fn parse(input: &[u8]) -> Result<Bridge, Diagnostic> {
                 "expected a unique lowercase method identifier",
             ));
         }
-        for (role, record) in [
-            ("params", &method.params.record),
-            ("result", &method.result.record),
-        ] {
-            validate_record(record, &format!("{path}/{role}/record"), &mut records)?;
-        }
     }
+    check_records(&interface, &[])?;
     Ok(Bridge {
         interface,
         digest: format!("{:x}", Sha256::digest(input)),
     })
 }
 
+fn check_records(interface: &Interface, reserved: &[&str]) -> Result<(), Diagnostic> {
+    let mut records = BTreeMap::new();
+    for (index, method) in interface.methods.iter().enumerate() {
+        for (role, record) in [
+            ("params", &method.params.record),
+            ("result", &method.result.record),
+        ] {
+            validate_record(
+                record,
+                &format!("/methods/{index}/{role}/record"),
+                &mut records,
+                reserved,
+            )?;
+        }
+    }
+    Ok(())
+}
+
 fn validate_record<'a>(
     record: &'a Record,
     path: &str,
     records: &mut BTreeMap<&'a str, &'a Record>,
+    reserved: &[&str],
 ) -> Result<(), Diagnostic> {
+    if reserved.contains(&record.name.as_str()) {
+        return Err(Diagnostic::new(
+            format!("{path}/name"),
+            "bridge.record",
+            "choose a record name outside the generated binding API",
+        ));
+    }
     if matches!(
         record.name.as_str(),
         "BridgeHandler" | "ServeBridge" | "BridgeError" | "BridgeDigest"
@@ -182,7 +202,7 @@ fn validate_record<'a>(
                 "expected a unique lowercase field identifier",
             ));
         }
-        validate_type(&field.ty, &format!("{path}/type"), records)?;
+        validate_type(&field.ty, &format!("{path}/type"), records, reserved)?;
     }
     Ok(())
 }
@@ -191,14 +211,15 @@ fn validate_type<'a>(
     ty: &'a FieldType,
     path: &str,
     records: &mut BTreeMap<&'a str, &'a Record>,
+    reserved: &[&str],
 ) -> Result<(), Diagnostic> {
     match ty {
         FieldType::Scalar(_) => Ok(()),
         FieldType::Compound(Compound::Array(item)) => {
-            validate_type(item, &format!("{path}/array"), records)
+            validate_type(item, &format!("{path}/array"), records, reserved)
         }
         FieldType::Compound(Compound::Map(item)) => {
-            validate_type(item, &format!("{path}/map"), records)
+            validate_type(item, &format!("{path}/map"), records, reserved)
         }
         FieldType::Compound(Compound::Option(item)) => {
             if matches!(item.as_ref(), FieldType::Compound(Compound::Option(_))) {
@@ -208,10 +229,10 @@ fn validate_type<'a>(
                     "nested Option has an ambiguous null representation",
                 ));
             }
-            validate_type(item, &format!("{path}/option"), records)
+            validate_type(item, &format!("{path}/option"), records, reserved)
         }
         FieldType::Compound(Compound::Record(record)) => {
-            validate_record(record, &format!("{path}/record"), records)
+            validate_record(record, &format!("{path}/record"), records, reserved)
         }
     }
 }
@@ -534,14 +555,17 @@ fn emit_go_error_codes(out: &mut String, method: &Method, indent: &str, failure:
 
 impl Bridge {
     pub fn go_host(&self) -> Result<String, Diagnostic> {
-        self.check_new_record_names(&[
-            "BridgeClient",
-            "NewBridgeClient",
-            "ErrBridgeDenied",
-            "ErrBridgeLimit",
-            "ErrBridgeRequest",
-            "ErrBridgeProtocol",
-        ])?;
+        check_records(
+            &self.interface,
+            &[
+                "BridgeClient",
+                "NewBridgeClient",
+                "ErrBridgeDenied",
+                "ErrBridgeLimit",
+                "ErrBridgeRequest",
+                "ErrBridgeProtocol",
+            ],
+        )?;
         let mut out = go_source(include_str!("bridge_host.go.in"));
         let compounds = self.has_compounds();
         if compounds {
@@ -619,7 +643,7 @@ impl Bridge {
     }
 
     pub fn scatto_worker(&self) -> Result<String, Diagnostic> {
-        self.check_new_record_names(&["BridgeOutcome"])?;
+        check_records(&self.interface, &["BridgeOutcome"])?;
         let mut out =
             include_str!("bridge_scatto_worker.sctt.in").replace("{{DIGEST}}", &self.digest);
         out.push('\n');
@@ -686,23 +710,5 @@ pub fn write_{name}(reply: Result<{reply}, BridgeError>) -> Unit effects [Consol
             .unwrap();
         }
         Ok(out)
-    }
-
-    fn check_new_record_names(&self, reserved: &[&str]) -> Result<(), Diagnostic> {
-        for (index, method) in self.interface.methods.iter().enumerate() {
-            for (role, record) in [
-                ("params", &method.params.record),
-                ("result", &method.result.record),
-            ] {
-                if reserved.contains(&record.name.as_str()) {
-                    return Err(Diagnostic::new(
-                        format!("/methods/{index}/{role}/record/name"),
-                        "bridge.record",
-                        "choose a record name outside the generated binding API",
-                    ));
-                }
-            }
-        }
-        Ok(())
     }
 }
