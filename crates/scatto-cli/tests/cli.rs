@@ -6749,6 +6749,146 @@ fn unified_search_marks_an_uncheckable_project_incomplete() {
 }
 
 #[test]
+fn discovery_cites_the_checked_installed_dependency_in_cli_and_mcp() {
+    use rmcp::ServiceExt;
+    use rmcp::model::CallToolRequestParams;
+    use rmcp::transport::TokioChildProcess;
+
+    const QUERY: &str = "polar ledger";
+    const DEPENDENCY: &str = "math::math.lib::fn::read_ledger";
+    const PRIVATE: &str = "polar_secret_helper";
+    const SOURCE_REF: &str = "package:scatto-labs/math@0.2.3/src/lib.sctt:2";
+    let project = TempProject::new("discovery-installed-dependency");
+    project.source("fn main() -> Unit {}\n");
+    project.write(
+        "src/math/local.sctt",
+        "/// Local polar ledger.\npub fn ledger() -> Int {\n    return 17\n}\n",
+    );
+    let registry = add_registry_package_with_files(
+        &project.root,
+        "math",
+        "0.2.3",
+        "/// Decode a polar ledger.\npub fn read_ledger() -> Int {\n    return 42\n}\n\n\
+         /// A polar ledger private helper.\nfn polar_secret_helper() -> Int {\n    return 0\n}\n",
+        &[(
+            "src/model/row.sctt",
+            b"/// A polar ledger row.\npub struct LedgerRow {\n    pub amount: Int,\n}\n",
+        )],
+    );
+    let registry_env = [("SCATTO_REGISTRY", registry.to_str().unwrap())];
+    for args in [&["add", "scatto-labs/math@^0.2.0"][..], &["fetch"][..]] {
+        let output = project.command_with_env(args, &registry_env);
+        assert!(output.status.success(), "{args:?}: {output:?}");
+    }
+
+    let check = project.command(&["check", "--json"]);
+    assert!(check.status.success(), "{check:?}");
+    let checked_report: Value = serde_json::from_slice(&check.stdout).unwrap();
+    let revision = &checked_report["revision"];
+    let search = project.command(&["search", QUERY, "--json"]);
+    assert!(search.status.success(), "{search:?}");
+    let report: Value = serde_json::from_slice(&search.stdout).unwrap();
+    validate_unified_search_schema(&report);
+    assert_eq!(report["status"], "ok");
+    assert_eq!(&report["revision"], revision);
+    let hits = report["results"].as_array().unwrap();
+    let dependency = hits
+        .iter()
+        .find(|hit| hit["id"] == DEPENDENCY)
+        .unwrap_or_else(|| panic!("missing locked dependency in {report}"));
+    assert_eq!(dependency["kind"], "api");
+    assert_eq!(dependency["signature"], "pub fn read_ledger() -> I64");
+    assert_eq!(dependency["summary"], "Decode a polar ledger.");
+    assert_eq!(dependency["version"], "0.2.3");
+    assert_eq!(dependency["availability"], "available");
+    assert_eq!(dependency["source_ref"], SOURCE_REF);
+    let declaration = hits
+        .iter()
+        .find(|hit| hit["id"] == "math::math.model.row::struct::LedgerRow")
+        .expect("public type in a nested package module");
+    assert_eq!(declaration["version"], "0.2.3");
+    assert_eq!(
+        declaration["source_ref"],
+        "package:scatto-labs/math@0.2.3/src/model/row.sctt:2"
+    );
+    let local = hits
+        .iter()
+        .find(|hit| hit["id"] == "temp_project::math.local::fn::ledger")
+        .expect("local file in the same module namespace");
+    assert_eq!(local["version"], "0.1.0");
+    assert_eq!(local["source_ref"], "src/math/local.sctt:2");
+    let private = project.command(&["search", PRIVATE, "--json"]);
+    let private: Value = serde_json::from_slice(&private.stdout).unwrap();
+    assert_eq!(private["status"], "no_match");
+
+    let inspect = project.command(&["inspect", DEPENDENCY, "--json"]);
+    assert!(inspect.status.success(), "{inspect:?}");
+    let inspect: Value = serde_json::from_slice(&inspect.stdout).unwrap();
+    assert_eq!(&inspect["revision"], revision);
+    assert_eq!(inspect["symbol"]["id"], DEPENDENCY);
+    let ask = project.command(&["ask", QUERY]);
+    assert!(ask.status.success(), "{ask:?}");
+    let ask = String::from_utf8(ask.stdout).unwrap();
+    assert!(ask.contains(SOURCE_REF), "{ask}");
+    assert!(
+        ask.contains(&format!("scatto inspect {DEPENDENCY}")),
+        "{ask}"
+    );
+    let doc = project.command(&["doc", "--json"]);
+    assert!(doc.status.success(), "{doc:?}");
+    let doc = String::from_utf8(doc.stdout).unwrap();
+    assert!(doc.contains("math.local"), "{doc}");
+    assert!(!doc.contains(DEPENDENCY), "{doc}");
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_scatto"));
+        command
+            .arg("mcp")
+            .current_dir(&project.root)
+            .env("SCATTO_HOME", project.root.join("home"))
+            .env_remove("SCATTO_REGISTRY");
+        let client = ().serve(TokioChildProcess::new(command).unwrap()).await.unwrap();
+        let request = |name| {
+            CallToolRequestParams::new(name).with_arguments(
+                serde_json::from_value(serde_json::json!({"query": QUERY, "revision": revision}))
+                    .unwrap(),
+            )
+        };
+        let search = client.call_tool(request("scatto_search")).await.unwrap();
+        assert_eq!(search.is_error, Some(false), "{search:?}");
+        assert_eq!(search.structured_content.as_ref().unwrap(), &report);
+        let answer = client.call_tool(request("scatto_ask")).await.unwrap();
+        assert_eq!(answer.is_error, Some(false), "{answer:?}");
+        assert_eq!(answer.structured_content.unwrap()["answer"], ask);
+
+        let removed = project.command(&["remove", "scatto-labs/math"]);
+        assert!(removed.status.success(), "{removed:?}");
+        for tool in ["scatto_search", "scatto_ask"] {
+            let stale = client.call_tool(request(tool)).await.unwrap();
+            assert_eq!(stale.is_error, Some(true), "{stale:?}");
+            assert!(format!("{stale:?}").contains("stale revision"), "{stale:?}");
+        }
+        client.cancel().await.unwrap();
+    });
+
+    let search = project.command(&["search", QUERY, "--json"]);
+    let after_remove: Value = serde_json::from_slice(&search.stdout).unwrap();
+    assert_ne!(&after_remove["revision"], revision);
+    assert!(
+        after_remove["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|hit| hit["id"] != DEPENDENCY),
+        "{after_remove}"
+    );
+}
+
+#[test]
 fn unified_search_leaves_unfetched_and_corrupt_package_cache_entries_alone() {
     let project = TempProject::new("search-read-only-packages");
     project.source(HELLO);

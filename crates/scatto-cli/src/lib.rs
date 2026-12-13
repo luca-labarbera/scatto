@@ -801,7 +801,7 @@ pub fn command() -> Command {
         )
         .subcommand(
             Command::new(COMMAND_SEARCH)
-                .about("Search live CLI commands, local public APIs, diagnostics and verified recipes")
+                .about("Search live CLI commands, checked public APIs, diagnostics and verified recipes")
                 .arg(
                     Arg::new(ARG_QUERY)
                         .value_name("QUERY")

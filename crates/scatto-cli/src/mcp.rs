@@ -570,7 +570,7 @@ impl ScattoMcpServer {
 
     #[tool(
         name = "scatto_search",
-        description = "Search live CLI commands, checked local public APIs/docs, diagnostics and bundled verified recipes. Read-only: never executes matches."
+        description = "Search live CLI commands, checked project and dependency public APIs/docs, diagnostics and bundled verified recipes. Read-only: never executes matches."
     )]
     async fn scatto_search(&self, params: Parameters<SearchInput>) -> Result<Json<Value>, String> {
         self.scatto_search_json(params).await

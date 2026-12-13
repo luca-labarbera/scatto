@@ -19,6 +19,7 @@ use scatto_hir::{Analysis, AnalysisOptions, BuiltinModule, CallTarget, ModuleSou
 use scatto_interface::{PackageInterface, compute as compute_interfaces};
 use scatto_link::{AdapterArchives, SystemLinker};
 use scatto_mir::lower_owned;
+use scatto_package::Lockfile;
 use scatto_source::{SourceLimits, Vfs};
 use scatto_types::{
     CheckedBlock, CheckedExpr, CheckedExprKind, CheckedProgram, CheckedStmt, ElseBranch, TypedHole,
@@ -408,6 +409,7 @@ pub(crate) struct LoadedAnalysis {
     pub(crate) analysis: Arc<Analysis>,
     pub(crate) sources: Vec<ModuleSource>,
     pub(crate) local_paths: Vec<String>,
+    pub(crate) dependency_lock: Option<Lockfile>,
     pub(crate) native_adapter_archives: Vec<PinnedNativeArchive>,
     pub(crate) revision: String,
 }
@@ -470,6 +472,7 @@ impl Project {
             local_paths,
             native_adapter_archives,
             revision,
+            ..
         } = self.load_analysis(include_tests, cache_mode)?;
         let interfaces = if include_interfaces && analysis.diagnostics.is_empty() {
             Some(compute_interfaces(&analysis, &sources).map_err(ProjectError::Interface)?)
@@ -540,6 +543,7 @@ impl Project {
             analysis,
             sources: interface_sources,
             local_paths: paths,
+            dependency_lock: packages.lock,
             native_adapter_archives,
             revision,
         })
