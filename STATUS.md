@@ -9216,6 +9216,32 @@ cargo test --locked --offline -p scatto-build --test native_adapter_abi -- --noc
 Scatto source wrappers and richer types in the binding plan remain
 separate X3.11 stages.
 
+## X3.3 Go host and native Scatto worker (D248 / ADR 0212)
+
+The [local file profile](adr/0212-generated-go-host-and-scatto-worker.md)
+generates a Go host and typed worker module from the same IDL as the existing
+framed bridge. The [example](examples/extensions/scatto-worker/README.md)
+builds offline and invokes the native artifact by its approved SHA-256. It
+printed `true`, `9007199254740993`, `caffè` and `-2147483648` on macOS.
+
+Six process-bridge integration tests passed on macOS arm64 and six passed in
+an offline OrbStack Linux x86_64 container on the Mac. Both used Rust 1.97.1
+and Go 1.26.1. The tests include both binding directions, strict payload
+checks, IDL and executable mismatches, output limits, crash, deadlines and
+cancellation. The historical ABI symbol check, scoped Clippy, formatting and
+repository Markdown links also passed on macOS.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-cli --test process_bridge
+./scripts/cargo test --locked --offline -p scatto-abi --lib bootstrap_symbols_are_ascii_and_unique
+./scripts/cargo clippy --locked --offline -p scatto-cli -p scatto-contracts --all-targets -- -D warnings
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+```
+
+Composite IDL fields, performance evidence and the X3.4 Temporal fixture
+remain open. This verification used focused tests and Linux emulation.
+
 ## X3.3 typed Scatto client and Go worker (D246 / ADR 0210)
 
 `b7e3b5f` adds [local IDL tooling](adr/0210-typed-local-bridge-bindings.md).

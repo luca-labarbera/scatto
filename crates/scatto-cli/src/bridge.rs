@@ -22,12 +22,12 @@ pub(crate) fn command() -> Command {
         Command::new(name)
             .about(description)
             .arg(idl.clone())
-            .arg(
-                Arg::new("lang")
-                    .long("lang")
-                    .required(true)
-                    .value_parser(["scatto", "go"]),
-            )
+            .arg(Arg::new("lang").long("lang").required(true).value_parser([
+                "scatto",
+                "go",
+                "scatto-worker",
+                "go-host",
+            ]))
             .arg(path("output", "DIR"))
     };
     Command::new("bridge")
@@ -41,7 +41,7 @@ pub(crate) fn command() -> Command {
         )
         .subcommand(source_command(
             "generate",
-            "Publish bridge.sctt or bridge.go in the output directory",
+            "Publish the selected typed binding in the output directory",
         ))
         .subcommand(source_command(
             "check",
@@ -105,14 +105,7 @@ fn error(code: &'static str, message: impl ToString) -> Diagnostic {
 
 fn prepare(action: &str, args: &ArgMatches, bytes: &[u8]) -> Result<Value, Diagnostic> {
     let interface = bridge::parse(bytes)?;
-    let source = scatto_fmt::format(&interface.scatto_client()).map_err(|_| {
-        error(
-            "bridge.client",
-            "choose record and field names valid in Scatto",
-        )
-    })?;
-    scatto_build::check_generated_module(&source)
-        .map_err(|reason| error("bridge.client", reason))?;
+    let source = checked_scatto(&interface.scatto_client(), "bridge.client")?;
     if action == "plan" {
         return Ok(interface.plan());
     }
@@ -125,7 +118,12 @@ fn prepare(action: &str, args: &ArgMatches, bytes: &[u8]) -> Result<Value, Diagn
     let (name, source) = match language.as_str() {
         "scatto" => ("bridge.sctt", source),
         "go" => ("bridge.go", interface.go_worker()),
-        _ => return Err(error("bridge.lang", "expected scatto or go")),
+        "scatto-worker" => (
+            "bridge.sctt",
+            checked_scatto(&interface.scatto_worker()?, "bridge.worker")?,
+        ),
+        "go-host" => ("bridge.go", interface.go_host()?),
+        _ => return Err(error("bridge.lang", "unknown binding target")),
     };
     let file = directory.join(name);
     let output_error = |reason| error("bridge.output", reason);
@@ -161,4 +159,11 @@ fn prepare(action: &str, args: &ArgMatches, bytes: &[u8]) -> Result<Value, Diagn
         "idl_sha256": interface.digest(),
         "source_sha256": format!("{:x}", Sha256::digest(source.as_bytes())),
     }))
+}
+
+fn checked_scatto(source: &str, code: &'static str) -> Result<String, Diagnostic> {
+    let source = scatto_fmt::format(source)
+        .map_err(|_| error(code, "choose record and field names valid in Scatto"))?;
+    scatto_build::check_generated_module(&source).map_err(|reason| error(code, reason))?;
+    Ok(source)
 }

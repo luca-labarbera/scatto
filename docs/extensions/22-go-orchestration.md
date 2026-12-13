@@ -21,12 +21,19 @@ response records. The Go worker receives a context with a deadline and
 validates method names, record fields and scalar representations before
 dispatch. A mismatch fails before application code receives the request.
 
+## Generated Go host and Scatto worker
+
+[ADR 0212](../../adr/0212-generated-go-host-and-scatto-worker.md) adds the
+reverse direction using a private request file and a bounded JSON reply.
+The [example](../../examples/extensions/scatto-worker/README.md) shares the
+IDL with the framed example. A Go host owns the deadline, approved native
+executable and child process. The Scatto entry point selects the method and
+calls a typed implementation. Only the request file and method arguments
+are granted through the Scatto runtime.
+
 ## Planned interoperability
 
-X3.3 covers generated Go bindings and the reverse direction, Go host to
-Scatto worker. Have the Go host own orchestration and the worker own its
-typed application logic. Use the same IDL and wire semantics on both
-sides. A remote extension using authenticated Unix sockets or TCP/TLS
+A remote extension using authenticated Unix sockets or TCP/TLS
 needs its own protocol and lifecycle decision. gRPC/Protobuf bindings
 also require a compatibility gate. Any native cgo integration requires
 separate ABI, thread and lifecycle review.
@@ -51,9 +58,9 @@ Shared values use the
 
 ## Acceptance for X3.3 and X3.4
 
-Run both Go host to Scatto worker and Scatto host to Go worker on the
-supported release targets with a common typed fixture. Cover handshake
-mismatches, bad lengths, malformed payloads, worker crash, timeouts,
+Run both local profiles on the supported release targets with a common
+typed fixture. Cover interface mismatches, bad lengths, malformed payloads,
+worker crash, timeouts,
 cancellation and cleanup, stdout pollution, stderr limits, unauthorized
 executables and descriptor/environment isolation. Record startup,
 round-trip and serialization costs from offline conformance runs. Test

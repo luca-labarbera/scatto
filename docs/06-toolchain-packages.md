@@ -14,7 +14,7 @@
 | `scatto search QUERY [--json] [--limit N] [--cursor TOKEN]` | unified search over live CLI commands and checked local public APIs |
 | `scatto ask QUERY` | deterministic human answer over the same verified search evidence; no model, execution or writes |
 | `scatto contract ...` | offline validation, compatibility reports, and artifact generation from a portable service contract |
-| `scatto bind bridge plan, generate, check` | validate a local worker IDL, generate typed Scatto and Go source, or compare generated files with the current IDL |
+| `scatto bind bridge plan, generate, check` | validate a local worker IDL, generate typed Scatto and Go callers or workers, or compare generated files with the current IDL |
 | `scatto add NAME@VERSION` / `remove` / `update` | explicit resolution changes, atomic manifest/lock |
 | `scatto fetch` | verify and populate cache; only network resolution command plus add/update |
 | `scatto cache stats/limit/prune` | disk usage, soft limit, safe prune |

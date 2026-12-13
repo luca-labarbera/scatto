@@ -2,6 +2,8 @@
 
 Status: implemented first direction of X3.3 under D246.
 
+The reverse profile is specified in [ADR 0212](0212-generated-go-host-and-scatto-worker.md).
+
 ## Context
 
 The X3.12 process bridge uses an exact interface digest and typed application

@@ -229,7 +229,12 @@ fn bridge_idl_regeneration_is_deterministic_and_preserves_edits() {
     let plan = bridge_command(&project, "plan", &[], 0);
     assert_eq!(plan["idl_sha256"], format!("{:x}", Sha256::digest(GO_IDL)));
     assert_eq!(plan["methods"][0]["idempotent"], true);
-    for (lang, directory, name) in [("scatto", "src", "bridge.sctt"), ("go", "go", "bridge.go")] {
+    for (lang, directory, name) in [
+        ("scatto", "src", "bridge.sctt"),
+        ("go", "go", "bridge.go"),
+        ("scatto-worker", "worker-src", "bridge.sctt"),
+        ("go-host", "host-go", "bridge.go"),
+    ] {
         let options = ["--lang", lang, "--output", directory];
         let first = bridge_command(&project, "generate", &options, 0);
         assert_eq!(first, bridge_command(&project, "generate", &options, 0));
@@ -336,22 +341,14 @@ fn bridge_generated_scatto_client_calls_the_go_worker_offline() {
         include_str!("fixtures/go-worker/bridge_test.go"),
     )
     .unwrap();
-    let go = |args: &[&str]| {
-        let output = Command::new("go")
-            .current_dir(project.0.join("go"))
-            .env("GOCACHE", target_root().join("tmp/bridge-go-cache"))
-            .env("GOTMPDIR", project.0.join("tmp"))
-            .env("GOPROXY", "off")
-            .env("GOTOOLCHAIN", "local")
-            .env("GOWORK", "off")
-            .env("CGO_ENABLED", "0")
-            .args(args)
-            .output()
-            .expect("Go is required for the worker generation fixture");
-        assert!(output.status.success(), "{}", report(&output));
-    };
-    go(&["test", "bridge.go", "main.go", "bridge_test.go"]);
-    go(&["build", "-o", "../worker", "bridge.go", "main.go"]);
+    run_go(
+        &project,
+        &["test", "bridge.go", "main.go", "bridge_test.go"],
+    );
+    run_go(
+        &project,
+        &["build", "-o", "../worker", "bridge.go", "main.go"],
+    );
     let denied = project.run(&["run"]);
     assert!(!denied.status.success());
     assert!(
@@ -387,4 +384,81 @@ async fn main() -> Unit effects [Console, Process, Task] {
     let output = project.run(&["run", "--allow", "process"]);
     assert!(output.status.success(), "{}", report(&output));
     assert_eq!(output.stdout, b"remote\nlimit\n", "{}", report(&output));
+}
+
+fn run_go(project: &TempProject, args: &[&str]) {
+    let output = Command::new("go")
+        .current_dir(project.0.join("go"))
+        .env("GOCACHE", target_root().join("tmp/bridge-go-cache"))
+        .env("GOTMPDIR", project.0.join("tmp"))
+        .env("TMPDIR", project.0.join("tmp"))
+        .env("GOPROXY", "off")
+        .env("GOTOOLCHAIN", "local")
+        .env("GOWORK", "off")
+        .env("CGO_ENABLED", "0")
+        .env("SCATTO_WORKER_FIXTURE", project.0.join("dist/program"))
+        .env(
+            "SCATTO_BAD_WORKER_FIXTURE",
+            project.0.join("invalid-worker"),
+        )
+        .env("PROCESS_BRIDGE_FIXTURE_SECRET", "must-stay-in-the-parent")
+        .args(args)
+        .output()
+        .expect("Go is required for the bridge conformance fixtures");
+    assert!(output.status.success(), "{}", report(&output));
+}
+
+#[test]
+fn bridge_generated_go_host_calls_the_scatto_worker_offline() {
+    let project = TempProject::new(
+        include_str!("../../../examples/extensions/scatto-worker/src/main.sctt"),
+        false,
+    );
+    fs::write(
+        project.0.join("scatto.toml"),
+        include_str!("../../../examples/extensions/scatto-worker/scatto.toml"),
+    )
+    .unwrap();
+    fs::write(project.0.join("bridge.idl.json"), GO_IDL).unwrap();
+    for (language, directory) in [("scatto-worker", "src"), ("go-host", "go")] {
+        bridge_command(
+            &project,
+            "generate",
+            &["--lang", language, "--output", directory],
+            0,
+        );
+    }
+    let output = project.run(&["build", "--offline"]);
+    assert!(output.status.success(), "{}", report(&output));
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/go-host/invalid_worker.c");
+    let output = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()))
+        .args(["-std=c11", "-Wall", "-Wextra", "-Werror"])
+        .arg(fixture)
+        .arg("-o")
+        .arg(project.0.join("invalid-worker"))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", report(&output));
+    fs::write(
+        project.0.join("go/bridge_test.go"),
+        include_str!("fixtures/go-host/bridge_test.go"),
+    )
+    .unwrap();
+    fs::write(
+        project.0.join("go/main.go"),
+        include_str!("../../../examples/extensions/scatto-worker/go/main.go"),
+    )
+    .unwrap();
+    run_go(
+        &project,
+        &[
+            "test",
+            "-timeout=15s",
+            "-v",
+            "bridge.go",
+            "bridge_test.go",
+            "main.go",
+        ],
+    );
 }
