@@ -19,6 +19,45 @@ python3 scripts/check_markdown_links.py
 A quiet-host release baseline, native Linux timings and the pinned Temporal
 fixture for X3.4 are still pending.
 
+## X2.3 Task, map and transaction recipes (D260 / ADR 0224)
+
+`d3186de` extends the verified catalog to thirteen projects with
+[task deadlines](examples/extensions/task-deadline/src/main.sctt),
+[Map insertion order](examples/extensions/map-insertion-order/src/main.sctt),
+and [SQLite transactions](examples/extensions/sqlite-transaction/src/main.sctt).
+The task output distinguishes success, an expired deadline and an invalid
+timeout. The Map output shows both the active snapshot and the keys after
+removal. The SQLite example reads a row inside an open transaction and then
+reopens the database after scope rollback.
+
+On macOS arm64 and emulated Linux amd64 with Rust 1.97.1, fresh projects
+restored from `scatto recipes show ID --json` passed Scatto formatting,
+`check --offline`, native execution under GC stress, and English and
+Italian search and ask. Both replays ran the SQLite recipe twice and
+queried the resulting database independently. Its only row was ID 1.
+The Linux run used the SSD-backed OrbStack container with networking
+disabled and GNU gold as the native linker.
+
+On macOS, workspace Clippy and Rust formatting passed. The full workspace
+run on base `8b1a5da` passed the 146 CLI integration tests, including the
+catalog replay, search and MCP. The only failed target was compression.
+One of its parallel tests reported a file-not-found error while starting
+Scatto. Both compression tests now include a per-process counter in their
+temporary paths to keep their working directories distinct. Both passed
+with parallel execution after rebasing onto `7b45886`. Workspace Clippy,
+Rust formatting and Markdown links passed on that base.
+
+The Linux MCP stdio check returned each new project by exact ID and ranked
+each first for its Italian query.
+
+```sh
+./scripts/cargo fmt --all -- --check
+./scripts/cargo clippy --locked --offline --workspace --all-targets -- -D warnings
+./scripts/cargo test --locked --offline --workspace --all-targets --no-fail-fast -- --test-threads=3
+./scripts/cargo test --locked --offline -p scatto-cli --test compress -- --test-threads=3
+python3 scripts/check_markdown_links.py
+```
+
 ## X3.3 — Composite fields in the local bridge (D249 / ADR 0213)
 
 `ece60f6` combines the [composite IDL](adr/0213-composite-local-bridge-fields.md)
