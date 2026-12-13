@@ -122,3 +122,36 @@ func TestExactI32AtDispatch(t *testing.T) {
 		}
 	}
 }
+
+func TestBridgeCompoundDispatch(t *testing.T) {
+	const valid = `{"decision":{"tag":"Detailed","value":{"tag":"Offset","value":214748364700e-2}},"note":null,"sequence":"-9223372036854775808"}`
+	value, remote, err := bridgeDispatch(context.Background(), service{}, "inspect", []byte(valid))
+	if remote != nil || err != nil {
+		t.Fatalf("valid compound dispatch: %v %v", remote, err)
+	}
+	reply := value.(Inspection)
+	if reply.Decision == nil || reply.Note != nil || reply.Sequence == nil || *reply.Sequence != -9223372036854775808 {
+		t.Fatalf("unexpected nullable fields: %#v", reply)
+	}
+	detail, ok := reply.Decision.AsDetailed()
+	offset, hasOffset := detail.AsOffset()
+	if !ok || !hasOffset || offset != 2147483647 {
+		t.Fatalf("unexpected nested enum: %#v", detail)
+	}
+	for _, invalid := range []string{
+		`{"note":null,"sequence":null}`,
+		`{"decision":null,"note":null,"sequence":2}`,
+		`{"decision":null,"note":"1234567è","sequence":null}`,
+		`{"decision":{"tag":"Skipped","value":null},"note":null,"sequence":null}`,
+		`{"decision":{"tag":"Detailed"},"note":null,"sequence":null}`,
+		`{"decision":{"tag":"Detailed","value":null},"note":null,"sequence":null}`,
+		`{"decision":{"tag":"Detailed","value":{"tag":"Unknown"}},"note":null,"sequence":null}`,
+		`{"decision":{"tag":"Detailed","value":{"tag":"Offset","value":1.0001}},"note":null,"sequence":null}`,
+		`{"decision":{"tag":"Detailed","value":{"tag":"Note","tag":"Note","value":null}},"note":null,"sequence":null}`,
+		`{"decision":{"tag":"Detailed","value":{"tag":"Note","value":null,"unknown":0}},"note":null,"sequence":null}`,
+	} {
+		if _, _, err := bridgeDispatch(context.Background(), service{}, "inspect", []byte(invalid)); err == nil {
+			t.Errorf("accepted %s", invalid)
+		}
+	}
+}

@@ -88,6 +88,20 @@ const CATALOG: &[Recipe] = &[
         }
     ),
     example!(
+        "compress/gzip-round-trip",
+        "gzip-round-trip",
+        "Compress and decompress gzip data with an output limit",
+        "comprimi e decomprimi gzip con limite",
+        "Round-trip UTF-8 bytes with gzip, then handle the typed error for an output limit that is too small.",
+        "gzip compression decompression g zip bytes utf8 byte testo dati compressione decompressione limite output bounded encode decode restore",
+        &["Console"],
+        "Rapporto: città\ngzip-limit\n",
+        Invocation {
+            dependencies: &["scatto-compress-adapter"],
+            ..LOCAL_RUN
+        }
+    ),
+    example!(
         "config/toml-defaults",
         "toml-defaults",
         "Validate TOML and apply defaults",
@@ -96,6 +110,36 @@ const CATALOG: &[Recipe] = &[
         "parse read schema configuration settings validate apply default defaults missing config strict reject unknown toml configurazione schema valida validare imposta applica valori predefiniti mancanti",
         &["Console"],
         "normalized:\nfalse\n250\nsource:\nfalse\ntimeout absent\n"
+    ),
+    example!(
+        "files/atomic-write",
+        "atomic-file",
+        "Write and read a file with atomic replacement",
+        "scrivi e rileggi un file in modo atomico",
+        "Create the data directory first. Replace data/status.txt atomically and read it back with a byte limit.",
+        "filesystem file files write replace rename atomic read directory path utf8 bounds cap permessi filesystem_write filesystem_read lettura scrittura sostituisci sostituzione atomica leggi scrivi testo",
+        &["Console", "FileRead", "FileWrite"],
+        "status=ready\n",
+        Invocation {
+            arguments: &[
+                "run",
+                "--allow",
+                "filesystem_read",
+                "--allow",
+                "filesystem_write"
+            ],
+            ..LOCAL_RUN
+        }
+    ),
+    example!(
+        "html/css-select",
+        "html-css-select",
+        "Extract links from HTML with CSS selectors",
+        "estrai link da html con selettori css",
+        "Parse an embedded page, extract link text and URLs in document order, and report the offset of an unsupported selector.",
+        "html css select selector selectors parse markup dom links link extract scrape text href urls titles headlines estrarre analizza pagina titoli seleziona selettore",
+        &["Console"],
+        "Roma & Milano\n/roma\nTorino\n/torino\n1\n"
     ),
     example!(
         "http/get-timeout",

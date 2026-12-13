@@ -1,0 +1,30 @@
+import bridge
+
+fn echo(request: bridge.EchoRequest) -> Result<bridge.EchoReply, bridge.BridgeError> {
+    if !request.enabled {
+        return Err(bridge.BridgeError {code: "Disabled", message: "echo is disabled", retryable: false})
+    }
+    return Ok(bridge.EchoReply {value: request.value, label: request.label, offset: request.offset})
+}
+
+fn main() -> Unit effects [Console, Env, FileRead] {
+    let method = bridge.method()
+    if method == "echo" {
+        let _ = match bridge.read_echo() {
+            Ok(request) => bridge.write_echo(echo(request)),
+            Err(_) => (),
+        }
+    }
+    if method == "ping" {
+        let _ = match bridge.read_ping() {
+            Ok(request) => bridge.write_ping(Ok(request)),
+            Err(_) => (),
+        }
+    }
+    if method == "inspect" {
+        let _ = match bridge.read_inspect() {
+            Ok(request) => bridge.write_inspect(Ok(request)),
+            Err(_) => (),
+        }
+    }
+}

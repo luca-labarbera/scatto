@@ -1,0 +1,30 @@
+import std.compress
+import std.io
+import std.text
+
+fn round_trip() -> Result < Unit, CompressError > effects [Console] {
+    let input = "Rapporto: città"
+    let original = text.to_utf8(input)
+    let compressed = compress.gzip_compress(original, 4096)?
+    let decoded = compress.gzip_decompress(compressed, 4096)?
+    if decoded != original {
+        return Err(CompressError.InvalidData)
+    }
+    let _printed = match text.from_utf8(decoded) {
+        Ok(contents) => io.print(contents),
+        Err(_) => io.print("decode-error"),
+    }
+
+    let _limited = match compress.gzip_decompress(compressed, 4) {
+        Err(CompressError.Limit) => io.print("gzip-limit"),
+        _ => io.print("unexpected decompression result"),
+    }
+    return Ok(())
+}
+
+fn main() -> Unit effects [Console] {
+    let _printed = match round_trip() {
+        Ok(_) => (),
+        Err(_) => io.print("gzip-error"),
+    }
+}

@@ -46,7 +46,7 @@
       "properties": {
         "schema_version": true,
         "action": {"enum": ["generate", "check"]},
-        "lang": {"enum": ["scatto", "go"]},
+        "lang": {"enum": ["scatto", "go", "scatto-worker", "go-host"]},
         "file": {"enum": ["bridge.sctt", "bridge.go"]},
         "idl_sha256": {"$ref": "#/$defs/digest"},
         "source_sha256": {"$ref": "#/$defs/digest"}

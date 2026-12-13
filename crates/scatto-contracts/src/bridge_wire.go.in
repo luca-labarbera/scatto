@@ -1,0 +1,58 @@
+// Each envelope and each request record must have exactly the declared keys.
+func bridgeObject(data []byte, keys ...string) (map[string]json.RawMessage, error) {
+	return bridgeReadObject(data, false, keys...)
+}
+
+func bridgeReadObject(data []byte, nullable bool, keys ...string) (map[string]json.RawMessage, error) {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+		return nil, errBridge
+	}
+	fields := make(map[string]json.RawMessage, len(keys))
+	for decoder.More() {
+		token, err := decoder.Token()
+		name, ok := token.(string)
+		if err != nil || !ok || fields[name] != nil || len(fields) >= len(keys) {
+			return nil, errBridge
+		}
+		var raw json.RawMessage
+		if decoder.Decode(&raw) != nil || (!nullable && bytes.Equal(raw, []byte("null"))) {
+			return nil, errBridge
+		}
+		fields[name] = raw
+	}
+	if token, err := decoder.Token(); err != nil || token != json.Delim('}') {
+		return nil, errBridge
+	}
+	for _, name := range keys {
+		if fields[name] == nil {
+			return nil, errBridge
+		}
+	}
+	return fields, nil
+}
+
+func bridgeInt64(raw json.RawMessage, out *int64) bool {
+	var decimal string
+	if json.Unmarshal(raw, &decimal) != nil {
+		return false
+	}
+	value, err := strconv.ParseInt(decimal, 10, 64)
+	if err != nil || strconv.FormatInt(value, 10) != decimal {
+		return false
+	}
+	*out = value
+	return true
+}
+
+func bridgeToken(token string) bool {
+	if len(token) == 0 || len(token) > 64 {
+		return false
+	}
+	for _, c := range token {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
+}

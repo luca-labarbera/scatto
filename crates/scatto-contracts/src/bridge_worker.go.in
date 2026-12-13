@@ -42,38 +42,7 @@ func bridgeRead(in io.Reader) ([]byte, error) {
 	return data, nil
 }
 
-// encoding/json replaces lone UTF-16 surrogates. Reject them before decoding.
-func bridgeValidEscapes(data []byte) bool {
-	for i := 0; i < len(data); i++ {
-		if data[i] != '\\' {
-			continue
-		}
-		i++
-		if i >= len(data) || data[i] != 'u' {
-			continue
-		}
-		if i+5 > len(data) {
-			return false
-		}
-		first, err := strconv.ParseUint(string(data[i+1:i+5]), 16, 16)
-		if err != nil || (first >= 0xdc00 && first <= 0xdfff) {
-			return false
-		}
-		i += 4
-		if first < 0xd800 || first > 0xdbff {
-			continue
-		}
-		if i+7 > len(data) || data[i+1] != '\\' || data[i+2] != 'u' {
-			return false
-		}
-		second, err := strconv.ParseUint(string(data[i+3:i+7]), 16, 16)
-		if err != nil || second < 0xdc00 || second > 0xdfff {
-			return false
-		}
-		i += 6
-	}
-	return true
-}
+{{BRIDGE_ESCAPES}}
 
 func bridgeWrite(out io.Writer, value any) error {
 	data, err := json.Marshal(value)
@@ -90,60 +59,7 @@ func bridgeWrite(out io.Writer, value any) error {
 	return err
 }
 
-// Each envelope and each request record must have exactly the declared keys.
-func bridgeObject(data []byte, keys ...string) (map[string]json.RawMessage, error) {
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
-		return nil, errBridge
-	}
-	fields := make(map[string]json.RawMessage, len(keys))
-	for decoder.More() {
-		token, err := decoder.Token()
-		name, ok := token.(string)
-		if err != nil || !ok || fields[name] != nil || len(fields) >= len(keys) {
-			return nil, errBridge
-		}
-		var raw json.RawMessage
-		if decoder.Decode(&raw) != nil || bytes.Equal(raw, []byte("null")) {
-			return nil, errBridge
-		}
-		fields[name] = raw
-	}
-	if token, err := decoder.Token(); err != nil || token != json.Delim('}') {
-		return nil, errBridge
-	}
-	for _, name := range keys {
-		if fields[name] == nil {
-			return nil, errBridge
-		}
-	}
-	return fields, nil
-}
-
-func bridgeInt64(raw json.RawMessage, out *int64) bool {
-	var decimal string
-	if json.Unmarshal(raw, &decimal) != nil {
-		return false
-	}
-	value, err := strconv.ParseInt(decimal, 10, 64)
-	if err != nil || strconv.FormatInt(value, 10) != decimal {
-		return false
-	}
-	*out = value
-	return true
-}
-
-func bridgeToken(token string) bool {
-	if len(token) == 0 || len(token) > 64 {
-		return false
-	}
-	for _, c := range token {
-		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-') {
-			return false
-		}
-	}
-	return true
-}
+{{BRIDGE_OBJECT}}
 
 // ServeBridge handles one X3.12 call. The caller owns termination on timeout.
 func ServeBridge(handler BridgeHandler) error {

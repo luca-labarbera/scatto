@@ -3585,6 +3585,9 @@ fn bundled_recipe_programs_compile_and_run_offline() {
     let entries = report["recipes"].as_array().unwrap();
     for id in [
         "cli/arguments",
+        "compress/gzip-round-trip",
+        "files/atomic-write",
+        "html/css-select",
         "json/typed-round-trip",
         "http/get-timeout",
         "sqlite/parameterized-query",
@@ -3618,8 +3621,9 @@ fn bundled_recipe_programs_compile_and_run_offline() {
             .collect::<Vec<_>>();
         let project = TempProject::new(id.rsplit('/').next().unwrap());
         project.write("scatto.toml", files["manifest"].as_str().unwrap());
-        project.source(files["source"].as_str().unwrap());
-        let checked = project.command(&["check"]);
+        let source = files["source"].as_str().unwrap();
+        project.source(source);
+        let checked = project.command(&["check", "--offline"]);
         assert!(
             checked.status.success(),
             "{id}: {}",
@@ -3661,16 +3665,56 @@ fn bundled_recipe_programs_compile_and_run_offline() {
             row["verification"]["fixture"],
             "crates/scatto-cli/tests/cli.rs#bundled_recipe_programs_compile_and_run_offline"
         );
-        let sqlite = id == "sqlite/parameterized-query";
-        if sqlite {
-            assert_eq!(
-                row["dependencies"],
-                serde_json::json!(["scatto-sqlite-adapter"])
-            );
-            fs::create_dir(project.root.join("data")).unwrap();
-        } else {
-            assert_eq!(row["dependencies"], serde_json::json!([]));
-            if id == "cli/arguments" {
+        let mut environment = vec![("SCATTO_GC_STRESS", "1".into())];
+        let mut runs = 1;
+        let expected_dependencies: &[&str] = match id {
+            "sqlite/parameterized-query" => {
+                fs::create_dir(project.root.join("data")).unwrap();
+                environment.push((
+                    "SCATTO_SQLITE_ADAPTER_ARCHIVE",
+                    sqlite_adapter_archive().as_os_str().to_owned(),
+                ));
+                runs = 2;
+                &["scatto-sqlite-adapter"]
+            }
+            "compress/gzip-round-trip" => {
+                let archive = native_runtime::build_workspace_archive(
+                    "scatto-compress-adapter",
+                    "libscatto_compress_adapter.a",
+                    false,
+                );
+                environment.push(("SCATTO_COMPRESS_ADAPTER_ARCHIVE", archive.into_os_string()));
+                assert_eq!(arguments, ["run"]);
+                &["scatto-compress-adapter"]
+            }
+            "files/atomic-write" => {
+                assert_eq!(
+                    arguments,
+                    [
+                        "run",
+                        "--allow",
+                        "filesystem_read",
+                        "--allow",
+                        "filesystem_write"
+                    ]
+                );
+                project.write("data/status.txt", "a longer previous status");
+                let denied = project.command(&["run", "--allow", "filesystem_read"]);
+                assert_eq!(denied.status.code(), Some(1), "{denied:?}");
+                assert!(denied.stdout.is_empty(), "{denied:?}");
+                let diagnostic = String::from_utf8_lossy(&denied.stderr);
+                assert!(diagnostic.contains("E3002"), "{diagnostic}");
+                assert!(diagnostic.contains("filesystem_write"), "{diagnostic}");
+                let main = source.find("fn main()").unwrap() + "fn ".len();
+                let span = format!("src/main.sctt:bytes {main}..{}", main + "main".len());
+                assert!(diagnostic.contains(&span), "{diagnostic}");
+                assert_eq!(
+                    fs::read(project.root.join("data/status.txt")).unwrap(),
+                    b"a longer previous status"
+                );
+                &[]
+            }
+            "cli/arguments" => {
                 assert_eq!(arguments, ["run", "--allow", "env", "--", "héllo"]);
                 for (extra, expected) in [(&[][..], "world\n"), (&["--", "", "second"][..], "\n")] {
                     let mut args = vec!["run", "--allow", "env"];
@@ -3680,22 +3724,19 @@ fn bundled_recipe_programs_compile_and_run_offline() {
                     assert!(run.stderr.is_empty(), "{run:?}");
                     assert_eq!(run.stdout, expected.as_bytes());
                 }
-            } else {
-                assert_eq!(arguments, ["run"]);
+                &[]
             }
-        }
-        for _ in 0..if sqlite { 2 } else { 1 } {
-            let run = if sqlite {
-                project.command_with_os_env(
-                    &arguments,
-                    &[(
-                        "SCATTO_SQLITE_ADAPTER_ARCHIVE",
-                        sqlite_adapter_archive().as_os_str().to_owned(),
-                    )],
-                )
-            } else {
-                project.command(&arguments)
-            };
+            _ => {
+                assert_eq!(arguments, ["run"]);
+                &[]
+            }
+        };
+        assert_eq!(
+            row["dependencies"],
+            serde_json::json!(expected_dependencies)
+        );
+        for _ in 0..runs {
+            let run = project.command_with_os_env(&arguments, &environment);
             assert!(
                 run.status.success(),
                 "{id}: {}",
@@ -3708,8 +3749,17 @@ fn bundled_recipe_programs_compile_and_run_offline() {
                 "{id}"
             );
         }
-        if sqlite {
-            assert!(project.root.join("data/scores.sqlite").is_file());
+        match id {
+            "files/atomic-write" => {
+                assert_eq!(
+                    fs::read(project.root.join("data/status.txt")).unwrap(),
+                    b"status=ready"
+                );
+            }
+            "sqlite/parameterized-query" => {
+                assert!(project.root.join("data/scores.sqlite").is_file());
+            }
+            _ => {}
         }
     }
 }
@@ -6438,6 +6488,18 @@ fn unified_search_and_ask_cite_only_matching_verified_recipes() {
             "cli/arguments",
         ),
         ("leggi primo argomento", "cli/arguments"),
+        ("gzip compression", "compress/gzip-round-trip"),
+        (
+            "comprimi e decomprimi gzip con limite",
+            "compress/gzip-round-trip",
+        ),
+        ("atomic file write", "files/atomic-write"),
+        (
+            "scrivi e rileggi un file in modo atomico",
+            "files/atomic-write",
+        ),
+        ("HTML CSS selectors", "html/css-select"),
+        ("estrai link da html con selettori css", "html/css-select"),
         ("toml defaults", "config/toml-defaults"),
         (
             "valida toml e applica valori predefiniti",

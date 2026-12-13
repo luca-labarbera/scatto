@@ -229,7 +229,12 @@ fn bridge_idl_regeneration_is_deterministic_and_preserves_edits() {
     let plan = bridge_command(&project, "plan", &[], 0);
     assert_eq!(plan["idl_sha256"], format!("{:x}", Sha256::digest(GO_IDL)));
     assert_eq!(plan["methods"][0]["idempotent"], true);
-    for (lang, directory, name) in [("scatto", "src", "bridge.sctt"), ("go", "go", "bridge.go")] {
+    for (lang, directory, name) in [
+        ("scatto", "src", "bridge.sctt"),
+        ("go", "go", "bridge.go"),
+        ("scatto-worker", "worker-src", "bridge.sctt"),
+        ("go-host", "host-go", "bridge.go"),
+    ] {
         let options = ["--lang", lang, "--output", directory];
         let first = bridge_command(&project, "generate", &options, 0);
         assert_eq!(first, bridge_command(&project, "generate", &options, 0));
@@ -319,6 +324,53 @@ fn bridge_idl_regeneration_is_deterministic_and_preserves_edits() {
 }
 
 #[test]
+fn bridge_idl_rejects_ambiguous_types_and_conflicting_enum_declarations() {
+    let project = TempProject::new(GO_CLIENT, true);
+    let field_path = "/methods/2/params/record/fields/0/type";
+    for (field, code, pointer) in [
+        (
+            serde_json::json!({"option": {"option": "Bool"}}),
+            "bridge.option",
+            format!("{field_path}/option"),
+        ),
+        (
+            serde_json::json!({"enum": {"name": "Branch", "variants": [{"name": "Leaf"}, {"name": "Leaf"}]}}),
+            "bridge.variant",
+            format!("{field_path}/enum/variants/1/name"),
+        ),
+        (
+            serde_json::json!({"enum": {"name": "Inspection", "variants": [{"name": "Leaf"}]}}),
+            "bridge.enum",
+            format!("{field_path}/enum/name"),
+        ),
+    ] {
+        let mut idl: serde_json::Value = serde_json::from_str(GO_IDL).unwrap();
+        // Change both copies so the shared record continues to have one definition.
+        for role in ["params", "result"] {
+            idl["methods"][2][role]["record"]["fields"][0]["type"] = field.clone();
+        }
+        fs::write(project.0.join("bridge.idl.json"), idl.to_string()).unwrap();
+        let report = bridge_command(&project, "plan", &[], 1);
+        assert_eq!(report["diagnostics"][0]["code"], code, "{report}");
+        assert_eq!(report["diagnostics"][0]["pointer"], pointer, "{report}");
+    }
+
+    let mut idl: serde_json::Value = serde_json::from_str(GO_IDL).unwrap();
+    let reply = &mut idl["methods"][2]["result"]["record"];
+    reply["name"] = serde_json::json!("InspectionReply");
+    reply["fields"][0]["type"]["option"]["enum"]["variants"][0]["name"] =
+        serde_json::json!("Different");
+    fs::write(project.0.join("bridge.idl.json"), idl.to_string()).unwrap();
+    let report = bridge_command(&project, "plan", &[], 1);
+    assert_eq!(report["diagnostics"][0]["code"], "bridge.enum", "{report}");
+    assert_eq!(
+        report["diagnostics"][0]["pointer"],
+        "/methods/2/result/record/fields/0/type/option/enum/name",
+        "{report}"
+    );
+}
+
+#[test]
 fn bridge_generated_scatto_client_calls_the_go_worker_offline() {
     let project = TempProject::new(GO_CLIENT, true);
     fs::write(project.0.join("bridge.idl.json"), GO_IDL).unwrap();
@@ -336,22 +388,14 @@ fn bridge_generated_scatto_client_calls_the_go_worker_offline() {
         include_str!("fixtures/go-worker/bridge_test.go"),
     )
     .unwrap();
-    let go = |args: &[&str]| {
-        let output = Command::new("go")
-            .current_dir(project.0.join("go"))
-            .env("GOCACHE", target_root().join("tmp/bridge-go-cache"))
-            .env("GOTMPDIR", project.0.join("tmp"))
-            .env("GOPROXY", "off")
-            .env("GOTOOLCHAIN", "local")
-            .env("GOWORK", "off")
-            .env("CGO_ENABLED", "0")
-            .args(args)
-            .output()
-            .expect("Go is required for the worker generation fixture");
-        assert!(output.status.success(), "{}", report(&output));
-    };
-    go(&["test", "bridge.go", "main.go", "bridge_test.go"]);
-    go(&["build", "-o", "../worker", "bridge.go", "main.go"]);
+    run_go(
+        &project,
+        &["test", "bridge.go", "main.go", "bridge_test.go"],
+    );
+    run_go(
+        &project,
+        &["build", "-o", "../worker", "bridge.go", "main.go"],
+    );
     let denied = project.run(&["run"]);
     assert!(!denied.status.success());
     assert!(
@@ -363,7 +407,7 @@ fn bridge_generated_scatto_client_calls_the_go_worker_offline() {
     assert!(output.status.success(), "{}", report(&output));
     assert_eq!(
         output.stdout,
-        "ready\n9007199254740993\ncaffè\ni32-ok\n".as_bytes(),
+        "ready\n9007199254740993\ncaffè\ni32-ok\n9007199254740993\noption-none\n".as_bytes(),
         "{}",
         report(&output)
     );
@@ -377,6 +421,11 @@ async fn main() -> Unit effects [Console, Process, Task] {
         _ => io.print("unexpected"),
     }
     let oversized = await bridge.call_echo("./worker", bridge.EchoRequest {value: 7, label: "0123456789abcde☀", enabled: true, offset: 0}, 2000)
+    let optional = await bridge.call_inspect("./worker", bridge.Inspection {decision: None, note: Some("1234567è"), sequence: None}, 2000)
+    let _optional = match optional {
+        Err((ProcessError.InvalidRequest, 0, _)) => io.print("optional-limit"),
+        _ => io.print("unexpected"),
+    }
     let _limit = match oversized {
         Err((ProcessError.InvalidRequest, 0, _)) => io.print("limit"),
         _ => io.print("unexpected"),
@@ -386,5 +435,87 @@ async fn main() -> Unit effects [Console, Process, Task] {
     fs::write(project.0.join("src/main.sctt"), errors).unwrap();
     let output = project.run(&["run", "--allow", "process"]);
     assert!(output.status.success(), "{}", report(&output));
-    assert_eq!(output.stdout, b"remote\nlimit\n", "{}", report(&output));
+    assert_eq!(
+        output.stdout,
+        b"remote\noptional-limit\nlimit\n",
+        "{}",
+        report(&output)
+    );
+}
+
+fn run_go(project: &TempProject, args: &[&str]) {
+    let output = Command::new("go")
+        .current_dir(project.0.join("go"))
+        .env("GOCACHE", target_root().join("tmp/bridge-go-cache"))
+        .env("GOTMPDIR", project.0.join("tmp"))
+        .env("TMPDIR", project.0.join("tmp"))
+        .env("GOPROXY", "off")
+        .env("GOTOOLCHAIN", "local")
+        .env("GOWORK", "off")
+        .env("CGO_ENABLED", "0")
+        .env("SCATTO_WORKER_FIXTURE", project.0.join("dist/program"))
+        .env(
+            "SCATTO_BAD_WORKER_FIXTURE",
+            project.0.join("invalid-worker"),
+        )
+        .env("PROCESS_BRIDGE_FIXTURE_SECRET", "must-stay-in-the-parent")
+        .args(args)
+        .output()
+        .expect("Go is required for the bridge conformance fixtures");
+    assert!(output.status.success(), "{}", report(&output));
+}
+
+#[test]
+fn bridge_generated_go_host_calls_the_scatto_worker_offline() {
+    let project = TempProject::new(
+        include_str!("../../../examples/extensions/scatto-worker/src/main.sctt"),
+        false,
+    );
+    fs::write(
+        project.0.join("scatto.toml"),
+        include_str!("../../../examples/extensions/scatto-worker/scatto.toml"),
+    )
+    .unwrap();
+    fs::write(project.0.join("bridge.idl.json"), GO_IDL).unwrap();
+    for (language, directory) in [("scatto-worker", "src"), ("go-host", "go")] {
+        bridge_command(
+            &project,
+            "generate",
+            &["--lang", language, "--output", directory],
+            0,
+        );
+    }
+    let output = project.run(&["build", "--offline"]);
+    assert!(output.status.success(), "{}", report(&output));
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/go-host/invalid_worker.c");
+    let output = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()))
+        .args(["-std=c11", "-Wall", "-Wextra", "-Werror"])
+        .arg(fixture)
+        .arg("-o")
+        .arg(project.0.join("invalid-worker"))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", report(&output));
+    fs::write(
+        project.0.join("go/bridge_test.go"),
+        include_str!("fixtures/go-host/bridge_test.go"),
+    )
+    .unwrap();
+    fs::write(
+        project.0.join("go/main.go"),
+        include_str!("../../../examples/extensions/scatto-worker/go/main.go"),
+    )
+    .unwrap();
+    run_go(
+        &project,
+        &[
+            "test",
+            "-timeout=15s",
+            "-v",
+            "bridge.go",
+            "bridge_test.go",
+            "main.go",
+        ],
+    );
 }

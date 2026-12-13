@@ -1,5 +1,40 @@
 # Implementation status
 
+## X2.3 HTML, gzip and file recipes (D253 / ADR 0217)
+
+`ccd3a86` brings the verified catalog to ten recipes. The new projects
+cover [HTML and CSS selectors](examples/extensions/html-css-select/src/main.sctt),
+[bounded gzip](examples/extensions/gzip-round-trip/src/main.sctt), and
+[atomic file replacement](examples/extensions/atomic-file/src/main.sctt).
+The replay checks selector order and the invalid selector offset, the gzip
+output limit, and the file write-grant diagnostic and replacement bytes.
+
+On macOS arm64 with Rust 1.97.1, the focused run passed 10 CLI and two
+compression tests. The search relevance fixture scored 60/60. MCP stdio
+returned all three new projects by exact ID and ranked each first for its
+Italian query. The complete macOS workspace suite and Rust and Scatto
+format checks passed on base `6484138`. The CLI integration suite passed
+all 146 tests, including the offline catalog replay with ten projects.
+After rebasing onto `9c54f0a`, the focused CLI and compression tests,
+workspace Clippy and the format checks passed again.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-cli --test cli -- --test-threads=2 --show-output bundled_recipe_programs_compile_and_run_offline unified_search mcp_stdio_exposes_only_implemented_read_only_tools
+./scripts/cargo test --locked --offline -p scatto-cli --test compress
+./scripts/cargo clippy --locked --offline --workspace --all-targets -- -D warnings
+./scripts/cargo test --locked --offline --workspace --all-targets --no-fail-fast -- --test-threads=3
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+```
+
+On base `9c54f0a`, the SSD-backed OrbStack linux/amd64 container built
+the CLI, runtime and compression adapter offline with pinned Rust 1.97.1.
+All three projects were restored from `scatto recipes show ID --json`.
+Each passed `fmt --engine rust --check`, `check --offline`, native execution
+under GC stress and English and Italian search and ask. Native linking used
+GNU gold. The file test also checked E3002 at `main` and preserved the seeded
+contents until the write grant was supplied.
+
 ## X3.3 exact I32 bridge fields (D247 / ADR 0211)
 
 `63765c0` adds [I32 fields](adr/0211-bridge-i32-fields.md) to generated
@@ -9260,6 +9295,54 @@ cargo test --locked --offline -p scatto-build --test native_adapter_abi -- --noc
 
 Scatto source wrappers and richer types in the binding plan remain
 separate X3.11 stages.
+
+## X3.3 nullable fields and nested enums (D254 / ADR 0218)
+
+[ADR 0218](adr/0218-bridge-options-and-nested-enums.md) extends the v1 IDL
+and all four generators with nullable fields and nested enum payloads.
+The shared `Inspection` fixture runs against both native profiles and
+covers null, nullary and payload cases, numeric extrema, UTF-8 limits,
+malformed replies, conflicting enum declarations and ambiguous options.
+
+The seven process-bridge tests passed offline on macOS arm64 and on
+OrbStack Linux x86_64 emulation, using Rust 1.97.1 and Go 1.26.1.
+Scoped Clippy, formatting and repository Markdown links passed on macOS.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-cli --test process_bridge
+./scripts/cargo clippy --locked --offline -p scatto-cli -p scatto-contracts --all-targets -- -D warnings
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+```
+
+Other composite IDL types and performance evidence remain open. Verification
+was scoped to the bridge and its generators.
+
+## X3.3 Go host and native Scatto worker (D248 / ADR 0212)
+
+The [local file profile](adr/0212-generated-go-host-and-scatto-worker.md)
+generates a Go host and typed worker module from the same IDL as the existing
+framed bridge. The [example](examples/extensions/scatto-worker/README.md)
+builds offline and invokes the native artifact by its approved SHA-256. It
+printed `true`, `9007199254740993`, `caffè` and `-2147483648` on macOS.
+
+Six process-bridge integration tests passed on macOS arm64 and six passed in
+an offline OrbStack Linux x86_64 container on the Mac. Both used Rust 1.97.1
+and Go 1.26.1. The tests include both binding directions, strict payload
+checks, IDL and executable mismatches, output limits, crash, deadlines and
+cancellation. The historical ABI symbol check, scoped Clippy, formatting and
+repository Markdown links also passed on macOS.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-cli --test process_bridge
+./scripts/cargo test --locked --offline -p scatto-abi --lib bootstrap_symbols_are_ascii_and_unique
+./scripts/cargo clippy --locked --offline -p scatto-cli -p scatto-contracts --all-targets -- -D warnings
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+```
+
+Composite IDL fields, performance evidence and the X3.4 Temporal fixture
+remain open. This verification used focused tests and Linux emulation.
 
 ## X3.3 typed Scatto client and Go worker (D246 / ADR 0210)
 

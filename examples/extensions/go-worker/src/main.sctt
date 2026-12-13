@@ -27,4 +27,25 @@ async fn main() -> Unit effects [Console, Process, Task] {
         },
         Err(_) => io.print("i32-failed"),
     }
+    let inspection = bridge.Inspection {
+        decision: Some(bridge.Decision.Detailed(bridge.Detail.Count(9007199254740993))),
+        note: Some("caffè"),
+        sequence: Some(-9223372036854775808),
+    }
+    let nested = await bridge.call_inspect("./worker", inspection, 2000)
+    let _detail = match nested {
+        Ok(reply) => match reply.decision {
+            Some(bridge.Decision.Detailed(bridge.Detail.Count(value))) => io.print_int(value),
+            _ => io.print("decision-mismatch"),
+        },
+        Err(_) => io.print("inspection-failed"),
+    }
+    let absent = await bridge.call_inspect("./worker", bridge.Inspection {decision: None, note: None, sequence: None}, 2000)
+    let _optional = match absent {
+        Ok(reply) => match reply.note {
+            None => io.print("option-none"),
+            Some(_) => io.print("option-mismatch"),
+        },
+        Err(_) => io.print("inspection-failed"),
+    }
 }

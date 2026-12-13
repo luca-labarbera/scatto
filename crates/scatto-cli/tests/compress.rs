@@ -4,6 +4,9 @@ use std::process::{Command, Output};
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[path = "../../../scripts/test_support/native_runtime.rs"]
+mod native_runtime;
+
 const SOURCE: &str = r#"import std.compress
 import std.io
 import std.text
@@ -39,37 +42,10 @@ fn target_root() -> PathBuf {
         .expect("integration test runs under target/debug/deps")
 }
 
-fn build_archive(manifest: &Path, package: &str, archive_name: &str) -> PathBuf {
-    let target = target_root();
-    let output = Command::new(env!("CARGO"))
-        .args(["build", "--offline", "--locked"])
-        .args([
-            "--manifest-path",
-            manifest.to_str().expect("manifest path is UTF-8"),
-            "--package",
-            package,
-            "--target-dir",
-            target.to_str().expect("target path is UTF-8"),
-        ])
-        .output()
-        .expect("native archive build process starts");
-    assert!(
-        output.status.success(),
-        "building {package} failed:\n{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let archive = target.join("debug").join(archive_name);
-    assert!(archive.is_file(), "archive {} exists", archive.display());
-    archive
-}
-
 fn runtime_archive() -> &'static Path {
     static ARCHIVE: OnceLock<PathBuf> = OnceLock::new();
     ARCHIVE
-        .get_or_init(|| {
-            let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.toml");
-            build_archive(&manifest, "scatto-runtime", "libscatto_runtime.a")
-        })
+        .get_or_init(|| native_runtime::build_runtime(false))
         .as_path()
 }
 
@@ -77,12 +53,10 @@ fn compress_adapter_archive() -> &'static Path {
     static ARCHIVE: OnceLock<PathBuf> = OnceLock::new();
     ARCHIVE
         .get_or_init(|| {
-            let manifest =
-                Path::new(env!("CARGO_MANIFEST_DIR")).join("../scatto-compress-adapter/Cargo.toml");
-            build_archive(
-                &manifest,
+            native_runtime::build_workspace_archive(
                 "scatto-compress-adapter",
                 "libscatto_compress_adapter.a",
+                false,
             )
         })
         .as_path()
