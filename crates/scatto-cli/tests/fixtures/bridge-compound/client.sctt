@@ -18,12 +18,12 @@ async fn main() -> Unit effects [Console, Process, Task] {
 fn verify(value: bridge.Payload) -> Unit effects [Console] {
     let valid = match map.get(value.buckets, "è") {
         Some(items) => match array.get(items, 0) {
-            Some(Some(item)) => item.wide == 9007199254740993 && item.small == -2147483648 && item.label == "è" && valid_mark(item.mark) && array.get(items, 1) == Some(None),
+            Some(Some(item)) => item.wide == 9007199254740993 && item.small == -2147483648 && item.label == "è" && valid_mark(item.mark) && has_null_item(items),
             _ => false,
         },
         None => false,
     }
-    if valid && value.note == None && array.len(value.empty) == 0 && map.len(value.labels) == 0 {
+    if valid && is_none(value.note) && array.len(value.empty) == 0 && map.len(value.labels) == 0 {
         io.print("compound-ok")
     } else {
         io.print("compound-mismatch")
@@ -32,7 +32,24 @@ fn verify(value: bridge.Payload) -> Unit effects [Console] {
 
 fn valid_mark(mark: bridge.Mark) -> Bool {
     return match mark {
-        bridge.Mark.Named(details) => details.title == Some("è"),
+        bridge.Mark.Named(details) => match details.title {
+            Some(text) => text == "è",
+            None => false,
+        },
         _ => false,
+    }
+}
+
+fn has_null_item(items: Array<Option<bridge.Item>>) -> Bool {
+    return match array.get(items, 1) {
+        Some(None) => true,
+        _ => false,
+    }
+}
+
+fn is_none(note: Option<String>) -> Bool {
+    return match note {
+        None => true,
+        Some(_) => false,
     }
 }
