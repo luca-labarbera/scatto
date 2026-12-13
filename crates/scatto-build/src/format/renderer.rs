@@ -2,7 +2,7 @@
 use std::{
     borrow::Cow,
     fs::{self, File},
-    io::{self, BufReader, BufWriter, Read, Write},
+    io::{self, BufRead, BufReader, BufWriter, Read, Write},
     os::unix::{fs::OpenOptionsExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -145,6 +145,15 @@ pub(super) fn render(
             let _ = progress.send(());
             for source in vfs.files() {
                 let text = layout_text(source);
+                let terminator = b"true\n";
+                if reader.buffer().starts_with(terminator)
+                    && text.as_ref() == source.original_text()
+                {
+                    // With no edits or normalization, the loaded snapshot is
+                    // already the result and fits below the wire output limit.
+                    reader.consume(terminator.len());
+                    continue;
+                }
                 let mut bytes = Vec::with_capacity(text.len());
                 if let Err(error) = wire::apply(&text, &mut reader, &mut bytes, None, false, false)
                 {

@@ -108,6 +108,22 @@ class FormatterParityTests(unittest.TestCase):
                 self.assertEqual(actual, expected)
                 self.assertEqual(self.render(), expected)
 
+    def test_canonical_ending_uses_only_the_completion_marker(self):
+        canonical = b"fn main() -> Unit {\n}\n"
+        for ending in (b"", b" ", b"\n", b"\n\n"):
+            with self.subTest(ending=ending):
+                self.source.write_bytes(canonical[:-1] + ending)
+                snapshot = run([TOKEN_EXPORTER, self.source], ROOT)
+                markers = self.render_snapshot(snapshot)
+                if ending == b"\n":
+                    self.assertEqual(markers, b"true\n")
+                else:
+                    self.assertNotEqual(markers, b"true\n")
+                self.assertEqual(
+                    run([TOKEN_EXPORTER, "--apply", self.source], ROOT, markers),
+                    canonical,
+                )
+
     def test_invalid_source_stays_at_the_parser(self):
         self.source.write_text("fn main( {\n")
         result = subprocess.run([TOKEN_EXPORTER, self.source], cwd=ROOT, capture_output=True)
