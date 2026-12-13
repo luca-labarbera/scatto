@@ -1,0 +1,8 @@
+import bridge
+
+fn main() -> Unit effects [Env, FileRead, Console] {
+    let _written = match bridge.read_echo() {
+        Ok(request) => bridge.write_echo(Ok(request)),
+        Err(_) => (),
+    }
+}

@@ -8,6 +8,9 @@ use sha2::{Digest, Sha256};
 
 use crate::{Diagnostic, MAX_DOCUMENT_BYTES, json};
 
+#[path = "bridge_compound.rs"]
+mod compound;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Interface {
@@ -34,23 +37,39 @@ struct Shape {
     record: Record,
 }
 
-#[derive(Deserialize, PartialEq, Eq)]
+#[derive(Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(deny_unknown_fields)]
 struct Record {
     name: String,
     fields: Vec<Field>,
 }
 
-#[derive(Deserialize, PartialEq, Eq)]
+#[derive(Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(deny_unknown_fields)]
 struct Field {
     name: String,
     #[serde(rename = "type")]
-    ty: Scalar,
+    ty: FieldType,
     max_bytes: Option<u32>,
 }
 
-#[derive(Deserialize, PartialEq, Eq, Clone, Copy)]
+#[derive(Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(untagged)]
+enum FieldType {
+    Scalar(Scalar),
+    Compound(Compound),
+}
+
+#[derive(Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "lowercase")]
+enum Compound {
+    Array(Box<FieldType>),
+    Map(Box<FieldType>),
+    Option(Box<FieldType>),
+    Record(Record),
+}
+
+#[derive(Deserialize, PartialEq, Eq, PartialOrd, Ord, Clone, Copy)]
 enum Scalar {
     I32,
     I64,
@@ -126,36 +145,75 @@ pub fn parse(input: &[u8]) -> Result<Bridge, Diagnostic> {
             ("params", &method.params.record),
             ("result", &method.result.record),
         ] {
-            let at = format!("{path}/{role}/record");
-            if matches!(
-                record.name.as_str(),
-                "BridgeHandler" | "ServeBridge" | "BridgeError" | "BridgeDigest"
-            ) || records
-                .insert(&record.name, record)
-                .is_some_and(|existing| existing != record)
-            {
-                return Err(Diagnostic::new(
-                    format!("{at}/name"),
-                    "bridge.record",
-                    "use an uppercase record identifier with one consistent definition",
-                ));
-            }
-            let mut fields = BTreeSet::new();
-            for (i, field) in record.fields.iter().enumerate() {
-                if !fields.insert(&field.name) {
-                    return Err(Diagnostic::new(
-                        format!("{at}/fields/{i}/name"),
-                        "bridge.field",
-                        "expected a unique lowercase field identifier",
-                    ));
-                }
-            }
+            validate_record(record, &format!("{path}/{role}/record"), &mut records)?;
         }
     }
     Ok(Bridge {
         interface,
         digest: format!("{:x}", Sha256::digest(input)),
     })
+}
+
+fn validate_record<'a>(
+    record: &'a Record,
+    path: &str,
+    records: &mut BTreeMap<&'a str, &'a Record>,
+) -> Result<(), Diagnostic> {
+    if matches!(
+        record.name.as_str(),
+        "BridgeHandler" | "ServeBridge" | "BridgeError" | "BridgeDigest"
+    ) || records
+        .insert(&record.name, record)
+        .is_some_and(|existing| existing != record)
+    {
+        return Err(Diagnostic::new(
+            format!("{path}/name"),
+            "bridge.record",
+            "use an uppercase record identifier with one consistent definition",
+        ));
+    }
+    let mut fields = BTreeSet::new();
+    for (index, field) in record.fields.iter().enumerate() {
+        let path = format!("{path}/fields/{index}");
+        if !fields.insert(&field.name) {
+            return Err(Diagnostic::new(
+                format!("{path}/name"),
+                "bridge.field",
+                "expected a unique lowercase field identifier",
+            ));
+        }
+        validate_type(&field.ty, &format!("{path}/type"), records)?;
+    }
+    Ok(())
+}
+
+fn validate_type<'a>(
+    ty: &'a FieldType,
+    path: &str,
+    records: &mut BTreeMap<&'a str, &'a Record>,
+) -> Result<(), Diagnostic> {
+    match ty {
+        FieldType::Scalar(_) => Ok(()),
+        FieldType::Compound(Compound::Array(item)) => {
+            validate_type(item, &format!("{path}/array"), records)
+        }
+        FieldType::Compound(Compound::Map(item)) => {
+            validate_type(item, &format!("{path}/map"), records)
+        }
+        FieldType::Compound(Compound::Option(item)) => {
+            if matches!(item.as_ref(), FieldType::Compound(Compound::Option(_))) {
+                return Err(Diagnostic::new(
+                    format!("{path}/option"),
+                    "bridge.type",
+                    "nested Option has an ambiguous null representation",
+                ));
+            }
+            validate_type(item, &format!("{path}/option"), records)
+        }
+        FieldType::Compound(Compound::Record(record)) => {
+            validate_record(record, &format!("{path}/record"), records)
+        }
+    }
 }
 
 const FITS_BYTES: &str = r#"// An offset inside a UTF-8 scalar is still inside the string.
@@ -185,12 +243,35 @@ impl Bridge {
     }
 
     fn records(&self) -> impl Iterator<Item = &Record> {
+        fn visit<'a>(
+            record: &'a Record,
+            names: &mut BTreeSet<&'a str>,
+            records: &mut Vec<&'a Record>,
+        ) {
+            if names.insert(&record.name) {
+                records.push(record);
+                for field in &record.fields {
+                    if let Some(record) = field.ty.nested_record() {
+                        visit(record, names, records);
+                    }
+                }
+            }
+        }
         let mut names = BTreeSet::new();
-        self.interface
-            .methods
-            .iter()
-            .flat_map(|m| [&m.params.record, &m.result.record])
-            .filter(move |r| names.insert(&r.name))
+        let mut records = Vec::new();
+        for method in &self.interface.methods {
+            visit(&method.params.record, &mut names, &mut records);
+            visit(&method.result.record, &mut names, &mut records);
+        }
+        records.into_iter()
+    }
+
+    fn has_compounds(&self) -> bool {
+        self.records().any(|r| {
+            r.fields
+                .iter()
+                .any(|f| matches!(f.ty, FieldType::Compound(_)))
+        })
     }
 
     fn emit_scatto_records(&self, out: &mut String) {
@@ -216,12 +297,16 @@ impl Bridge {
             out.push_str(FITS_BYTES);
         }
         self.emit_scatto_records(&mut out);
+        let compounds = self.has_compounds();
+        if compounds {
+            compound::emit_scatto_limits(&mut out, self);
+        }
         for method in &self.interface.methods {
             let name = &method.name;
             let params = &method.params.record;
             let result = &method.result.record;
             writeln!(out, "\npub async fn call_{name}(worker: String, request: {}, timeout_ms: Int) -> Result<{}, (ProcessError, Int, String)> effects [Process, Task] {{", params.name, result.name).unwrap();
-            emit_limits(&mut out, params, "request", "InvalidRequest");
+            emit_limits(&mut out, params, "request", "InvalidRequest", compounds);
             writeln!(
                 out,
                 r#"    let encoded = json.encode_service(request)
@@ -238,7 +323,7 @@ impl Bridge {
                 self.digest, result.name
             )
             .unwrap();
-            let bounded = result.fields.iter().any(|field| field.max_bytes.is_some());
+            let bounded = result.has_limits();
             out.push_str("    return match decoded {\n        Ok(value) => ");
             if !bounded {
                 out.push_str("Ok(value),\n");
@@ -248,7 +333,7 @@ impl Bridge {
             out.push_str("        Err(_) => Err((ProcessError.Protocol, 0, \"\")),\n    }\n}\n");
             if bounded {
                 writeln!(out,"\nfn validate_{name}_value(value: {}) -> Result<{}, (ProcessError, Int, String)> {{",result.name,result.name).unwrap();
-                emit_limits(&mut out, result, "value", "Protocol");
+                emit_limits(&mut out, result, "value", "Protocol", compounds);
                 out.push_str("    return Ok(value)\n}\n");
             }
         }
@@ -256,7 +341,13 @@ impl Bridge {
     }
 }
 
-fn emit_limits(out: &mut String, record: &Record, value: &str, error: &str) {
+fn emit_limits(out: &mut String, record: &Record, value: &str, error: &str, compounds: bool) {
+    if compounds {
+        if record.has_limits() {
+            writeln!(out, "    if !bridge_fits_{}({value}) {{\n        return Err((ProcessError.{error}, 0, \"\"))\n    }}", record.name).unwrap();
+        }
+        return;
+    }
     for field in &record.fields {
         if let Some(limit) = field.max_bytes {
             writeln!(out, "    if !fits_bytes({value}.{}, {limit}) {{\n        return Err((ProcessError.{error}, 0, \"\"))\n    }}",field.name).unwrap();
@@ -269,7 +360,7 @@ impl Bridge {
         for record in self.records() {
             writeln!(out, "type {} struct {{", record.name).unwrap();
             for field in &record.fields {
-                let suffix = if field.ty == Scalar::I64 {
+                let suffix = if field.ty == FieldType::Scalar(Scalar::I64) {
                     ",string"
                 } else {
                     ""
@@ -289,13 +380,18 @@ impl Bridge {
 
     pub fn go_worker(&self) -> String {
         let mut out = go_source(include_str!("bridge_worker.go.in"));
-        emit_i32_decoder(
-            &mut out,
-            self.interface
-                .methods
-                .iter()
-                .map(|method| &method.params.record),
-        );
+        let compounds = self.has_compounds();
+        if compounds {
+            compound::emit_go_codecs(&mut out, self);
+        } else {
+            emit_i32_decoder(
+                &mut out,
+                self.interface
+                    .methods
+                    .iter()
+                    .map(|method| &method.params.record),
+            );
+        }
         writeln!(out, "\nconst BridgeDigest = \"{}\"\n", self.digest).unwrap();
         self.emit_go_records(&mut out);
         out.push_str("type BridgeHandler interface {\n");
@@ -317,8 +413,12 @@ impl Bridge {
         for method in &self.interface.methods {
             writeln!(out, "\tcase \"{}\":", method.name).unwrap();
             let request = &method.params.record;
-            emit_go_decode(&mut out, request, "request", "params", "\t\t", "nil, nil");
-            emit_go_bounds(&mut out, request, "request", "\t\t", "nil, nil, errBridge");
+            if compounds {
+                writeln!(out, "\t\trequest, valid := bridgeDecodeRecord{}(params)\n\t\tif !valid {{\n\t\t\treturn nil, nil, errBridge\n\t\t}}", request.name).unwrap();
+            } else {
+                emit_go_decode(&mut out, request, "request", "params", "\t\t", "nil, nil");
+                emit_go_bounds(&mut out, request, "request", "\t\t", "nil, nil, errBridge");
+            }
             writeln!(
                 out,
                 "\t\treply, remote := handler.{}(ctx, request)",
@@ -328,14 +428,18 @@ impl Bridge {
             out.push_str("\t\tif remote != nil {\n");
             emit_go_error_codes(&mut out, method, "\t\t\t", "nil, nil, errBridge");
             out.push_str("\t\t\treturn nil, remote, nil\n\t\t}\n");
-            emit_go_bounds(
-                &mut out,
-                &method.result.record,
-                "reply",
-                "\t\t",
-                "nil, nil, errBridge",
-            );
-            out.push_str("\t\treturn reply, nil, nil\n");
+            if compounds {
+                writeln!(out, "\t\tbudget := bridgeFrameLimit\n\t\tencoded, valid := bridgeEncodeRecord{}(reply, &budget)\n\t\tif !valid {{\n\t\t\treturn nil, nil, errBridge\n\t\t}}\n\t\treturn encoded, nil, nil", method.result.record.name).unwrap();
+            } else {
+                emit_go_bounds(
+                    &mut out,
+                    &method.result.record,
+                    "reply",
+                    "\t\t",
+                    "nil, nil, errBridge",
+                );
+                out.push_str("\t\treturn reply, nil, nil\n");
+            }
         }
         out.push_str("\t}\n\treturn nil, nil, errBridge\n}\n");
         out
@@ -346,7 +450,7 @@ fn emit_go_bounds(out: &mut String, record: &Record, value: &str, indent: &str, 
     let strings: Vec<_> = record
         .fields
         .iter()
-        .filter(|field| field.ty == Scalar::String)
+        .filter(|field| field.ty == FieldType::Scalar(Scalar::String))
         .collect();
     if strings.is_empty() {
         return;
@@ -369,7 +473,12 @@ fn go_source(template: &str) -> String {
 }
 
 fn emit_i32_decoder<'a>(out: &mut String, mut decoded: impl Iterator<Item = &'a Record>) {
-    if decoded.any(|record| record.fields.iter().any(|field| field.ty == Scalar::I32)) {
+    if decoded.any(|record| {
+        record
+            .fields
+            .iter()
+            .any(|field| field.ty == FieldType::Scalar(Scalar::I32))
+    }) {
         out.push_str(include_str!("bridge_i32.go.in"));
     }
 }
@@ -391,10 +500,13 @@ fn emit_go_decode(
     for field in &record.fields {
         let raw = format!("fields[\"{}\"]", field.name);
         let access = format!("{target}.{}", exported(&field.name));
-        let invalid = match field.ty {
-            Scalar::I32 => format!("!bridgeInt32({raw}, &{access})"),
-            Scalar::I64 => format!("!bridgeInt64({raw}, &{access})"),
-            Scalar::String | Scalar::Bool => format!("json.Unmarshal({raw}, &{access}) != nil"),
+        let invalid = match &field.ty {
+            FieldType::Scalar(Scalar::I32) => format!("!bridgeInt32({raw}, &{access})"),
+            FieldType::Scalar(Scalar::I64) => format!("!bridgeInt64({raw}, &{access})"),
+            FieldType::Scalar(Scalar::String | Scalar::Bool) => {
+                format!("json.Unmarshal({raw}, &{access}) != nil")
+            }
+            FieldType::Compound(_) => unreachable!("compound decoder uses typed record helpers"),
         };
         writeln!(
             out,
@@ -431,13 +543,18 @@ impl Bridge {
             "ErrBridgeProtocol",
         ])?;
         let mut out = go_source(include_str!("bridge_host.go.in"));
-        emit_i32_decoder(
-            &mut out,
-            self.interface
-                .methods
-                .iter()
-                .map(|method| &method.result.record),
-        );
+        let compounds = self.has_compounds();
+        if compounds {
+            compound::emit_go_codecs(&mut out, self);
+        } else {
+            emit_i32_decoder(
+                &mut out,
+                self.interface
+                    .methods
+                    .iter()
+                    .map(|method| &method.result.record),
+            );
+        }
         writeln!(out, "\nconst BridgeDigest = \"{}\"\n", self.digest).unwrap();
         self.emit_go_records(&mut out);
         for method in &self.interface.methods {
@@ -445,16 +562,22 @@ impl Bridge {
             let reply = &method.result.record;
             let result = &reply.name;
             writeln!(out, "func (client *BridgeClient) {}(ctx context.Context, request {}, timeout time.Duration) ({result}, error) {{", exported(&method.name), request.name).unwrap();
-            emit_go_bounds(
-                &mut out,
-                request,
-                "request",
-                "\t",
-                &format!("{result}{{}}, ErrBridgeRequest"),
-            );
+            let input = if compounds {
+                writeln!(out, "\tbudget := bridgeFrameLimit\n\tencoded, valid := bridgeEncodeRecord{}(request, &budget)\n\tif !valid {{\n\t\treturn {result}{{}}, ErrBridgeRequest\n\t}}", request.name).unwrap();
+                "encoded"
+            } else {
+                emit_go_bounds(
+                    &mut out,
+                    request,
+                    "request",
+                    "\t",
+                    &format!("{result}{{}}, ErrBridgeRequest"),
+                );
+                "request"
+            };
             writeln!(
                 out,
-                "\tenvelope, err := client.call(ctx, timeout, \"{}\", request)",
+                "\tenvelope, err := client.call(ctx, timeout, \"{}\", {input})",
                 method.name
             )
             .unwrap();
@@ -477,15 +600,19 @@ impl Bridge {
             let failure = format!("{result}{{}}, ErrBridgeProtocol");
             emit_go_error_codes(&mut out, method, "\t\t", &failure);
             writeln!(out, "\t\treturn {result}{{}}, remote\n\t}}\n\tif tag != \"Ok\" {{\n\t\treturn {failure}\n\t}}").unwrap();
-            emit_go_decode(
-                &mut out,
-                reply,
-                "reply",
-                "envelope[\"value\"]",
-                "\t",
-                &format!("{result}{{}}"),
-            );
-            emit_go_bounds(&mut out, reply, "reply", "\t", &failure);
+            if compounds {
+                writeln!(out, "\treply, valid := bridgeDecodeRecord{result}(envelope[\"value\"])\n\tif !valid {{\n\t\treturn {failure}\n\t}}").unwrap();
+            } else {
+                emit_go_decode(
+                    &mut out,
+                    reply,
+                    "reply",
+                    "envelope[\"value\"]",
+                    "\t",
+                    &format!("{result}{{}}"),
+                );
+                emit_go_bounds(&mut out, reply, "reply", "\t", &failure);
+            }
             out.push_str("\treturn reply, nil\n}\n\n");
         }
         Ok(out)
@@ -498,10 +625,15 @@ impl Bridge {
         out.push('\n');
         out.push_str(FITS_BYTES);
         self.emit_scatto_records(&mut out);
+        let compounds = self.has_compounds();
+        if compounds {
+            compound::emit_scatto_limits(&mut out, self);
+        }
         for method in &self.interface.methods {
             let name = &method.name;
             let request = &method.params.record;
-            let reply = &method.result.record.name;
+            let response = &method.result.record;
+            let reply = &response.name;
             writeln!(
                 out,
                 r#"
@@ -517,18 +649,31 @@ pub fn read_{name}() -> Result<{}, String> effects [Env, FileRead] {{
                 request.name, request.name, request.name
             )
             .unwrap();
-            for field in &request.fields {
-                if let Some(limit) = field.max_bytes {
-                    writeln!(out, "    if !fits_bytes(request.{}, {limit}) {{\n        return Err(\"worker request exceeds a field limit\")\n    }}", field.name).unwrap();
+            if compounds {
+                if request.has_limits() {
+                    writeln!(out, "    if !bridge_fits_{}(request) {{\n        return Err(\"worker request exceeds a field limit\")\n    }}", request.name).unwrap();
+                }
+            } else {
+                for field in &request.fields {
+                    if let Some(limit) = field.max_bytes {
+                        writeln!(out, "    if !fits_bytes(request.{}, {limit}) {{\n        return Err(\"worker request exceeds a field limit\")\n    }}", field.name).unwrap();
+                    }
                 }
             }
+            let reply_check = if compounds && response.has_limits() {
+                format!(
+                    "    let valid = match reply {{\n        Ok(value) => bridge_fits_{reply}(value),\n        Err(_) => true,\n    }}\n    if !valid {{\n        return\n    }}\n"
+                )
+            } else {
+                String::new()
+            };
             writeln!(
                 out,
                 r#"    return Ok(request)
 }}
 
 pub fn write_{name}(reply: Result<{reply}, BridgeError>) -> Unit effects [Console] {{
-    let outcome: BridgeOutcome<{reply}> = match reply {{
+{reply_check}    let outcome: BridgeOutcome<{reply}> = match reply {{
         Ok(value) => BridgeOutcome.Ok(value),
         Err(error) => BridgeOutcome.Err(error),
     }}

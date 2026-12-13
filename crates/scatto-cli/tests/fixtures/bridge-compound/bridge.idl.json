@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "service": "fixtures.Compound",
+  "methods": [
+    {
+      "name": "echo",
+      "params": {
+        "record": {
+          "name": "Payload",
+          "fields": [
+            {
+              "name": "buckets",
+              "type": {"map": {"array": {"option": {"record": {
+                "name": "Item",
+                "fields": [{"name": "wide", "type": "I64"}, {"name": "small", "type": "I32"}, {"name": "label", "type": "String", "max_bytes": 4}]
+              }}}}}
+            },
+            {"name": "note", "type": {"option": "String"}},
+            {"name": "empty", "type": {"array": "Bool"}},
+            {"name": "labels", "type": {"map": "String"}}
+          ]
+        }
+      },
+      "result": {
+        "record": {
+          "name": "Payload",
+          "fields": [
+            {
+              "name": "buckets",
+              "type": {"map": {"array": {"option": {"record": {
+                "name": "Item",
+                "fields": [{"name": "wide", "type": "I64"}, {"name": "small", "type": "I32"}, {"name": "label", "type": "String", "max_bytes": 4}]
+              }}}}}
+            },
+            {"name": "note", "type": {"option": "String"}},
+            {"name": "empty", "type": {"array": "Bool"}},
+            {"name": "labels", "type": {"map": "String"}}
+          ]
+        }
+      }
+    }
+  ]
+}

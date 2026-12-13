@@ -1,0 +1,187 @@
+
+func bridgeFields(raw json.RawMessage, keys ...string) (map[string]json.RawMessage, bool) {
+	fields, ok := bridgeDecodeMap(func(item json.RawMessage) (json.RawMessage, bool) { return item, true })(raw)
+	if !ok || len(fields) != len(keys) {
+		return nil, false
+	}
+	for _, key := range keys {
+		if fields[key] == nil {
+			return nil, false
+		}
+	}
+	return fields, true
+}
+
+func bridgeDecodeI32(raw json.RawMessage) (int32, bool) {
+	var value int32
+	ok := bridgeInt32(raw, &value)
+	return value, ok
+}
+
+func bridgeDecodeI64(raw json.RawMessage) (int64, bool) {
+	var value int64
+	ok := bridgeInt64(raw, &value)
+	return value, ok
+}
+
+func bridgeDecodeBool(raw json.RawMessage) (bool, bool) {
+	switch string(raw) {
+	case "true":
+		return true, true
+	case "false":
+		return false, true
+	default:
+		return false, false
+	}
+}
+
+func bridgeDecodeString(raw json.RawMessage) (string, bool) {
+	var value string
+	if len(raw) == 0 || raw[0] != '"' || json.Unmarshal(raw, &value) != nil {
+		return "", false
+	}
+	return value, true
+}
+
+type bridgeDecoder[T any] func(json.RawMessage) (T, bool)
+
+func bridgeDecodeOption[T any](decode bridgeDecoder[T]) bridgeDecoder[*T] {
+	return func(raw json.RawMessage) (*T, bool) {
+		if bytes.Equal(raw, []byte("null")) {
+			return nil, true
+		}
+		value, ok := decode(raw)
+		if !ok {
+			return nil, false
+		}
+		return &value, true
+	}
+}
+
+func bridgeDecodeArray[T any](decode bridgeDecoder[T]) bridgeDecoder[[]T] {
+	return func(raw json.RawMessage) ([]T, bool) {
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		if token, err := decoder.Token(); err != nil || token != json.Delim('[') {
+			return nil, false
+		}
+		values := make([]T, 0)
+		for decoder.More() {
+			var item json.RawMessage
+			if decoder.Decode(&item) != nil {
+				return nil, false
+			}
+			value, ok := decode(item)
+			if !ok {
+				return nil, false
+			}
+			values = append(values, value)
+		}
+		token, err := decoder.Token()
+		return values, err == nil && token == json.Delim(']')
+	}
+}
+
+func bridgeDecodeMap[T any](decode bridgeDecoder[T]) bridgeDecoder[map[string]T] {
+	return func(raw json.RawMessage) (map[string]T, bool) {
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+			return nil, false
+		}
+		values := make(map[string]T)
+		for decoder.More() {
+			token, err := decoder.Token()
+			key, ok := token.(string)
+			if err != nil || !ok {
+				return nil, false
+			}
+			if _, duplicate := values[key]; duplicate {
+				return nil, false
+			}
+			var item json.RawMessage
+			if decoder.Decode(&item) != nil {
+				return nil, false
+			}
+			value, ok := decode(item)
+			if !ok {
+				return nil, false
+			}
+			values[key] = value
+		}
+		token, err := decoder.Token()
+		return values, err == nil && token == json.Delim('}')
+	}
+}
+
+// A conservative lower bound keeps normalization bounded before JSON marshaling.
+// The framing layer checks the actual serialized length.
+func bridgeSpend(budget *int, size int) bool {
+	if size > *budget {
+		return false
+	}
+	*budget -= size
+	return true
+}
+
+func bridgeEncodeI32(value int32, budget *int) (any, bool) {
+	return value, bridgeSpend(budget, 1)
+}
+
+func bridgeEncodeI64(value int64, budget *int) (any, bool) {
+	return strconv.FormatInt(value, 10), bridgeSpend(budget, 1)
+}
+
+func bridgeEncodeBool(value bool, budget *int) (any, bool) {
+	return value, bridgeSpend(budget, 1)
+}
+
+func bridgeEncodeString(value string, budget *int) (any, bool) {
+	return value, bridgeSpend(budget, len(value)) && bridgeSpend(budget, 2) && utf8.ValidString(value)
+}
+
+type bridgeEncoder[T any] func(T, *int) (any, bool)
+
+func bridgeEncodeOption[T any](encode bridgeEncoder[T]) bridgeEncoder[*T] {
+	return func(value *T, budget *int) (any, bool) {
+		if value == nil {
+			return nil, bridgeSpend(budget, 4)
+		}
+		return encode(*value, budget)
+	}
+}
+
+func bridgeEncodeArray[T any](encode bridgeEncoder[T]) bridgeEncoder[[]T] {
+	return func(values []T, budget *int) (any, bool) {
+		if !bridgeSpend(budget, 2) || len(values) > *budget {
+			return nil, false
+		}
+		result := make([]any, len(values))
+		for i, value := range values {
+			item, ok := encode(value, budget)
+			if !ok {
+				return nil, false
+			}
+			result[i] = item
+		}
+		return result, true
+	}
+}
+
+func bridgeEncodeMap[T any](encode bridgeEncoder[T]) bridgeEncoder[map[string]T] {
+	return func(values map[string]T, budget *int) (any, bool) {
+		if !bridgeSpend(budget, 2) || len(values) > *budget {
+			return nil, false
+		}
+		result := make(map[string]any, len(values))
+		for key, value := range values {
+			if _, ok := bridgeEncodeString(key, budget); !ok {
+				return nil, false
+			}
+			item, ok := encode(value, budget)
+			if !ok {
+				return nil, false
+			}
+			result[key] = item
+		}
+		return result, true
+	}
+}

@@ -462,3 +462,86 @@ fn bridge_generated_go_host_calls_the_scatto_worker_offline() {
         ],
     );
 }
+
+#[test]
+fn bridge_compounds_round_trip_in_both_directions_offline() {
+    let idl = include_str!("fixtures/bridge-compound/bridge.idl.json");
+    let client = TempProject::new(include_str!("fixtures/bridge-compound/client.sctt"), true);
+    let idl_path = client.0.join("bridge.idl.json");
+    for (invalid, code, pointer) in [
+        (
+            idl.replacen(
+                r#"{"option": "String"}"#,
+                r#"{"option": {"option": "String"}}"#,
+                1,
+            ),
+            "bridge.type",
+            "/methods/0/params/record/fields/1/type/option",
+        ),
+        (
+            idl.replacen(r#""wide", "type": "I64""#, r#""wide", "type": "String""#, 1),
+            "bridge.record",
+            "/methods/0/result/record/name",
+        ),
+    ] {
+        fs::write(&idl_path, invalid).unwrap();
+        let report = bridge_command(&client, "plan", &[], 1);
+        assert_eq!(report["diagnostics"][0]["code"], code, "{report}");
+        assert_eq!(report["diagnostics"][0]["pointer"], pointer, "{report}");
+    }
+
+    fs::write(&idl_path, idl).unwrap();
+    for (language, directory) in [("scatto", "src"), ("go", "go")] {
+        let options = ["--lang", language, "--output", directory];
+        let generated = bridge_command(&client, "generate", &options, 0);
+        assert_eq!(
+            generated["source_sha256"],
+            bridge_command(&client, "check", &options, 0)["source_sha256"]
+        );
+    }
+    fs::write(
+        client.0.join("go/main.go"),
+        include_str!("fixtures/bridge-compound/go_worker.go"),
+    )
+    .unwrap();
+    fs::write(
+        client.0.join("go/bridge_test.go"),
+        include_str!("fixtures/bridge-compound/go_worker_test.go"),
+    )
+    .unwrap();
+    run_go(&client, &["test", "bridge.go", "main.go", "bridge_test.go"]);
+    run_go(
+        &client,
+        &["build", "-o", "../worker", "bridge.go", "main.go"],
+    );
+    let output = client.run(&["run", "--allow", "process"]);
+    assert!(output.status.success(), "{}", report(&output));
+    assert_eq!(output.stdout, b"compound-ok\n", "{}", report(&output));
+
+    let worker = TempProject::new(
+        include_str!("fixtures/bridge-compound/scatto_worker.sctt"),
+        false,
+    );
+    fs::write(
+        worker.0.join("scatto.toml"),
+        include_str!("../../../examples/extensions/scatto-worker/scatto.toml"),
+    )
+    .unwrap();
+    fs::write(worker.0.join("bridge.idl.json"), idl).unwrap();
+    for (language, directory) in [("scatto-worker", "src"), ("go-host", "go")] {
+        bridge_command(
+            &worker,
+            "generate",
+            &["--lang", language, "--output", directory],
+            0,
+        );
+    }
+    let output = worker.run(&["build", "--offline"]);
+    assert!(output.status.success(), "{}", report(&output));
+    fs::write(
+        worker.0.join("go/bridge_test.go"),
+        include_str!("fixtures/bridge-compound/go_host_test.go"),
+    )
+    .unwrap();
+    run_go(&worker, &["test", "bridge.go", "bridge_test.go"]);
+}

@@ -1,0 +1,31 @@
+import bridge
+import std.array
+import std.io
+import std.map
+
+async fn main() -> Unit effects [Console, Process, Task] {
+    let empty_items = array.empty < Option<bridge.Item> > ()
+    let items = array.push(array.push(empty_items, Some(bridge.Item {wide: 9007199254740993, small: -2147483648, label: "è"})), None)
+    let buckets = map.insert(map.empty < String, Array<Option<bridge.Item>> > (), "è", items)
+    let request = bridge.Payload {buckets: buckets, note: None, empty: array.empty < Bool > (), labels: map.empty < String, String > ()}
+    let result = await bridge.call_echo("./worker", request, 2000)
+    let _printed = match result {
+        Ok(value) => verify(value),
+        Err(_) => io.print("bridge-failed"),
+    }
+}
+
+fn verify(value: bridge.Payload) -> Unit effects [Console] {
+    let valid = match map.get(value.buckets, "è") {
+        Some(items) => match array.get(items, 0) {
+            Some(Some(item)) => item.wide == 9007199254740993 && item.small == -2147483648 && item.label == "è" && array.get(items, 1) == Some(None),
+            _ => false,
+        },
+        None => false,
+    }
+    if valid && value.note == None && array.len(value.empty) == 0 && map.len(value.labels) == 0 {
+        io.print("compound-ok")
+    } else {
+        io.print("compound-mismatch")
+    }
+}
