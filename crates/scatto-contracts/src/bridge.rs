@@ -79,7 +79,7 @@ struct Enum {
 #[derive(Deserialize, PartialEq, Eq)]
 struct Variant {
     name: String,
-    payload: Option<Ty>,
+    payload: Option<FieldType>,
 }
 
 #[derive(PartialEq, Eq)]

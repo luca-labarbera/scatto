@@ -276,7 +276,7 @@ pub(super) fn emit_scatto_limits(out: &mut String, bridge: &Bridge) {
             } else if field.ty.has_limits() {
                 let helper =
                     emit_scatto_type_limit(&mut helpers, &field.ty, &format!("{name}_{index}"));
-                format!("{helper}({value})")
+                format!("{helper}(value.{})", field.name)
             } else {
                 continue;
             };
