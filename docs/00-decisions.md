@@ -236,6 +236,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D246 | IMPLEMENTED | [ADR 0210](../adr/0210-typed-local-bridge-bindings.md) adds IDL validation, typed Scatto client and Go worker generation, and read-only freshness checks for X3.12 stdio calls. |
 | D247 | IMPLEMENTED | [ADR 0211](../adr/0211-bridge-i32-fields.md) adds exact ServiceContract I32 fields to generated Scatto clients and Go workers. The runtime ABI and framed protocol are unchanged. |
 | D248 | IMPLEMENTED | [ADR 0212](../adr/0212-generated-go-host-and-scatto-worker.md) generates Go hosts and native Scatto worker modules from the bridge IDL. The local file profile uses approved executables, explicit runtime grants and bounded calls. |
+| D253 | IMPLEMENTED | [ADR 0217](../adr/0217-bundled-html-gzip-and-file-recipes.md) bundles verified projects for CSS selectors, bounded gzip and atomic file replacement. |
 
 D064 implementation note: the first slice now also rejects live `using`
 resources across `await`, rejects resource-bearing async payloads, validates

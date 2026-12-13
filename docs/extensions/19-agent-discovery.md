@@ -70,7 +70,7 @@ Send `{"query":"toml defaults"}` to `scatto_recipe` to find the
 configuration example and `{"id":"config/toml-defaults"}` to retrieve its
 project. See the [recipe response schema](../../schemas/extensions/recipe-result.schema.json).
 
-### Runnable CLI, JSON, HTTPS and SQLite recipes
+### Runnable recipes
 
 The catalog ranks matching Italian aliases alongside English titles.
 Try `scatto ask "come leggo gli argomenti da riga di comando?"`.
@@ -78,6 +78,9 @@ Try `scatto ask "come leggo gli argomenti da riga di comando?"`.
 | Recipe ID | Setup and invocation |
 |---|---|
 | `cli/arguments` | `scatto run --allow env -- héllo` prints the first argument. Omit the argument to print `world` or pass `""` to print an empty line. The manifest requests argument access only. |
+| `compress/gzip-round-trip` | Use a toolchain with the Scatto compression adapter. `scatto run` round-trips UTF-8 bytes and handles a decompression limit. |
+| `files/atomic-write` | Create `data/`, then run `scatto run --allow filesystem_read --allow filesystem_write`. The project creates or replaces `data/status.txt` and prints the contents. |
+| `html/css-select` | `scatto run` prints the text and URLs of matching links from an embedded page and reports the byte offset of an unsupported selector. |
 | `json/typed-round-trip` | `scatto run` decodes and encodes a typed record and checks a wrong-type error at `/id`. |
 | `http/get-timeout` | Install the Scatto network adapter, then run `scatto run --allow network --allow env -- https://example.com/`. Use a reachable HTTPS endpoint and update the manifest's network declaration for another origin. The local fixture tests HTTP 200 and a stalled response over TLS. |
 | `sqlite/parameterized-query` | Install the Scatto SQLite adapter and create `data/` in the project. Run `scatto run --allow filesystem_read --allow filesystem_write` to write and read a bound score in `data/scores.sqlite`. |

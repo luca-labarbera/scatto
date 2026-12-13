@@ -1,0 +1,22 @@
+import std.fs
+import std.io
+import std.text
+
+fn replace_and_read(path: String, contents: String) -> Result < Bytes, FsError > effects [FileRead, FileWrite] {
+    let bytes = text.to_utf8(contents)
+    let _written = fs.write_atomic(path, bytes)?
+    return fs.read(path, 1024)
+}
+
+fn main() -> Unit effects [Console, FileRead, FileWrite] {
+    let result = replace_and_read("./data/status.txt", "status=ready")
+    let _printed = match result {
+        Ok(bytes) => match text.from_utf8(bytes) {
+            Ok(contents) => io.print(contents),
+            Err(_) => io.print("decode-error"),
+        },
+        Err(FsError.Denied) => io.print("file-denied"),
+        Err(FsError.Limit) => io.print("file-limit"),
+        Err(_) => io.print("file-error"),
+    }
+}

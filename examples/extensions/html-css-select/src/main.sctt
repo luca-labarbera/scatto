@@ -1,0 +1,28 @@
+import std.html
+import std.io
+
+fn show_links(source: String) -> Result < Unit, HtmlError > effects [Console] {
+    let document = html.parse(source)?
+    let links = html.select(document, "article.news > h2 a[href]")?
+    for link in links {
+        io.print(html.text(link)?)
+        let _attribute = match html.attribute(link, "href") {
+            Some(url) => io.print(url),
+            None => io.print("missing-href"),
+        }
+    }
+
+    let _invalid = match html.select(document, "a:hover") {
+        Err(HtmlError.InvalidSelector(offset)) => io.print_int(offset),
+        _ => io.print("unexpected selector result"),
+    }
+    return Ok(())
+}
+
+fn main() -> Unit effects [Console] {
+    let source = "<nav><a href='/menu'>Menu</a></nav><article class='news'><h2><a href='/roma'>Roma &amp; Milano</a></h2></article><article class='news'><h2><a href='/torino'><b>Torino</b></a></h2></article>"
+    let _printed = match show_links(source) {
+        Ok(_) => (),
+        Err(_) => io.print("html-error"),
+    }
+}
