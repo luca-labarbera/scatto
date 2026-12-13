@@ -7,11 +7,13 @@
       "params": {"record": {"name": "EchoRequest", "fields": [
         {"name": "value", "type": "I64"},
         {"name": "label", "type": "String", "max_bytes": 16},
-        {"name": "enabled", "type": "Bool"}
+        {"name": "enabled", "type": "Bool"},
+        {"name": "offset", "type": "I32"}
       ]}},
       "result": {"record": {"name": "EchoReply", "fields": [
         {"name": "value", "type": "I64"},
-        {"name": "label", "type": "String", "max_bytes": 16}
+        {"name": "label", "type": "String", "max_bytes": 16},
+        {"name": "offset", "type": "I32"}
       ]}},
       "errors": ["Disabled"],
       "idempotent": true

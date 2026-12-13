@@ -20,11 +20,13 @@ Expected output
 ready
 9007199254740993
 caffè
+i32-ok
 ```
 
 The [interface](bridge.idl.json) defines two methods. The [Scatto caller](src/main.sctt)
 passes records to the generated functions. The [Go implementation](go/main.go)
-implements the generated `BridgeHandler`. Scatto's process policy authorizes
+implements the generated `BridgeHandler`. The echo uses both a decimal-string
+I64 and a JSON-number I32, including the minimum signed I32. Scatto's process policy authorizes
 the exact path `./worker` for this invocation.
 
 When the interface changes, generate into a new directory and review the diff

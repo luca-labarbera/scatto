@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -41,7 +42,7 @@ func exchange(t *testing.T, hash, params string, handler *countedService) (*byte
 
 func TestSignedIntegerAndUTF8(t *testing.T) {
 	for _, value := range []string{"-9223372036854775808", "9223372036854775807"} {
-		input := "{\"value\":\"" + value + "\",\"enabled\":true,\"label\":\"😀😀😀😀\"}"
+		input := "{\"value\":\"" + value + "\",\"enabled\":true,\"offset\":0,\"label\":\"😀😀😀😀\"}"
 		handler := &countedService{}
 		out, err := exchange(t, BridgeDigest, input, handler)
 		if err != nil || handler.calls != 1 {
@@ -58,7 +59,7 @@ func TestSignedIntegerAndUTF8(t *testing.T) {
 }
 
 func TestRejectBeforeDispatch(t *testing.T) {
-	base := "{\"value\":\"42\",\"label\":\"hello\",\"enabled\":true}"
+	base := "{\"value\":\"42\",\"label\":\"hello\",\"enabled\":true,\"offset\":0}"
 	for _, params := range []string{
 		"null",
 		"{}",
@@ -80,5 +81,44 @@ func TestRejectBeforeDispatch(t *testing.T) {
 	handler := &countedService{}
 	if out, err := exchange(t, strings.Repeat("0", 64), base, handler); err == nil || handler.calls != 0 || out.Len() != 0 {
 		t.Fatal("accepted a different interface")
+	}
+}
+
+func TestExactI32AtDispatch(t *testing.T) {
+	for _, test := range []struct {
+		token string
+		want  int32
+	}{
+		{"-2147483648", -2147483648},
+		{"2147483647.0", 2147483647},
+		{"-0.0e999999999", 0},
+		{"120e-1", 12},
+		{"1e+9", 1000000000},
+		{"1" + strings.Repeat("0", 200) + "e-200", 1},
+	} {
+		handler := &countedService{}
+		input := `{"value":"42","label":"hello","enabled":true,"offset":` + test.token + "}"
+		out, err := exchange(t, BridgeDigest, input, handler)
+		if err != nil || handler.calls != 1 {
+			t.Fatalf("offset %q: %v, calls %d", test.token, err, handler.calls)
+		}
+		if _, err := bridgeRead(out); err != nil {
+			t.Fatal(err)
+		}
+		reply, err := bridgeRead(out)
+		want := `"offset":` + strconv.FormatInt(int64(test.want), 10)
+		if err != nil || !bytes.Contains(reply, []byte(want)) {
+			t.Fatalf("offset %q: reply %s, error %v", test.token, reply, err)
+		}
+	}
+	for _, token := range []string{
+		"2147483648", "-2147483649", "2147483647.00000000001",
+		"1e-999999999", "1e999999999", "0.01", "true", `"42"`, "null",
+	} {
+		handler := &countedService{}
+		input := `{"value":"42","label":"hello","enabled":true,"offset":` + token + "}"
+		if _, err := exchange(t, BridgeDigest, input, handler); err == nil || handler.calls != 0 {
+			t.Fatalf("accepted invalid offset %q before validation", token)
+		}
 	}
 }

@@ -1,0 +1,86 @@
+
+// ServiceContract I32 accepts any exact integral JSON number in range.
+func bridgeInt32(raw json.RawMessage, out *int32) bool {
+	if len(raw) == 0 || len(raw) > bridgeFrameLimit ||
+		(raw[0] != '-' && (raw[0] < '0' || raw[0] > '9')) || !json.Valid(raw) {
+		return false
+	}
+
+	negative := raw[0] == '-'
+	digits := []byte(raw)
+	if negative {
+		digits = digits[1:]
+	}
+	exponent := 0
+	if split := bytes.IndexAny(digits, "eE"); split >= 0 {
+		exponent = bridgeInt32Exponent(digits[split+1:])
+		digits = digits[:split]
+	}
+	fraction := 0
+	if dot := bytes.IndexByte(digits, '.'); dot >= 0 {
+		fraction = len(digits) - dot - 1
+	}
+
+	// Keep only the leading digits needed to decide the int32 result.
+	var prefix [10]byte
+	significant, trailing := 0, 0
+	for _, digit := range digits {
+		if digit == '.' || (digit == '0' && significant == 0) {
+			continue
+		}
+		if significant < len(prefix) {
+			prefix[significant] = digit
+		}
+		significant++
+		if digit == '0' {
+			trailing++
+		} else {
+			trailing = 0
+		}
+	}
+	if significant == 0 {
+		*out = 0
+		return true
+	}
+	shift := exponent - fraction
+	width := significant + shift
+	if shift < -trailing || width > len(prefix) {
+		return false
+	}
+	var value int64
+	for i := 0; i < width; i++ {
+		value *= 10
+		if i < significant {
+			value += int64(prefix[i] - '0')
+		}
+	}
+	if negative {
+		value = -value
+	}
+	if value < -2147483648 || value > 2147483647 {
+		return false
+	}
+	*out = int32(value)
+	return true
+}
+
+// The validated exponent has digits and an optional sign. Beyond the frame
+// limit plus ten, the exponent cannot produce an I32 from any nonzero token.
+func bridgeInt32Exponent(digits []byte) int {
+	negative := digits[0] == '-'
+	if negative || digits[0] == '+' {
+		digits = digits[1:]
+	}
+	value := 0
+	for _, digit := range digits {
+		value = value*10 + int(digit-'0')
+		if value > bridgeFrameLimit+10 {
+			value = bridgeFrameLimit + 10
+			break
+		}
+	}
+	if negative {
+		return -value
+	}
+	return value
+}

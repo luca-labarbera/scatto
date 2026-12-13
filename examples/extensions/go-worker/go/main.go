@@ -11,7 +11,7 @@ func (service) Echo(ctx context.Context, request EchoRequest) (EchoReply, *Bridg
 	if !request.Enabled {
 		return EchoReply{}, &BridgeError{Code: "Disabled", Message: "Operation disabled"}
 	}
-	return EchoReply{Value: request.Value, Label: request.Label}, nil
+	return EchoReply{Value: request.Value, Label: request.Label, Offset: request.Offset}, nil
 }
 
 func (service) Ping(ctx context.Context, request Ping) (Ping, *BridgeError) {

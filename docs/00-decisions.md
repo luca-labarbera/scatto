@@ -234,6 +234,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D244 | IMPLEMENTED | [ADR 0208](../adr/0208-bundled-json-http-sqlite-recipes.md) adds bundled typed JSON, HTTPS timeout and parameterized SQLite recipes with native fixture evidence and invocation arguments. |
 | D245 | IMPLEMENTED | [ADR 0209](../adr/0209-cli-arguments-and-temporary-arrays.md) adds the CLI arguments recipe and collects native layouts for temporary argument and HTTP header arrays. |
 | D246 | IMPLEMENTED | [ADR 0210](../adr/0210-typed-local-bridge-bindings.md) adds IDL validation, typed Scatto client and Go worker generation, and read-only freshness checks for X3.12 stdio calls. |
+| D247 | IMPLEMENTED | [ADR 0211](../adr/0211-bridge-i32-fields.md) adds exact ServiceContract I32 fields to generated Scatto clients and Go workers. The runtime ABI and framed protocol are unchanged. |
 
 D064 implementation note: the first slice now also rejects live `using`
 resources across `await`, rejects resource-bearing async payloads, validates
