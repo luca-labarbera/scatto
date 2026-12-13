@@ -9251,6 +9251,28 @@ cargo test --locked --offline -p scatto-build --test native_adapter_abi -- --noc
 Scatto source wrappers and richer types in the binding plan remain
 separate X3.11 stages.
 
+## X3.3 nullable fields and nested enums (D254 / ADR 0218)
+
+[ADR 0218](adr/0218-bridge-options-and-nested-enums.md) extends the v1 IDL
+and all four generators with nullable fields and nested enum payloads.
+The shared `Inspection` fixture runs against both native profiles and
+covers null, nullary and payload cases, numeric extrema, UTF-8 limits,
+malformed replies, conflicting enum declarations and ambiguous options.
+
+The seven process-bridge tests passed offline on macOS arm64 and on
+OrbStack Linux x86_64 emulation, using Rust 1.97.1 and Go 1.26.1.
+Scoped Clippy, formatting and repository Markdown links passed on macOS.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-cli --test process_bridge
+./scripts/cargo clippy --locked --offline -p scatto-cli -p scatto-contracts --all-targets -- -D warnings
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+```
+
+Other composite IDL types and performance evidence remain open. Verification
+was scoped to the bridge and its generators.
+
 ## X3.3 Go host and native Scatto worker (D248 / ADR 0212)
 
 The [local file profile](adr/0212-generated-go-host-and-scatto-worker.md)

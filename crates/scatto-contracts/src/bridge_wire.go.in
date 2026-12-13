@@ -1,5 +1,9 @@
 // Each envelope and each request record must have exactly the declared keys.
 func bridgeObject(data []byte, keys ...string) (map[string]json.RawMessage, error) {
+	return bridgeReadObject(data, false, keys...)
+}
+
+func bridgeReadObject(data []byte, nullable bool, keys ...string) (map[string]json.RawMessage, error) {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
 		return nil, errBridge
@@ -12,7 +16,7 @@ func bridgeObject(data []byte, keys ...string) (map[string]json.RawMessage, erro
 			return nil, errBridge
 		}
 		var raw json.RawMessage
-		if decoder.Decode(&raw) != nil || bytes.Equal(raw, []byte("null")) {
+		if decoder.Decode(&raw) != nil || (!nullable && bytes.Equal(raw, []byte("null"))) {
 			return nil, errBridge
 		}
 		fields[name] = raw

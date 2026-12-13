@@ -21,4 +21,10 @@ fn main() -> Unit effects [Console, Env, FileRead] {
             Err(_) => (),
         }
     }
+    if method == "inspect" {
+        let _ = match bridge.read_inspect() {
+            Ok(request) => bridge.write_inspect(Ok(request)),
+            Err(_) => (),
+        }
+    }
 }

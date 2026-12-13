@@ -17,6 +17,16 @@ int main(int argc, char **argv) {
         return 3;
     }
     fclose(request);
+    if (strcmp(argv[2], "inspect") == 0) {
+        if (strstr(input, "missing")) {
+            puts("{\"tag\":\"Ok\",\"value\":{\"decision\":null,\"sequence\":null}}");
+        } else if (strstr(input, "unknown")) {
+            puts("{\"tag\":\"Ok\",\"value\":{\"decision\":{\"tag\":\"Detailed\",\"value\":{\"tag\":\"Other\"}},\"note\":null,\"sequence\":null}}");
+        } else {
+            puts("{\"tag\":\"Ok\",\"value\":{\"decision\":{\"tag\":\"Skipped\",\"value\":null},\"note\":null,\"sequence\":null}}");
+        }
+        return 0;
+    }
     if (strstr(input, "hang")) {
         struct timespec delay = {10, 0};
         while (nanosleep(&delay, &delay) == -1 && errno == EINTR) {}

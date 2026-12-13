@@ -2,8 +2,9 @@
 
 Run this from a writable copy of `examples/extensions/scatto-worker` beside
 `go-worker`. Use Go 1.26 and a Scatto toolchain built with this binding support.
-The shared interface describes `ping` and `echo`, including the `Disabled`
-application error. Go calls the compiled Scatto executable with its approved
+The shared interface describes `ping`, `echo` and `inspect`, with a `Disabled`
+application error for `echo`. The integration tests call `inspect` with
+nullable fields and nested enums. Go calls the compiled Scatto executable with its approved
 SHA-256 and receives typed results.
 
 ```sh

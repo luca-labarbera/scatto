@@ -18,6 +18,10 @@ func (service) Ping(ctx context.Context, request Ping) (Ping, *BridgeError) {
 	return request, nil
 }
 
+func (service) Inspect(_ context.Context, request Inspection) (Inspection, *BridgeError) {
+	return request, nil
+}
+
 func main() {
 	if err := ServeBridge(service{}); err != nil {
 		os.Exit(1)
