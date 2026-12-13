@@ -1,5 +1,40 @@
 # Implementation status
 
+## X2.3 HTML, gzip and file recipes (D253 / ADR 0217)
+
+`ccd3a86` brings the verified catalog to ten recipes. The new projects
+cover [HTML and CSS selectors](examples/extensions/html-css-select/src/main.sctt),
+[bounded gzip](examples/extensions/gzip-round-trip/src/main.sctt), and
+[atomic file replacement](examples/extensions/atomic-file/src/main.sctt).
+The replay checks selector order and the invalid selector offset, the gzip
+output limit, and the file write-grant diagnostic and replacement bytes.
+
+On macOS arm64 with Rust 1.97.1, the focused run passed 10 CLI and two
+compression tests. The search relevance fixture scored 60/60. MCP stdio
+returned all three new projects by exact ID and ranked each first for its
+Italian query. The complete macOS workspace suite and Rust and Scatto
+format checks passed on base `6484138`. The CLI integration suite passed
+all 146 tests, including the offline catalog replay with ten projects.
+After rebasing onto `9c54f0a`, the focused CLI and compression tests,
+workspace Clippy and the format checks passed again.
+
+```sh
+./scripts/cargo test --locked --offline -p scatto-cli --test cli -- --test-threads=2 --show-output bundled_recipe_programs_compile_and_run_offline unified_search mcp_stdio_exposes_only_implemented_read_only_tools
+./scripts/cargo test --locked --offline -p scatto-cli --test compress
+./scripts/cargo clippy --locked --offline --workspace --all-targets -- -D warnings
+./scripts/cargo test --locked --offline --workspace --all-targets --no-fail-fast -- --test-threads=3
+./scripts/cargo fmt --all -- --check
+python3 scripts/check_markdown_links.py
+```
+
+On base `9c54f0a`, the SSD-backed OrbStack linux/amd64 container built
+the CLI, runtime and compression adapter offline with pinned Rust 1.97.1.
+All three projects were restored from `scatto recipes show ID --json`.
+Each passed `fmt --engine rust --check`, `check --offline`, native execution
+under GC stress and English and Italian search and ask. Native linking used
+GNU gold. The file test also checked E3002 at `main` and preserved the seeded
+contents until the write grant was supplied.
+
 ## X3.3 exact I32 bridge fields (D247 / ADR 0211)
 
 `63765c0` adds [I32 fields](adr/0211-bridge-i32-fields.md) to generated
