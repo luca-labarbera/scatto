@@ -1,0 +1,108 @@
+import bridge
+import settings
+import std.array
+import std.io
+import std.json
+import std.map
+import std.time
+
+fn sample() -> bridge.Payload {
+    let empty_items = array.empty<Option<bridge.Item>>()
+    let items = array.push(array.push(empty_items, Some(bridge.Item {
+        wide: 9007199254740993,
+        small: -2147483648,
+        label: "è",
+        mark: bridge.Mark.Named(bridge.Details {title: Some("è")}),
+    })), None)
+    let buckets = map.insert(map.empty<String, Array<Option<bridge.Item>>>(), "è", items)
+    return bridge.Payload {buckets: buckets, note: None, empty: array.empty<Bool>(), labels: map.empty<String, String>()}
+}
+
+fn valid_mark(mark: bridge.Mark) -> Bool {
+    return match mark {
+        bridge.Mark.Named(details) => match details.title {
+            Some(title) => title == "è",
+            None => false,
+        },
+        _ => false,
+    }
+}
+
+fn valid(value: bridge.Payload) -> Bool {
+    let empty = match value.note {
+        None => array.len(value.empty) == 0 && map.len(value.labels) == 0,
+        Some(_) => false,
+    }
+    if !empty || map.len(value.buckets) != 1 {
+        return false
+    }
+    return match map.get(value.buckets, "è") {
+        Some(items) => valid_items(items),
+        None => false,
+    }
+}
+
+fn valid_items(items: Array<Option<bridge.Item>>) -> Bool {
+    let tail = match array.get(items, 1) {
+        Some(None) => array.len(items) == 2,
+        _ => false,
+    }
+    return match array.get(items, 0) {
+        Some(Some(item)) => tail && item.wide == 9007199254740993 && item.small == -2147483648 && item.label == "è" && valid_mark(item.mark),
+        _ => false,
+    }
+}
+
+fn codec_round_trip(value: bridge.Payload) -> Bool {
+    let encoded = match json.encode_service(value) {
+        Ok(body) => body,
+        Err(_) => "",
+    }
+    return match json.decode_service_request<bridge.Payload>(encoded) {
+        Ok(decoded) => valid(decoded),
+        Err(_) => false,
+    }
+}
+
+async fn main() -> Unit effects [Clock, Console, Process, Task] {
+    let request = sample()
+    let codec_start = time.monotonic_ms()
+    for _iteration in range(0, settings.codec_iterations()) {
+        if !codec_round_trip(request) {
+            io.print("invalid codec reply")
+            return
+        }
+    }
+    io.print_int(time.monotonic_ms() - codec_start)
+
+    let call_start = time.monotonic_ms()
+    for _iteration in range(0, settings.calls()) {
+        let reply = await bridge.call_echo("./worker", request, settings.timeout_ms())
+        let matched = match reply {
+            Ok(value) => valid(value),
+            Err((kind, status, detail)) => report_error(kind, status, detail),
+        }
+        if !matched {
+            io.print("invalid worker reply")
+            return
+        }
+    }
+    io.print_int(time.monotonic_ms() - call_start)
+}
+
+fn report_error(kind: ProcessError, status: Int, detail: String) -> Bool effects [Console] {
+    let _printed = match kind {
+        ProcessError.Denied => io.print("denied"),
+        ProcessError.InvalidRequest => io.print("invalid request"),
+        ProcessError.Limit => io.print("limit"),
+        ProcessError.Timeout => io.print("timeout"),
+        ProcessError.Cancelled => io.print("cancelled"),
+        ProcessError.Protocol => io.print("protocol"),
+        ProcessError.Spawn => io.print("spawn"),
+        ProcessError.Exit => io.print("exit"),
+        ProcessError.Remote => io.print("remote"),
+    }
+    io.print_int(status)
+    io.print(detail)
+    return false
+}

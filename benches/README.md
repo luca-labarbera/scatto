@@ -9,6 +9,12 @@ server and verifies each client's output. It requires the current Scatto
 runtime ABI and a `test-support` network adapter. See
 [`opt/http/README.md`](opt/http/README.md) for reproduction and limits.
 
+## Local Go and Scatto bridge
+
+The [X3.3 harness](opt/local_bridge/README.md) measures checked native
+startup, codec batches and typed round trips through both local profiles.
+It reuses the same compound IDL as the bidirectional conformance fixture.
+
 ## Realistic cross-language workloads
 
 The five Scatto/Rust/Go workloads under `opt/realistic` validate exact stdout

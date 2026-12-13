@@ -86,6 +86,7 @@ typed fixture. Cover interface mismatches, bad lengths, malformed payloads,
 worker crash, timeouts,
 cancellation and cleanup, stdout pollution, stderr limits, unauthorized
 executables and descriptor/environment isolation. Record startup,
-round-trip and serialization costs from offline conformance runs. Test
+round-trip and serialization costs with the
+[local bridge harness](../../benches/opt/local_bridge/README.md). Test
 the Temporal recipe with the pinned Go SDK and demonstrate retries and
 deduplication with an observed external-effect counter.
