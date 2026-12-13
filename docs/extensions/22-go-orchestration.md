@@ -18,7 +18,7 @@ The [example](../../examples/extensions/go-worker/README.md) includes the
 interface, the handwritten Go handlers, the caller and the offline build.
 The Scatto client uses the ServiceContract profile for public request and
 response records. The Go worker receives a context with a deadline and
-validates method names, record fields and scalar representations before
+validates method names, record fields and value representations before
 dispatch. A mismatch fails before application code receives the request.
 
 ## Generated Go host and Scatto worker
@@ -31,6 +31,20 @@ executable and child process. The Scatto entry point selects the method and
 calls a typed implementation. Only the request file and method arguments
 are granted through the Scatto runtime.
 
+## Composite fields
+
+[ADR 0213](../../adr/0213-composite-local-bridge-fields.md) extends the
+same IDL in both directions. Each field's `type` can be a scalar name or
+an object with one key: `array`, `map`, `option` or `record`. For example,
+`{"name": "scores", "type": {"map": {"array": "I32"}}}` generates
+`Map<String, Array<I32>>` in Scatto and `map[string][]int32` in Go.
+
+A field with `{"option": T}` is still required in the JSON record.
+Scatto `None` and a nil Go pointer are represented by `null`. Nil Go
+slices and maps encode as empty collections. Each named record has one
+consistent definition within an IDL. See the [complete nested IDL](../../crates/scatto-cli/tests/fixtures/bridge-compound/bridge.idl.json)
+used by the bidirectional offline test.
+
 ## Planned interoperability
 
 A remote extension using authenticated Unix sockets or TCP/TLS
@@ -38,9 +52,8 @@ needs its own protocol and lifecycle decision. gRPC/Protobuf bindings
 also require a compatibility gate. Any native cgo integration requires
 separate ABI, thread and lifecycle review.
 
-Future conformance cases include optional fields and nested enums.
-Shared values use the
-[ServiceContract JSON profile](../../adr/0173-service-contract-json-codecs.md).
+Nested enums remain a future extension of the bridge. Shared values use
+the [ServiceContract JSON profile](../../adr/0173-service-contract-json-codecs.md).
 
 ## Orchestrator recipes
 
