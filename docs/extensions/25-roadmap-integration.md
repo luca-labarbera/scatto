@@ -16,7 +16,7 @@ These X/B ticket IDs supplement existing M tickets, not replacement numbering. L
 | X2.4 | M5.4 | Optional model-assisted ask and A2 evaluation only after opt-in model policy; no mandatory embeddings/provider |
 | X3.1 | M3.4+M4.5 | IN PROGRESS: SQLite adapter ABI v2 has C layouts, safe copied buffers, scalar integer query, generation-safe opaque resources and status/error tests; cross-platform release packaging remains open |
 | X3.2 | M5.5+M6.2 | IN PROGRESS: the first source API uses real prepared statements internally and typed copied codecs; schema/query binding, stale schema checks and source transaction/rollback tests remain open |
-| X3.3 | M4.2+M4.5+M3.5 | IN PROGRESS: [framed Scatto to Go](../../adr/0210-typed-local-bridge-bindings.md) and [local Go to Scatto](../../adr/0212-generated-go-host-and-scatto-worker.md) scalar records from one IDL. Composite types and performance evidence remain open |
+| X3.3 | M4.2+M4.5+M3.5 | IN PROGRESS: [framed Scatto to Go](../../adr/0210-typed-local-bridge-bindings.md) and [local Go to Scatto](../../adr/0212-generated-go-host-and-scatto-worker.md) from one IDL with [nullable fields and nested enum payloads](../../adr/0218-bridge-options-and-nested-enums.md). Other composite types and performance evidence remain open |
 | X3.4 | X3.3+M6 | Go orchestrator recipes, actual Temporal Go Activity integration, explicit retries/idempotency and tests |
 | X3.5 | M6.3+X3.2 | PostgreSQL/Redis typed interfaces; optional OpenAPI/proto research and native Go ABI separately approved |
 | X4.1 | M3.3–M4.5 | Sandbox policy plan, runtime restricted mode and capability reporting, no isolation label until verified |

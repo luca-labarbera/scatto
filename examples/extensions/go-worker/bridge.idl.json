@@ -22,6 +22,19 @@
       "name": "ping",
       "params": {"record": {"name": "Ping", "fields": [{"name": "ready", "type": "Bool"}]}},
       "result": {"record": {"name": "Ping", "fields": [{"name": "ready", "type": "Bool"}]}}
+    },
+    {
+      "name": "inspect",
+      "params": {"record": {"name": "Inspection", "fields": [
+        {"name": "decision", "type": {"option": {"enum": {"name": "Decision", "variants": [{"name": "Skipped"}, {"name": "Detailed", "payload": {"enum": {"name": "Detail", "variants": [{"name": "Count", "payload": "I64"}, {"name": "Offset", "payload": "I32"}, {"name": "Note", "payload": {"option": "String"}}]}}}]}}}},
+        {"name": "note", "type": {"option": "String"}, "max_bytes": 8},
+        {"name": "sequence", "type": {"option": "I64"}}
+      ]}},
+      "result": {"record": {"name": "Inspection", "fields": [
+        {"name": "decision", "type": {"option": {"enum": {"name": "Decision", "variants": [{"name": "Skipped"}, {"name": "Detailed", "payload": {"enum": {"name": "Detail", "variants": [{"name": "Count", "payload": "I64"}, {"name": "Offset", "payload": "I32"}, {"name": "Note", "payload": {"option": "String"}}]}}}]}}}},
+        {"name": "note", "type": {"option": "String"}, "max_bytes": 8},
+        {"name": "sequence", "type": {"option": "I64"}}
+      ]}}
     }
   ]
 }

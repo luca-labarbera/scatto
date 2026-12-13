@@ -11,6 +11,26 @@
   },
   "$defs": {
     "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"},
+    "type_name": {"type": "string", "pattern": "^[A-Z][A-Za-z0-9_]{0,63}$"},
+    "scalar": {"enum": ["I32", "I64", "Bool", "String"]},
+    "enum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "variants"],
+      "properties": {
+        "name": {"$ref": "#/$defs/type_name"},
+        "variants": {"type": "array", "minItems": 1, "maxItems": 64, "items": {"$ref": "#/$defs/variant"}}
+      }
+    },
+    "variant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": {"$ref": "#/$defs/type_name"},
+        "payload": {"$ref": "#/$defs/fieldType"}
+      }
+    },
     "method": {
       "type": "object",
       "additionalProperties": false,
@@ -37,7 +57,7 @@
       "additionalProperties": false,
       "required": ["name", "fields"],
       "properties": {
-        "name": {"type": "string", "pattern": "^[A-Z][A-Za-z0-9_]{0,63}$"},
+        "name": {"$ref": "#/$defs/type_name"},
         "fields": {"type": "array", "minItems": 1, "maxItems": 64, "items": {"$ref": "#/$defs/field"}}
       }
     },
@@ -51,10 +71,11 @@
           "array": {"$ref": "#/$defs/fieldType"},
           "map": {"$ref": "#/$defs/fieldType"},
           "option": {"$ref": "#/$defs/fieldType"},
+          "enum": {"$ref": "#/$defs/enum"},
           "record": {"$ref": "#/$defs/record"}
         }
       },
-      "else": {"enum": ["I32", "I64", "Bool", "String"]}
+      "else": {"$ref": "#/$defs/scalar"}
     },
     "field": {
       "type": "object",
@@ -66,7 +87,7 @@
         "max_bytes": {"type": "integer", "minimum": 1, "maximum": 1048576}
       },
       "if": {"required": ["max_bytes"]},
-      "then": {"properties": {"type": {"const": "String"}}}
+      "then": {"properties": {"type": {"enum": ["String", {"option": "String"}]}}}
     }
   }
 }

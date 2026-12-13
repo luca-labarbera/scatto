@@ -31,11 +31,31 @@ executable and child process. The Scatto entry point selects the method and
 calls a typed implementation. Only the request file and method arguments
 are granted through the Scatto runtime.
 
+## Planned interoperability
+
+A remote extension using authenticated Unix sockets or TCP/TLS
+needs its own protocol and lifecycle decision. gRPC/Protobuf bindings
+also require a compatibility gate. Any native cgo integration requires
+separate ABI, thread and lifecycle review.
+
+## Nullable fields and nested enums
+
+[ADR 0218](../../adr/0218-bridge-options-and-nested-enums.md) adds
+`{"option": T}` and `{"enum": {"name": "Status", "variants": [...]}}`
+to both profiles. Each variant has a name and may declare one `payload`,
+including another enum. Options map to Scatto `Option<T>` and Go `*T`.
+Encode absence as `null` while keeping the record key present. An enum
+encodes a `tag` and includes `value` only for a payload case. The
+[shared example IDL](../../examples/extensions/go-worker/bridge.idl.json)
+uses a nested enum, optional text with a UTF-8 byte limit and optional I64.
+The values follow the [ServiceContract JSON profile](../../adr/0173-service-contract-json-codecs.md).
+
 ## Composite fields
 
 [ADR 0213](../../adr/0213-composite-local-bridge-fields.md) extends the
 same IDL in both directions. Each field's `type` can be a scalar name or
-an object with one key: `array`, `map`, `option` or `record`. For example,
+a single-key object. Use `array`, `map` or `record` for collections and
+nested records. For example,
 `{"name": "scores", "type": {"map": {"array": "I32"}}}` generates
 `Map<String, Array<I32>>` in Scatto and `map[string][]int32` in Go.
 
@@ -44,16 +64,6 @@ Scatto `None` and a nil Go pointer are represented by `null`. Nil Go
 slices and maps encode as empty collections. Each named record has one
 consistent definition within an IDL. See the [complete nested IDL](../../crates/scatto-cli/tests/fixtures/bridge-compound/bridge.idl.json)
 used by the bidirectional offline test.
-
-## Planned interoperability
-
-A remote extension using authenticated Unix sockets or TCP/TLS
-needs its own protocol and lifecycle decision. gRPC/Protobuf bindings
-also require a compatibility gate. Any native cgo integration requires
-separate ABI, thread and lifecycle review.
-
-Nested enums remain a future extension of the bridge. Shared values use
-the [ServiceContract JSON profile](../../adr/0173-service-contract-json-codecs.md).
 
 ## Orchestrator recipes
 

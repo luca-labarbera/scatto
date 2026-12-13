@@ -238,6 +238,7 @@ LOCKED = implementation baseline until owner-approved ADR; PLANNED = specified d
 | D248 | IMPLEMENTED | [ADR 0212](../adr/0212-generated-go-host-and-scatto-worker.md) generates Go hosts and native Scatto worker modules from the bridge IDL. The local file profile uses approved executables, explicit runtime grants and bounded calls. |
 | D249 | IMPLEMENTED | [ADR 0213](../adr/0213-composite-local-bridge-fields.md) adds nested Arrays, String-keyed Maps, Options and public records to the typed local bridge IDL and all four generators. |
 | D253 | IMPLEMENTED | [ADR 0217](../adr/0217-bundled-html-gzip-and-file-recipes.md) bundles verified projects for CSS selectors, bounded gzip and atomic file replacement. |
+| D254 | IMPLEMENTED | [ADR 0218](../adr/0218-bridge-options-and-nested-enums.md) adds nullable record fields and nested enum payloads to both X3.3 binding profiles. |
 
 D064 implementation note: the first slice now also rejects live `using`
 resources across `await`, rejects resource-bearing async payloads, validates

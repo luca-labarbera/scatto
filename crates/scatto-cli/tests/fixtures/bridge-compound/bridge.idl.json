@@ -12,7 +12,11 @@
               "name": "buckets",
               "type": {"map": {"array": {"option": {"record": {
                 "name": "Item",
-                "fields": [{"name": "wide", "type": "I64"}, {"name": "small", "type": "I32"}, {"name": "label", "type": "String", "max_bytes": 4}]
+                "fields": [{"name": "wide", "type": "I64"}, {"name": "small", "type": "I32"}, {"name": "label", "type": "String", "max_bytes": 4},
+                           {"name": "mark", "type": {"enum": {"name": "Mark", "variants": [
+                             {"name": "Empty"}, {"name": "Codes", "payload": {"array": "I32"}},
+                             {"name": "Named", "payload": {"record": {"name": "Details", "fields": [{"name": "title", "type": {"option": "String"}, "max_bytes": 4}]}}}
+                           ]}}}]
               }}}}}
             },
             {"name": "note", "type": {"option": "String"}},
@@ -29,7 +33,11 @@
               "name": "buckets",
               "type": {"map": {"array": {"option": {"record": {
                 "name": "Item",
-                "fields": [{"name": "wide", "type": "I64"}, {"name": "small", "type": "I32"}, {"name": "label", "type": "String", "max_bytes": 4}]
+                "fields": [{"name": "wide", "type": "I64"}, {"name": "small", "type": "I32"}, {"name": "label", "type": "String", "max_bytes": 4},
+                           {"name": "mark", "type": {"enum": {"name": "Mark", "variants": [
+                             {"name": "Empty"}, {"name": "Codes", "payload": {"array": "I32"}},
+                             {"name": "Named", "payload": {"record": {"name": "Details", "fields": [{"name": "title", "type": {"option": "String"}, "max_bytes": 4}]}}}
+                           ]}}}]
               }}}}}
             },
             {"name": "note", "type": {"option": "String"}},

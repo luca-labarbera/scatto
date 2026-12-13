@@ -16,7 +16,7 @@ func (h *echoHandler) Echo(_ context.Context, payload Payload) (Payload, *Bridge
 }
 
 func TestCompoundDispatch(t *testing.T) {
-	const input = `{"buckets":{"è":[{"wide":"9007199254740993","small":-2147483648.0,"label":"è"},null]},"note":null,"empty":[],"labels":{}}`
+	const input = `{"buckets":{"è":[{"wide":"9007199254740993","small":-2147483648.0,"label":"è","mark":{"tag":"Named","value":{"title":"è"}}},null]},"note":null,"empty":[],"labels":{}}`
 	dispatch := func(input string) (*echoHandler, any, error) {
 		handler := &echoHandler{}
 		reply, _, err := bridgeDispatch(context.Background(), handler, "echo", json.RawMessage(input))
@@ -27,7 +27,7 @@ func TestCompoundDispatch(t *testing.T) {
 	if err != nil || encodeError != nil || handler.calls != 1 {
 		t.Fatalf("dispatch failed: %v / %v / %d", err, encodeError, handler.calls)
 	}
-	for _, want := range []string{`"wide":"9007199254740993"`, `"small":-2147483648`, `"note":null`, `"empty":[]`, `"labels":{}`} {
+	for _, want := range []string{`"wide":"9007199254740993"`, `"small":-2147483648`, `"note":null`, `"empty":[]`, `"labels":{}`, `"mark":{"tag":"Named","value":{"title":"è"}}`} {
 		if !bytes.Contains(encoded, []byte(want)) {
 			t.Fatalf("missing %s in %s", want, encoded)
 		}
@@ -42,6 +42,9 @@ func TestCompoundDispatch(t *testing.T) {
 		strings.Replace(input, `"note":null,`, "", 1),
 		strings.Replace(input, `"empty":[]`, `"empty":[null]`, 1),
 		strings.Replace(input, `"labels":{}`, `"labels":null`, 1),
+		strings.Replace(input, `"tag":"Named"`, `"tag":"Empty"`, 1),
+		strings.Replace(input, `"title":"è"`, `"title":"😀a"`, 1),
+		strings.Replace(input, `"tag":"Named","value":{"title":"è"}`, `"tag":"Codes","value":[null]`, 1),
 	} {
 		handler, _, err := dispatch(invalid)
 		if err == nil || handler.calls != 0 {

@@ -136,3 +136,53 @@ func TestScattoWorkerFailures(t *testing.T) {
 		t.Fatalf("staging directories left behind: %v %v", entries, err)
 	}
 }
+
+func TestScattoWorkerCompoundRoundTrip(t *testing.T) {
+	client := fixtureClient(t, os.Getenv("SCATTO_WORKER_FIXTURE"))
+	ctx := context.Background()
+	absent, err := client.Inspect(ctx, Inspection{}, time.Second)
+	if err != nil || absent.Decision != nil || absent.Note != nil || absent.Sequence != nil {
+		t.Fatalf("expected three null fields, got %#v %v", absent, err)
+	}
+	note, seq := "caffè", int64(math.MinInt64)
+	variants := []Detail{
+		Detail{}.NewCount(math.MaxInt64),
+		Detail{}.NewOffset(math.MinInt32),
+		Detail{}.NewNote(nil),
+		Detail{}.NewNote(&note),
+	}
+	for _, variant := range variants {
+		decision := Decision{}.NewDetailed(variant)
+		reply, err := client.Inspect(ctx, Inspection{Decision: &decision, Note: &note, Sequence: &seq}, time.Second)
+		if err != nil || reply.Decision == nil || reply.Note == nil || *reply.Note != note || reply.Sequence == nil || *reply.Sequence != seq {
+			t.Fatalf("compound reply = %#v %v", reply, err)
+		}
+		detail, ok := reply.Decision.AsDetailed()
+		got, gotErr := detail.MarshalJSON()
+		want, wantErr := variant.MarshalJSON()
+		if !ok || gotErr != nil || wantErr != nil || string(got) != string(want) {
+			t.Fatalf("nested enum = %s, expected %s", got, want)
+		}
+	}
+	skipped := Decision{}.NewSkipped()
+	reply, err := client.Inspect(ctx, Inspection{Decision: &skipped}, time.Second)
+	if err != nil || reply.Decision == nil || reply.Decision.Tag() != "Skipped" {
+		t.Fatalf("nullary enum = %#v %v", reply, err)
+	}
+	zero := Decision{}
+	long := "1234567è"
+	bad := "\xff"
+	invalidUTF8 := Decision{}.NewDetailed(Detail{}.NewNote(&bad))
+	for _, request := range []Inspection{{Decision: &zero}, {Note: &long}, {Decision: &invalidUTF8}} {
+		if _, err := client.Inspect(ctx, request, time.Second); !errors.Is(err, ErrBridgeRequest) {
+			t.Fatalf("invalid compound request accepted: %v", err)
+		}
+	}
+	badWorker := fixtureClient(t, os.Getenv("SCATTO_BAD_WORKER_FIXTURE"))
+	for _, mode := range []string{"missing", "unknown", "extra"} {
+		if _, err := badWorker.Inspect(ctx, Inspection{Note: &mode}, time.Second); !errors.Is(err, ErrBridgeProtocol) {
+			t.Errorf("invalid compound reply %s accepted: %v", mode, err)
+		}
+	}
+
+}

@@ -324,6 +324,53 @@ fn bridge_idl_regeneration_is_deterministic_and_preserves_edits() {
 }
 
 #[test]
+fn bridge_idl_rejects_ambiguous_types_and_conflicting_enum_declarations() {
+    let project = TempProject::new(GO_CLIENT, true);
+    let field_path = "/methods/2/params/record/fields/0/type";
+    for (field, code, pointer) in [
+        (
+            serde_json::json!({"option": {"option": "Bool"}}),
+            "bridge.option",
+            format!("{field_path}/option"),
+        ),
+        (
+            serde_json::json!({"enum": {"name": "Branch", "variants": [{"name": "Leaf"}, {"name": "Leaf"}]}}),
+            "bridge.variant",
+            format!("{field_path}/enum/variants/1/name"),
+        ),
+        (
+            serde_json::json!({"enum": {"name": "Inspection", "variants": [{"name": "Leaf"}]}}),
+            "bridge.enum",
+            format!("{field_path}/enum/name"),
+        ),
+    ] {
+        let mut idl: serde_json::Value = serde_json::from_str(GO_IDL).unwrap();
+        // Change both copies so the shared record continues to have one definition.
+        for role in ["params", "result"] {
+            idl["methods"][2][role]["record"]["fields"][0]["type"] = field.clone();
+        }
+        fs::write(project.0.join("bridge.idl.json"), idl.to_string()).unwrap();
+        let report = bridge_command(&project, "plan", &[], 1);
+        assert_eq!(report["diagnostics"][0]["code"], code, "{report}");
+        assert_eq!(report["diagnostics"][0]["pointer"], pointer, "{report}");
+    }
+
+    let mut idl: serde_json::Value = serde_json::from_str(GO_IDL).unwrap();
+    let reply = &mut idl["methods"][2]["result"]["record"];
+    reply["name"] = serde_json::json!("InspectionReply");
+    reply["fields"][0]["type"]["option"]["enum"]["variants"][0]["name"] =
+        serde_json::json!("Different");
+    fs::write(project.0.join("bridge.idl.json"), idl.to_string()).unwrap();
+    let report = bridge_command(&project, "plan", &[], 1);
+    assert_eq!(report["diagnostics"][0]["code"], "bridge.enum", "{report}");
+    assert_eq!(
+        report["diagnostics"][0]["pointer"],
+        "/methods/2/result/record/fields/0/type/option/enum/name",
+        "{report}"
+    );
+}
+
+#[test]
 fn bridge_generated_scatto_client_calls_the_go_worker_offline() {
     let project = TempProject::new(GO_CLIENT, true);
     fs::write(project.0.join("bridge.idl.json"), GO_IDL).unwrap();
@@ -360,7 +407,7 @@ fn bridge_generated_scatto_client_calls_the_go_worker_offline() {
     assert!(output.status.success(), "{}", report(&output));
     assert_eq!(
         output.stdout,
-        "ready\n9007199254740993\ncaffè\ni32-ok\n".as_bytes(),
+        "ready\n9007199254740993\ncaffè\ni32-ok\n9007199254740993\noption-none\n".as_bytes(),
         "{}",
         report(&output)
     );
@@ -374,6 +421,11 @@ async fn main() -> Unit effects [Console, Process, Task] {
         _ => io.print("unexpected"),
     }
     let oversized = await bridge.call_echo("./worker", bridge.EchoRequest {value: 7, label: "0123456789abcde☀", enabled: true, offset: 0}, 2000)
+    let optional = await bridge.call_inspect("./worker", bridge.Inspection {decision: None, note: Some("1234567è"), sequence: None}, 2000)
+    let _optional = match optional {
+        Err((ProcessError.InvalidRequest, 0, _)) => io.print("optional-limit"),
+        _ => io.print("unexpected"),
+    }
     let _limit = match oversized {
         Err((ProcessError.InvalidRequest, 0, _)) => io.print("limit"),
         _ => io.print("unexpected"),
@@ -383,7 +435,12 @@ async fn main() -> Unit effects [Console, Process, Task] {
     fs::write(project.0.join("src/main.sctt"), errors).unwrap();
     let output = project.run(&["run", "--allow", "process"]);
     assert!(output.status.success(), "{}", report(&output));
-    assert_eq!(output.stdout, b"remote\nlimit\n", "{}", report(&output));
+    assert_eq!(
+        output.stdout,
+        b"remote\noptional-limit\nlimit\n",
+        "{}",
+        report(&output)
+    );
 }
 
 fn run_go(project: &TempProject, args: &[&str]) {
@@ -475,7 +532,7 @@ fn bridge_compounds_round_trip_in_both_directions_offline() {
                 r#"{"option": {"option": "String"}}"#,
                 1,
             ),
-            "bridge.type",
+            "bridge.option",
             "/methods/0/params/record/fields/1/type/option",
         ),
         (
