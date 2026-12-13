@@ -52,6 +52,7 @@ struct Field {
 
 #[derive(Deserialize, PartialEq, Eq, Clone, Copy)]
 enum Scalar {
+    I32,
     I64,
     Bool,
     String,
@@ -60,6 +61,7 @@ enum Scalar {
 impl Scalar {
     fn scatto(self) -> &'static str {
         match self {
+            Self::I32 => "I32",
             Self::I64 => "I64",
             Self::Bool => "Bool",
             Self::String => "String",
@@ -68,6 +70,7 @@ impl Scalar {
 
     fn go(self) -> &'static str {
         match self {
+            Self::I32 => "int32",
             Self::I64 => "int64",
             Self::Bool => "bool",
             Self::String => "string",
@@ -261,6 +264,16 @@ fn emit_limits(out: &mut String, record: &Record, value: &str, error: &str) {
 impl Bridge {
     pub fn go_worker(&self) -> String {
         let mut out = include_str!("bridge_worker.go.in").to_owned();
+        if self.interface.methods.iter().any(|method| {
+            method
+                .params
+                .record
+                .fields
+                .iter()
+                .any(|field| field.ty == Scalar::I32)
+        }) {
+            out.push_str(include_str!("bridge_i32.go.in"));
+        }
         writeln!(out, "\nconst BridgeDigest = \"{}\"\n", self.digest).unwrap();
         for record in self.records() {
             writeln!(out, "type {} struct {{", record.name).unwrap();
@@ -317,6 +330,7 @@ impl Bridge {
                 let raw = format!("fields[\"{}\"]", field.name);
                 let access = format!("request.{}", exported(&field.name));
                 let invalid = match field.ty {
+                    Scalar::I32 => format!("!bridgeInt32({raw}, &{access})"),
                     Scalar::I64 => format!("!bridgeInt64({raw}, &{access})"),
                     Scalar::String | Scalar::Bool => {
                         format!("json.Unmarshal({raw}, &{access}) != nil")

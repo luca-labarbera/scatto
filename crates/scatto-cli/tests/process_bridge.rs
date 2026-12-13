@@ -286,6 +286,15 @@ fn bridge_idl_regeneration_is_deterministic_and_preserves_edits() {
             "/methods/0/params/record/fields/0/type",
         ),
         (
+            GO_IDL.replacen(
+                "\"type\": \"I32\"",
+                "\"type\": \"I32\", \"max_bytes\": 4",
+                1,
+            ),
+            "bridge.schema",
+            "/methods/0/params/record/fields/3/type",
+        ),
+        (
             GO_IDL.replacen("\"EchoReply\"", "\"EchoRequest\"", 1),
             "bridge.record",
             "/methods/0/result/record/name",
@@ -354,7 +363,7 @@ fn bridge_generated_scatto_client_calls_the_go_worker_offline() {
     assert!(output.status.success(), "{}", report(&output));
     assert_eq!(
         output.stdout,
-        "ready\n9007199254740993\ncaffè\n".as_bytes(),
+        "ready\n9007199254740993\ncaffè\ni32-ok\n".as_bytes(),
         "{}",
         report(&output)
     );
@@ -362,12 +371,12 @@ fn bridge_generated_scatto_client_calls_the_go_worker_offline() {
 import std.io
 
 async fn main() -> Unit effects [Console, Process, Task] {
-    let denied = await bridge.call_echo("./worker", bridge.EchoRequest {value: 7, label: "a", enabled: false}, 2000)
+    let denied = await bridge.call_echo("./worker", bridge.EchoRequest {value: 7, label: "a", enabled: false, offset: 0}, 2000)
     let _remote = match denied {
         Err((ProcessError.Remote, 0, _)) => io.print("remote"),
         _ => io.print("unexpected"),
     }
-    let oversized = await bridge.call_echo("./worker", bridge.EchoRequest {value: 7, label: "0123456789abcde☀", enabled: true}, 2000)
+    let oversized = await bridge.call_echo("./worker", bridge.EchoRequest {value: 7, label: "0123456789abcde☀", enabled: true, offset: 0}, 2000)
     let _limit = match oversized {
         Err((ProcessError.InvalidRequest, 0, _)) => io.print("limit"),
         _ => io.print("unexpected"),

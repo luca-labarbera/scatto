@@ -10,7 +10,7 @@ async fn main() -> Unit effects [Console, Process, Task] {
         },
         Err(_) => io.print("ping-failed"),
     }
-    let request = bridge.EchoRequest {value: 9007199254740993, label: "caffè", enabled: true}
+    let request = bridge.EchoRequest {value: 9007199254740993, label: "caffè", enabled: true, offset: -2147483648}
     let result = await bridge.call_echo("./worker", request, 2000)
     let _number = match result {
         Ok(value) => io.print_int(value.value),
@@ -19,5 +19,12 @@ async fn main() -> Unit effects [Console, Process, Task] {
     let _label = match result {
         Ok(value) => io.print(value.label),
         Err(_) => io.print("label-failed"),
+    }
+    let _offset = match result {
+        Ok(value) => match value.offset == -2147483648 {
+            true => io.print("i32-ok"),
+            false => io.print("i32-mismatch"),
+        },
+        Err(_) => io.print("i32-failed"),
     }
 }
