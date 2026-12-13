@@ -528,8 +528,8 @@ fn bridge_compounds_round_trip_in_both_directions_offline() {
     for (invalid, code, pointer) in [
         (
             idl.replacen(
-                r#"{"option": "String"}"#,
-                r#"{"option": {"option": "String"}}"#,
+                r#""note", "type": {"option": "String"}"#,
+                r#""note", "type": {"option": {"option": "String"}}"#,
                 1,
             ),
             "bridge.option",

@@ -21,7 +21,9 @@ permission boundary, schema mismatch and exact signed integers. The
 [Go-to-Scatto example](../../examples/extensions/scatto-worker/README.md)
 uses the same IDL to call a native Scatto binary by its approved digest,
 with bounded requests, deadlines and cancellation. The shared IDL covers
-nullable fields and nested enum payloads in both directions.
+nullable fields and nested enum payloads in both directions. The
+[composite fixture](../../crates/scatto-cli/tests/fixtures/bridge-compound/bridge.idl.json)
+also covers arrays, String-keyed maps and nested records.
 
 **Acceptance.** A reference application builds from locked inputs and runs
 offline against one pinned C ABI package and one framed native tool. The
