@@ -31,9 +31,16 @@ pub(crate) struct PinnedNativeArchive {
     pub sha256: String,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum PackageCacheMode {
+    ReadOnly,
+    EvictCorrupt,
+}
+
 pub(crate) fn prepare_dependencies(
     root: &Path,
     dependencies: &[DependencySpec],
+    cache_mode: PackageCacheMode,
 ) -> Result<PreparedPackages, PackageError> {
     let lock_path = root.join(scatto_package::LOCK_FILE_NAME);
     let lock = match fs::symlink_metadata(&lock_path) {
@@ -66,8 +73,11 @@ pub(crate) fn prepare_dependencies(
         });
     }
 
-    let cache = PackageCache::open(default_package_cache_root())?;
-    let installed = cache.verify_all(&lock)?;
+    let cache_root = default_package_cache_root();
+    let installed = match cache_mode {
+        PackageCacheMode::ReadOnly => inspect_packages(&lock, &cache_root)?,
+        PackageCacheMode::EvictCorrupt => PackageCache::open(cache_root)?.verify_all(&lock)?,
+    };
     let mut sources = Vec::new();
     let mut native_adapter_archives_by_id = BTreeMap::new();
     let mut hasher = blake3::Hasher::new();
@@ -151,6 +161,28 @@ pub(crate) fn prepare_dependencies(
         native_adapter_archives,
         fingerprint: hasher.finalize().to_hex().to_string(),
     })
+}
+
+fn inspect_packages(
+    lock: &Lockfile,
+    cache_root: &Path,
+) -> Result<Vec<scatto_package::InstalledPackage>, PackageError> {
+    let cache = PackageCache::open_read_only(cache_root).map_err(|error| {
+        if let PackageError::Io { source, .. } = &error
+            && source.kind() == io::ErrorKind::NotFound
+            && let Some(package) = lock.packages().first()
+        {
+            return PackageError::PackageNotFetched {
+                package: package.package().to_string(),
+                version: package.version().to_string(),
+            };
+        }
+        error
+    })?;
+    lock.packages()
+        .iter()
+        .map(|package| cache.inspect_locked_tree(package))
+        .collect()
 }
 
 fn adapter_link_order(lock: &Lockfile) -> Result<Vec<&LockedNativeAdapter>, PackageError> {

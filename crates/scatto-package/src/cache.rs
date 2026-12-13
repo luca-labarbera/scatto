@@ -189,19 +189,7 @@ impl PackageCache {
         &self,
         package: &LockedPackage,
     ) -> Result<InstalledPackage, PackageError> {
-        let entry = self.entry_path(
-            package.package(),
-            package.version(),
-            package.archive_sha256(),
-        );
-        if fs::symlink_metadata(&entry).is_err() {
-            return Err(PackageError::PackageNotFetched {
-                package: package.package().to_string(),
-                version: package.version().to_string(),
-            });
-        }
-        self.verify_entry_path(&entry, package.archive_sha256())?;
-
+        let installed = self.inspect_locked_tree(package)?;
         let archive = self.archive_path(package.archive_sha256());
         let metadata = fs::symlink_metadata(&archive).map_err(|source| PackageError::Io {
             operation: "inspect cached package archive",
@@ -222,15 +210,26 @@ impl PackageCache {
             });
         }
 
-        Ok(InstalledPackage {
-            package: package.package().clone(),
-            version: package.version().clone(),
-            alias: package.alias().to_owned(),
-            root: entry.join("tree"),
-        })
+        Ok(installed)
+    }
+
+    /// Verifies the extracted sources used for compilation without repairing the cache.
+    pub fn inspect_locked_tree(
+        &self,
+        package: &LockedPackage,
+    ) -> Result<InstalledPackage, PackageError> {
+        self.verify_locked_entry(package, false)
     }
 
     pub fn verify_locked(&self, package: &LockedPackage) -> Result<InstalledPackage, PackageError> {
+        self.verify_locked_entry(package, true)
+    }
+
+    fn verify_locked_entry(
+        &self,
+        package: &LockedPackage,
+        evict_corrupt: bool,
+    ) -> Result<InstalledPackage, PackageError> {
         let entry = self.entry_path(
             package.package(),
             package.version(),
@@ -250,7 +249,9 @@ impl PackageCache {
                 root: entry.join("tree"),
             }),
             Err(error) => {
-                let _ = remove_tree(&entry);
+                if evict_corrupt {
+                    let _ = remove_tree(&entry);
+                }
                 Err(error)
             }
         }

@@ -70,7 +70,7 @@ pub struct TestPlanReason {
 }
 
 pub fn propose_fix(project: &Project) -> Result<ProposedFixReport, SemanticQueryError> {
-    let checked = project.check()?;
+    let checked = project.check_read_only(false)?;
     let sources = checked
         .sources()
         .iter()
@@ -206,7 +206,7 @@ pub fn test_plan(
     changed: &[String],
 ) -> Result<TestPlanReport, SemanticQueryError> {
     let changed = normalize_changed(project.root(), changed)?;
-    let checked = project.check_tests()?;
+    let checked = project.check_read_only(true)?;
     let mut reasons = Vec::new();
     let mut full_suite = !checked.success();
     let mut selected = BTreeSet::<(String, String, String)>::new();

@@ -27,7 +27,7 @@ use scatto_types::{
 use sha2::Digest;
 
 use crate::error::ProjectError;
-use crate::packages::{PinnedNativeArchive, prepare_dependencies};
+use crate::packages::{PackageCacheMode, PinnedNativeArchive, prepare_dependencies};
 use crate::permission::{entry_policy_diagnostics, restricted_execution_command};
 use crate::{BuildError, MAX_NATIVE_ADAPTER_ARTIFACT_BYTES, Manifest, RunPolicy};
 
@@ -447,17 +447,22 @@ impl Project {
     }
 
     pub fn check(&self) -> Result<CheckOutput, ProjectError> {
-        self.check_sources(false, false)
+        self.check_sources(false, false, PackageCacheMode::EvictCorrupt)
     }
 
     pub(crate) fn check_tests(&self) -> Result<CheckOutput, ProjectError> {
-        self.check_sources(true, false)
+        self.check_sources(true, false, PackageCacheMode::EvictCorrupt)
+    }
+
+    pub(crate) fn check_read_only(&self, include_tests: bool) -> Result<CheckOutput, ProjectError> {
+        self.check_sources(include_tests, false, PackageCacheMode::ReadOnly)
     }
 
     fn check_sources(
         &self,
         include_tests: bool,
         include_interfaces: bool,
+        cache_mode: PackageCacheMode,
     ) -> Result<CheckOutput, ProjectError> {
         let LoadedAnalysis {
             analysis,
@@ -465,7 +470,7 @@ impl Project {
             local_paths,
             native_adapter_archives,
             revision,
-        } = self.load_analysis(include_tests)?;
+        } = self.load_analysis(include_tests, cache_mode)?;
         let interfaces = if include_interfaces && analysis.diagnostics.is_empty() {
             Some(compute_interfaces(&analysis, &sources).map_err(ProjectError::Interface)?)
         } else {
@@ -495,6 +500,7 @@ impl Project {
     pub(crate) fn load_analysis(
         &self,
         include_tests: bool,
+        cache_mode: PackageCacheMode,
     ) -> Result<LoadedAnalysis, ProjectError> {
         let mut vfs =
             Vfs::new(&self.root, SourceLimits::default()).map_err(ProjectError::Source)?;
@@ -504,7 +510,7 @@ impl Project {
             let file = vfs.load(path).map_err(ProjectError::Source)?;
             sources.push(ModuleSource::new(file.path(), file.text().to_owned()));
         }
-        let packages = prepare_dependencies(&self.root, self.manifest.dependencies())
+        let packages = prepare_dependencies(&self.root, self.manifest.dependencies(), cache_mode)
             .map_err(ProjectError::Package)?;
         let package_fingerprint = packages.fingerprint;
         let native_adapter_archives = packages.native_adapter_archives;
@@ -616,7 +622,7 @@ impl Project {
             ));
         }
         let check_started = Instant::now();
-        let checked = self.check_sources(false, true)?;
+        let checked = self.check_sources(false, true, PackageCacheMode::EvictCorrupt)?;
         timings.check = Some(check_started.elapsed());
         if !checked.success() {
             return Err(BuildError::Diagnostics(checked.report().clone()));
@@ -1569,7 +1575,9 @@ mod tests {
 
         let project = Project::open(&root).unwrap();
         for include_tests in [false, true] {
-            let loaded = project.load_analysis(include_tests).unwrap();
+            let loaded = project
+                .load_analysis(include_tests, PackageCacheMode::ReadOnly)
+                .unwrap();
             assert_eq!(loaded.analysis.stats.syntax_parses, 0);
             assert_eq!(
                 loaded.analysis.modules.len(),

@@ -6749,6 +6749,84 @@ fn unified_search_marks_an_uncheckable_project_incomplete() {
 }
 
 #[test]
+fn unified_search_leaves_unfetched_and_corrupt_package_cache_entries_alone() {
+    let project = TempProject::new("search-read-only-packages");
+    project.source(HELLO);
+    let registry = add_registry_package(
+        &project.root,
+        "math",
+        "0.1.0",
+        "pub fn answer() -> Int {\n    return 42\n}\n",
+    );
+    let registry_env = [("SCATTO_REGISTRY", registry.to_str().unwrap())];
+    assert!(
+        project
+            .command_with_env(&["add", "scatto-labs/math@0.1.0"], &registry_env)
+            .status
+            .success()
+    );
+    let lock = scatto_package::Lockfile::load(&project.root).unwrap();
+    let cache_root = project.root.join("home/packages");
+    assert!(!cache_root.exists());
+
+    let assert_incomplete = |reason: &str| {
+        let search = project.command(&["search", "answer", "--json"]);
+        assert!(search.status.success());
+        let report: Value = serde_json::from_slice(&search.stdout).unwrap();
+        validate_unified_search_schema(&report);
+        assert_eq!(report["status"], "incomplete");
+        assert_eq!(report["revision"], Value::Null);
+        assert!(
+            report["warnings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|warning| warning.as_str().unwrap().contains(reason)),
+            "{report}"
+        );
+        assert!(
+            report["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|result| result["kind"] != "api")
+        );
+    };
+    assert_incomplete("run `scatto fetch`");
+    assert!(!cache_root.exists(), "search created the package cache");
+
+    let fetch = project.command_with_env(&["fetch"], &registry_env);
+    assert!(fetch.status.success(), "{:?}", fetch);
+    let cache = scatto_package::PackageCache::open_read_only(&cache_root).unwrap();
+    let installed = cache.inspect_locked(&lock.packages()[0]).unwrap();
+    let source = installed.root().join("src/lib.sctt");
+    let edited = b"pub fn answer() -> Int {\n    return 7\n}\n";
+    fs::write(&source, edited).unwrap();
+
+    assert_incomplete("tree digest does not match");
+    let ask = project.command(&["ask", "answer"]);
+    assert!(
+        String::from_utf8(ask.stdout)
+            .unwrap()
+            .contains("status: incomplete")
+    );
+    let inspect = project.command(&["inspect", "math::math.lib::fn::answer", "--json"]);
+    assert!(
+        String::from_utf8(inspect.stderr)
+            .unwrap()
+            .contains("tree digest does not match")
+    );
+    assert_eq!(fs::read(&source).unwrap(), edited);
+
+    let check = project.command(&["check", "--locked", "--offline"]);
+    assert_eq!(check.status.code(), Some(3));
+    assert!(
+        !source.exists(),
+        "check still evicts an invalid package tree"
+    );
+}
+
+#[test]
 fn unified_search_limit_and_query_bytes_are_bounded() {
     let project = TempProject::new("unified-search-bounds");
     project.source(

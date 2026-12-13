@@ -8,6 +8,7 @@ use scatto_types::check;
 
 use crate::Project;
 use crate::error::ProjectError;
+use crate::packages::PackageCacheMode;
 use crate::project::LoadedAnalysis;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,7 +98,7 @@ pub struct PublicVariant {
 
 impl Project {
     pub fn documentation(&self) -> Result<DocumentationOutput, ProjectError> {
-        let loaded = self.load_analysis(false)?;
+        let loaded = self.load_analysis(false, PackageCacheMode::ReadOnly)?;
         let report = diagnostic_report(self, &loaded)?;
         let api = report.success().then(|| build_api(self, &loaded));
         Ok(DocumentationOutput { report, api })
