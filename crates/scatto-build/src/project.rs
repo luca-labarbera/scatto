@@ -456,8 +456,12 @@ impl Project {
         self.check_sources(true, false, PackageCacheMode::EvictCorrupt)
     }
 
-    pub(crate) fn check_read_only(&self, include_tests: bool) -> Result<CheckOutput, ProjectError> {
-        self.check_sources(include_tests, false, PackageCacheMode::ReadOnly)
+    pub fn check_read_only(&self) -> Result<CheckOutput, ProjectError> {
+        self.check_sources(false, false, PackageCacheMode::ReadOnly)
+    }
+
+    pub(crate) fn check_tests_read_only(&self) -> Result<CheckOutput, ProjectError> {
+        self.check_sources(true, false, PackageCacheMode::ReadOnly)
     }
 
     fn check_sources(

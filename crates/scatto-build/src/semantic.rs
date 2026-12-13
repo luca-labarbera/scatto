@@ -227,7 +227,7 @@ struct SemanticIndex {
 }
 
 pub fn context(project: &Project) -> Result<ContextReport, SemanticQueryError> {
-    let checked = project.check_read_only(false)?;
+    let checked = project.check_read_only()?;
     let index = SemanticIndex::build(project, &checked);
     let package = project.manifest().package();
     let (dependencies, dependencies_complete, dependency_error) =
@@ -253,7 +253,7 @@ pub fn context(project: &Project) -> Result<ContextReport, SemanticQueryError> {
 }
 
 pub fn inspect(project: &Project, query: &str) -> Result<InspectReport, SemanticQueryError> {
-    let checked = project.check_read_only(false)?;
+    let checked = project.check_read_only()?;
     let index = SemanticIndex::build(project, &checked);
     let id = index.resolve(query)?;
     let entry = index
@@ -272,7 +272,7 @@ pub fn inspect(project: &Project, query: &str) -> Result<InspectReport, Semantic
 }
 
 pub fn references(project: &Project, query: &str) -> Result<ReferencesReport, SemanticQueryError> {
-    let checked = project.check_read_only(false)?;
+    let checked = project.check_read_only()?;
     let index = SemanticIndex::build(project, &checked);
     let id = index.resolve(query)?;
     Ok(ReferencesReport {
@@ -286,7 +286,7 @@ pub fn references(project: &Project, query: &str) -> Result<ReferencesReport, Se
 }
 
 pub fn impact(project: &Project, query: &str) -> Result<ImpactReport, SemanticQueryError> {
-    let checked = project.check_read_only(false)?;
+    let checked = project.check_read_only()?;
     let index = SemanticIndex::build(project, &checked);
     let id = index.resolve(query)?;
     let reverse = index.reverse_graph();

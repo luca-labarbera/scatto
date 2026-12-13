@@ -6890,6 +6890,10 @@ fn discovery_cites_the_checked_installed_dependency_in_cli_and_mcp() {
 
 #[test]
 fn unified_search_leaves_unfetched_and_corrupt_package_cache_entries_alone() {
+    use rmcp::ServiceExt;
+    use rmcp::model::CallToolRequestParams;
+    use rmcp::transport::TokioChildProcess;
+
     let project = TempProject::new("search-read-only-packages");
     project.source(HELLO);
     let registry = add_registry_package(
@@ -6956,6 +6960,39 @@ fn unified_search_leaves_unfetched_and_corrupt_package_cache_entries_alone() {
             .unwrap()
             .contains("tree digest does not match")
     );
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_scatto"));
+            command
+                .arg("mcp")
+                .current_dir(&project.root)
+                .env("SCATTO_HOME", project.root.join("home"));
+            let client = ().serve(TokioChildProcess::new(command).unwrap()).await.unwrap();
+            for (name, args) in [
+                ("scatto_check", serde_json::json!({})),
+                (
+                    "scatto_inspect_hole",
+                    serde_json::json!({"hole": "missing"}),
+                ),
+            ] {
+                let result = client
+                    .call_tool(
+                        CallToolRequestParams::new(name)
+                            .with_arguments(serde_json::from_value(args).unwrap()),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(result.is_error, Some(true), "{result:?}");
+                assert!(
+                    format!("{result:?}").contains("tree digest does not match"),
+                    "{result:?}"
+                );
+            }
+            client.cancel().await.unwrap();
+        });
     assert_eq!(fs::read(&source).unwrap(), edited);
 
     let check = project.command(&["check", "--locked", "--offline"]);
